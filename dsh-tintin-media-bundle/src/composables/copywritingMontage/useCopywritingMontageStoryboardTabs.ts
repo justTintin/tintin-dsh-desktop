@@ -50,6 +50,23 @@ export interface StoryboardTab {
   /** 产品快照（2026-09-23 用户裁决：品牌/产品/型号 摘要，创建时自 sharedProductInfo
    *  快照、选择脚本时自服务端 detail.product 带回；选择弹窗等处展示脚本基本信息） */
   productBrief: string
+  /** A-Roll 整体轨产物（2026-11-28 用户裁决：按自然停顿整段制——服务端 rhythm 任务
+   *  按停顿分段逐段生成并拼接整条，产物=一条视频挂在 tab 级；materialId=服务端素材
+   *  库 id（跨机恢复按它重下载），taskId=生成任务号 */
+  /** 数字人形象图（2026-11-28 停顿段制：随 tab 留存跨步骤跳转不丢；serverPath=product-upload
+   *  服务端路径（提交任务用），localPath=本地原件（占位块预览用） */
+  arollImage?: { serverPath: string; localPath: string }
+  arollTrack?: {
+    local?: string
+    taskId?: string
+    /** 素材库引用（旧已入库 A-roll）；2026-11-29 服务端契约：生成的 A-roll 不入素材库，
+     *  materialId=0、改看 materialPath（口径见 arollProductRefLogic） */
+    materialId?: number
+    /** 生成的 A-roll 服务端相对路径（取回=服务地址 + 该路径，走 /aroll/file 取文件接口） */
+    materialPath?: string
+    /** 分段产物（2026-11-28 停顿段制：客户端拼草稿的底层轨数据源，逐段可编辑） */
+    segments?: Array<{ local: string; materialId: number; materialPath?: string; startSec: number; endSec: number }>
+  }
 }
 
 /** 产品信息来源（sharedProductInfo / 服务端 detail.product 结构性最小集） */

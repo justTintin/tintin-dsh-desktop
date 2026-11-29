@@ -363,7 +363,13 @@ export interface ArollBlock {
   source: ArollSource
   image_material_id?: number | string | null
   audio_id?: number | string | null
+  /** 素材库引用：实拍直绑 / 2026-11-29 前已入库的旧 A-roll。生成的 A-roll 自 2026-11-29
+   *  服务端契约起不入素材库——此键恒 null，整条地址改看 material_path */
   material_id?: number | string | null
+  /** 生成的 A-roll 整条地址（相对路径 /api/storyboard/scripts/{sid}/aroll/file/full.mp4?v={hash8}；
+   *  取回走 /aroll/file 取文件接口，见 arollProductRefLogic） */
+  material_path?: string | null
+  file?: string | null
   status?: ArollStatus
   error?: string | null
 }
@@ -766,13 +772,6 @@ export function buildStoryboardGenerateBody(p: StoryboardGenerateParams): Record
  */
 export function buildFramesConfirmBody(): Record<string, unknown> {
   return { confirmed: true }
-}
-
-/** A-roll 产物预览相对 URL（2026-10-05：aroll.material_id 回填后 /material/serve 流式；
- *  0/空/非数字=未回填 → 空串。绝对化由调用方 toAbsolute 承担） */
-export function arollPreviewUrlFrom(materialId: unknown): string {
-  const mid = Number(materialId)
-  return Number.isInteger(mid) && mid > 0 ? `/material/serve?material_id=${mid}` : ''
 }
 
 /** 九宫图总览相对 URL（v4.7 契约 2026-10-05：meta.storyboard_grid 回填后 GET

@@ -445,6 +445,18 @@ function openMatchDlg(): void {
     })()
   }
 }
+/** 解绑全部后与右栏智能分配同步（2026-11-28 用户裁决）：解绑清空该镜绑定后自动
+ *  重新智能匹配（全量口径，池内素材重分配到勾选素材的镜）——连点多镜 1.5s 防抖合并
+ *  为一次重分配，避免逐镜 LLM 轰炸。 */
+let unbindResyncTimer: ReturnType<typeof setTimeout> | null = null
+function onUnbindAllResync(): void {
+  if (unbindResyncTimer) clearTimeout(unbindResyncTimer)
+  unbindResyncTimer = setTimeout(() => {
+    unbindResyncTimer = null
+    void applyAssignment()
+  }, 1500)
+}
+
 async function confirmMatchDlg(): Promise<void> {
   const ids = matchDlg.value.selectedIds.slice()
   if (!ids.length) return
@@ -490,7 +502,7 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
       const tab = tabs[ti]
       if (!tab.shots.length) { tab.clipGroups = []; continue }
       // 2026-11-26 用户裁决（再明确）：智能匹配只服务勾选「素材」复选的镜——LLM 匹配/
-      // 循环补位/装填全只跑素材镜；未勾选镜清空旧绑定（其视频源走 AI/搜索/A-Roll 轨）
+      // 循环补位/装填全只跑素材镜；未勾选镜清空旧绑定（其视频源走 AI/搜索 轨）
       const marked = tab.shots.map((s, si) => ({ s, si })).filter((x) => x.s.markMaterial)
       if (!marked.length) { tab.clipGroups = tab.shots.map(() => []); continue }
       statusText.value = `智能匹配中（第 ${ti + 1}/${tabs.length} 个分镜脚本）…`
@@ -609,7 +621,7 @@ async function onConfirmCompose(): Promise<void> {
 }
 
 /** 全部 tab 每镜至少一条轨道有视频源才允许预合成（2026-11-26 四源四轨裁决：
- *  素材绑定/AI生成/在线搜索/A-Roll 至少一项；标记轨有货优先，无标记素材轨兜底） */
+ *  素材绑定/AI生成/在线搜索 至少一项；标记轨有货优先，无标记素材轨兜底） */
 const tabsAllBound = computed(() =>
   storyboards.value.length > 0 &&
   storyboards.value.every((tab) =>
@@ -635,9 +647,9 @@ function scoreClass(score: number | undefined): string {
         <!-- 分镜脚本（2026-09-21 用户裁决：上一步的分镜脚本在页面顶部显示（material 态，
              只读 + 自动分配的素材镜头列表）；素材上传/分割区移到脚本下面）。
              2026-11-26 用户裁决：第三步改左右布局——左=脚本内容（本组件+参数设置），
-             右=口播文案及声音/视频素材：A-Roll（组件内自持）+ 素材库/AI生成（#side 注入，
+             右=口播文案及声音（组件内自持）+ 素材库/AI生成（#side 注入，
              分割线可拖默认 6:4，见 CopywritingStoryboard sidePanel） -->
-        <CopywritingStoryboard mode="material" side-panel>
+        <CopywritingStoryboard mode="material" side-panel @unbind-all="onUnbindAllResync">
           <template #side>
             <section class="sb-side-g sb2-side-g">
               <div class="sb-side-title">视频素材：素材库<span class="sb-side-info">已选 {{ materialBatch.total }} 镜：完成 {{ materialBatch.done }}</span></div>
@@ -727,7 +739,7 @@ function scoreClass(score: number | undefined): string {
                 <TButton label="生成剪辑方案" :loading="concatBusy"
                   :icon="precomposeDone ? 'check' : ''"
                   :disabled="splitBusy"
-                  :title="splitBusy ? '镜头分割进行中：请等分割完成后再生成剪辑方案' : (precomposeDone ? '剪辑方案已生成；重新智能匹配后可再次生成' : (tabsAllBound ? '按每镜绑定的视频素材（素材/AI生成/在线搜索/A-Roll 至少一项）生成剪辑方案' : '有分镜尚未绑定视频素材：点击生成会逐镜点名提示缺哪些镜'))" @click="onConfirmCompose" />
+                  :title="splitBusy ? '镜头分割进行中：请等分割完成后再生成剪辑方案' : (precomposeDone ? '剪辑方案已生成；重新智能匹配后可再次生成' : (tabsAllBound ? '按每镜绑定的视频素材（素材/AI生成/在线搜索 至少一项）生成剪辑方案' : '有分镜尚未绑定视频素材：点击生成会逐镜点名提示缺哪些镜'))" @click="onConfirmCompose" />
               </div>
               <!-- 2026-11-26 用户裁决：提示信息（克隆完成/匹配完成等）显示在生成剪辑
                    方案按钮下方（原渲染在页面底部左栏，第三步已从页尾状态条移出） -->

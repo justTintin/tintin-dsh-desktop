@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // ═══════════════════════════════════════════════════════════════
-// CopywritingStep3Panel.vue — 智能混剪 Step3 口播配音面板（铁律 10 Phase3 P3，2026-09-19）
-// 模板/样式自 VideoMontage.vue 逐字搬迁；状态经 inject 解构回原名（零改动）。
-// 本面板本地逻辑：TTS 引擎/情感选项、页尾样本上传拖拽（useFilePicker）、
-// 参考声音下拉、生命周期（进 Step3 拉样本/字体/模板清单由 Shell 编排）。
+// CopywritingStep3Panel.vue — 智能混剪 口播配音面板（2026-11-28 用户裁决左右布局重构）
+// 左=分镜脚本（CopywritingStoryboard sidePanel 主列）；右=口播文案及声音/批量声音
+// 克隆（含配置）/拆分声音（按自然停顿）/A-Roll 数字人（ArollPausePanel）/样本上传，
+// 全部经 #side 槽注入（分割线可拖，与视频素材步同交互形态）。
+// 2026-11-28 A-Roll 退役按镜制：原「拆分声音到分镜脚本」按钮与按镜拆分机械删除，
+// 拆分改按自然停顿（服务端更新接口，落地前按钮禁用态）；A-Roll 组自视频素材步迁入。
 // ═══════════════════════════════════════════════════════════════
 import { ref, computed, inject } from 'vue'
 import TButton from '@/components/common/TButton.vue'
@@ -11,15 +13,13 @@ import TSelect from '@/components/common/TSelect.vue'
 import VdStepBar from '../VdStepBar.vue'
 import { useFilePicker } from '@/composables/useFilePicker'
 import { toFileUrl, acceptFileDragOver } from '@/utils/fileUrl'
-import { notify, errText } from '@/composables/copywritingMontage/context'
 import { copywritingMontageShellKey } from './copywritingMontageUiContext'
 import CopywritingStoryboard from './CopywritingStoryboard.vue'
+import ArollPausePanel from './ArollPausePanel.vue'
 
 const shell = inject(copywritingMontageShellKey)!
-// 2026-09-21 用户裁决：本步只有声音 → 右侧配音预览栏删除（vd-unified 两栏壳一并拆除）
 const { step, go, steps } = shell
 const {
-  statusText,
   activeNarrative,
   activeStoryboard,
   refSamples,
@@ -29,7 +29,7 @@ const {
   ttsSteps,
   ttsCfg,
   ttsSpeedMin,
-  voiceProgress, voiceDone, voiceTotal, cloneProgressLabel, lastCloneFailedIds, retryFailedClones,
+  voiceProgress, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
   ttsEngine, qwen3Speaker, qwen3Instruct, qwen3Voices, qwen3VoicesLoading,
   cloneParamsDlg,
   openCloneParams,
@@ -50,91 +50,26 @@ const {
   fmtDur,
   pathBasename,
   storyboards,
-  shotSplitVoiceByScript,
-  serverUrl,
+  activeStoryboardId,
 } = shell.s
 
-// ── 拆分声音到分镜脚本（2026-11-26 用户裁决：克隆组下方按钮——服务端把各脚本绑定的
-//    整段克隆口播按镜时长拆分（契约 POST /audio/voice/split-by-shots {script_id} →
-//    [{shot_index,audio_id}]，服务端按该契约实现），返回的逐镜音频即绑回分镜
-//    （shot.splitAudioId），各分镜卡顶部「拆分口播」就地回显）──
-const splitVoiceBusy = ref(false)
-const splitVoiceMsg = ref('')
-/** 完成对号=数据派生（2026-11-26 用户裁决：对号防丢失与漂移——组件随步骤 v-if
- *  重挂，本地 ref 会清零；改从产物数据推导，跨步往返/重开页都不丢）：
- *  声音克隆=任一脚本已有克隆产物 id；拆分=任一分镜已有切片绑定 */
+/** 声音克隆完成对号=数据派生（组件随步骤重挂本地 ref 清零——从产物推导跨步不丢） */
 const cloneOk = computed(() => storyboards.value.some((t) => !!t.voiceAudioId))
-const splitOk = computed(() => storyboards.value.some((t) => t.shots.some((s) => !!s.splitAudioId)))
-const splitDone = ref(0)
-const splitTotal = ref(0)
-const splitProgress = computed(() => splitTotal.value ? Math.round(splitDone.value / splitTotal.value * 100) : 0)
-/** 没有克隆完成的口播音频就不能拆分（克隆中/一个都没完成=禁用） */
-const canSplitVoice = computed(() => !voiceBusy.value && storyboards.value.some((t) => t.scriptId && t.voiceAudioId && t.shots.length))
-async function splitVoiceToShots(): Promise<void> {
-  if (splitVoiceBusy.value) return
-  const tabs = storyboards.value.filter((t) => t.scriptId && t.voiceAudioId && t.shots.length)
-  if (!tabs.length) {
-    splitVoiceMsg.value = '先完成批量克隆：克隆完成会自动同步脚本并上传口播音频，之后才能拆分。'
-    return
-  }
-  splitVoiceBusy.value = true
-  splitTotal.value = tabs.length
-  splitDone.value = 0
-  splitVoiceMsg.value = '正在请求服务端按分镜拆分口播音频…（首次拆分走 whisper 对齐，分钟级耗时）'
-  try {
-    let okTabs = 0
-    let bound = 0
-    let firstError = ''
-    const missTabs: string[] = []
-    for (const tab of tabs) {
-      let split: { map: Map<number, string>; detail: string; undeployed: boolean }
-      try {
-        // 2026-11-26 服务端会话实证：绑定回写可能晚于 split——body 直带
-        // source_audio_id（=tab.voiceAudioId，克隆上传响应的音频库 id）
-        split = await shotSplitVoiceByScript(tab.scriptId, tab.voiceAudioId)
-      } catch (e) {
-        if (!firstError) firstError = errText(e) // 超时/网络等真实原因；404 才是未部署
-        missTabs.push(`${tab.name}（${errText(e).slice(0, 60)}）`)
-        continue
-      }
-      if (split.undeployed) {
-        if (!firstError) firstError = split.detail
-        missTabs.push(tab.name)
-        continue
-      }
-      if (!split.map.size) {
-        // 服务端业务明细逐字上屏（如「各镜 shot.audio 全空——先 distribute-voiceover 铺旁白再切分」）
-        if (!firstError) firstError = split.detail
-        missTabs.push(`${tab.name}（${split.detail.slice(0, 60)}）`)
-        continue
-      }
-      okTabs += 1
-      let tabBound = 0
-      tab.shots.forEach((s, i) => {
-        // 服务端 shot_index 0-based（2026-11-26 实测对齐）
-        const audioId = split.map.get((Number(s.index) || i + 1) - 1)
-        if (audioId) { s.splitAudioId = audioId; bound += 1; tabBound += 1 }
-      })
-      if (!tabBound) missTabs.push(tab.name)
-      splitDone.value += 1
-    }
-    if (!okTabs) {
-      if (firstError && !firstError.includes('HTTP 404')) {
-        splitVoiceMsg.value = `拆分失败：${firstError}`
-        notify('拆分失败', firstError)
-        return
-      }
-      splitVoiceMsg.value = ''
-      notify('服务端未部署', `当前服务端 ${serverUrl.value || '（默认地址）'} 未部署「声音按镜拆分」（/audio/voice/split-by-shots）——请检查服务端地址设置或升级服务端。`)
-      return
-    }
-    splitVoiceMsg.value = `拆分完成：${okTabs}/${tabs.length} 个脚本成功，绑定 ${bound} 镜${missTabs.length ? `；未拿到音频：${missTabs.join('、')}` : ''}（各分镜卡顶部可见）。`
-    notify('拆分完成', splitVoiceMsg.value)
-  } finally { splitVoiceBusy.value = false }
+// ── 克隆范围选择弹窗（2026-11-28 用户裁决：克隆声音先弹「选择哪个脚本」，像选择
+//    素材的智能分配一样——缺省只勾激活脚本，勾多个=多脚本各自克隆一条整段口播）──
+const clonePickDlg = ref<{ show: boolean; checked: Record<string, boolean> }>({ show: false, checked: {} })
+const cloneTabs = computed(() => storyboards.value.filter((t) => t.narrative.trim()))
+function openClonePick(): void {
+  const checked: Record<string, boolean> = {}
+  // 缺省=仅激活脚本（用户报障：此前两脚本一起克隆，正确节奏被打乱）
+  for (const t of cloneTabs.value) checked[t.id] = t.id === activeStoryboardId.value
+  clonePickDlg.value = { show: true, checked }
 }
-
-/** 本地路径 → 可播放 URL（2026-09-24：统一走 utils/fileUrl 的 toFileUrl——
- *  移植版 http 页面禁止 file:/// 子资源，本地媒体经宿主 /tintin/media 流式供给） */
+const cloneCheckedIds = computed(() => cloneTabs.value.filter((t) => clonePickDlg.value.checked[t.id]).map((t) => t.id))
+function confirmClonePick(): void {
+  clonePickDlg.value.show = false
+  void startSynthesizeVoice({ onlyTabIds: cloneCheckedIds.value })
+}
 
 /** TTS 引擎下拉选项（2026-09-20 服务端 TTS 统一入口上线：QwenTTS 启用，
  *  value 对齐契约 engine=qwen3；修正历史拼写 idexttts→indextts。
@@ -190,151 +125,146 @@ const refAudioOptions = computed(() => [
   ...(refSamples.value.length ? [] : [{ label: '未找到预设声音样本', value: '' }]),
 ])
 function onRefAudioChange(v: string | number): void { selectRefAudio(String(v)) }
-
-/** 激活分镜自己的整段克隆声音（2026-09-23 用户裁决：声音与脚本对齐——播放条只显示
- *  激活分镜的 voiceWav，随 tab 切换；此前平铺全部 tab 的声音，切换分镜不变，
- *  被误读为「声音没绑脚本」。旁白同源：文案内容一致时两条声音听感相同属预期，
- *  各分镜要不同声音请在「文案编写」页改各自旁白后再批量克隆） */
-const tabVoices = computed(() => {
-  const tab = activeStoryboard.value
-  if (!tab || !tab.voiceWav) return []
-  return [{ tabId: tab.id, name: tab.name, wav: tab.voiceWav, dur: tab.voiceDurSec }]
-})
 </script>
 
 <template>
       <!-- 2026-11-05 用户裁定：步骤条布局等级最高——显示在卡片框上面（与上一步/下一步同层） -->
       <VdStepBar :step="step" :steps="steps" @go="go" />
-      <section class="card">
-        <!-- 1. 视频输入目录行：2026-09-08 用户裁决删除——口播配音无视频输入功能，
-             配音对象自动取 Step2 已确认合成产物所在目录 -->
+      <!-- 2026-11-28 用户裁决：口播配音改左右布局（同视频素材步形态）——左=分镜脚本，
+           右=口播文案及声音/批量声音克隆/拆分声音/A-Roll 数字人/样本上传（#side 注入） -->
+      <CopywritingStoryboard mode="voice" side-panel>
+        <template #side>
+          <!-- 口播文案及声音（2026-11-28：voice 态右栏自持全量文案框+播放条，
+               不再顶置左列；与激活分镜绑定，随标签切换） -->
+          <section class="sb-side-g s3-side-g">
+            <div class="sb-side-title">口播文案及声音</div>
+            <div v-if="activeNarrative.trim()" class="carry-copy">
+              <textarea readonly rows="6" class="input carry-textarea">{{ activeNarrative }}</textarea>
+            </div>
+            <div v-else class="muted">先在「文案编写」页生成文案与分镜脚本，再点击「开始声音克隆」生成声音</div>
+            <div v-if="activeStoryboard?.voiceWav" class="s3-voice-row">
+              <span class="s3-voice-lbl">克隆声音</span>
+              <audio :key="activeStoryboard.voiceWav" class="s3-voice-audio" controls preload="auto"
+                :src="toFileUrl(activeStoryboard.voiceWav)"
+                :title="`分镜「${activeStoryboard.name}」克隆声音（${activeStoryboard.voiceDurSec > 0 ? fmtDur(activeStoryboard.voiceDurSec) : '时长未知'}）`" />
+              <span class="s3-voice-dur" :class="{ none: !activeStoryboard.voiceDurSec }">{{ activeStoryboard.voiceDurSec > 0 ? fmtDur(activeStoryboard.voiceDurSec) : '--:--' }}</span>
+            </div>
+          </section>
 
-        <!-- 口播文案（2026-11-05 用户裁定：移到分镜标签上方——voice 态分镜组件内不再
-             渲染文案行，消除重复显示；与激活分镜绑定，随标签切换） -->
-        <div v-if="activeNarrative.trim()" class="carry-copy">
-          <span class="sb-info">口播文案（旁白，与激活分镜脚本绑定，共 {{ activeNarrative.length }} 字；在「文案编写」页编辑）：</span>
-          <textarea readonly rows="6" class="input carry-textarea">{{ activeNarrative }}</textarea>
-          <span v-if="!tabVoices.length" class="muted">当前分镜暂无声音：点击下方「开始声音克隆」，即为各分镜旁白生成声音（完成后显示在下方分镜脚本的视频文案下面）</span>
-        </div>
-        <div v-else class="muted">先在「文案编写」页生成文案与分镜脚本，再点击「开始声音克隆」生成声音</div>
+          <!-- 批量声音克隆（2026-09-21 用户裁决：批量生成的所有脚本的声音克隆；
+               2026-11-28 迁入右栏，含「配置」=模型选择+设置声音克隆弹窗） -->
+          <section class="sb-side-g s3-side-g">
+            <div class="sb-side-title">批量声音克隆（全部分镜脚本）</div>
+            <div class="row ref-row">
+              <label class="label">参考声音:</label>
+              <TSelect :model-value="selectedRefSample ? `sample:${selectedRefSample.id}` : ''" :options="refAudioOptions" class="grow" @update:model-value="onRefAudioChange" />
+            </div>
+            <!-- 2026-11-28 用户裁决：样本播放条换行独立整行（窄右栏不挤占选择框） -->
+            <audio v-if="refPreviewUrl" :src="refPreviewUrl" controls preload="auto" class="ref-audio" />
+            <div class="row">
+              <label class="label">参考文案:</label>
+              <!-- 2026-11-28 用户裁决：默认 5 行 -->
+              <textarea v-model="refText" rows="5" class="input grow ref-text" placeholder="可选，填入样本台词..."></textarea>
+            </div>
+            <div class="row">
+              <label class="label">模型选择:</label>
+              <TSelect v-model="ttsEngine" :options="TTS_ENGINE_OPTIONS" class="tts-engine-select" />
+              <TButton label="设置声音克隆" variant="secondary" size="small" @click="openCloneParams" />
+            </div>
+            <!-- 2026-11-28 用户裁决：开始声音克隆换行占整行（窄右栏不与模型选择挤排） -->
+            <div class="row clone-run-row">
+              <TButton class="clone-run" label="开始声音克隆" :loading="voiceBusy" :icon="cloneOk ? 'check' : ''" title="选择要克隆的脚本后开始（缺省勾选当前脚本）" @click="openClonePick" />
+              <TButton v-if="lastCloneFailedIds.length" label="只重试失败项" variant="secondary"
+                :loading="voiceBusy" title="仅重新克隆上一轮失败的分镜声音（已成功的不重克）"
+                @click="retryFailedClones" />
+            </div>
+            <template v-if="voiceBusy">
+              <!-- 状态行两态（2026-11-29 用户报障「声音克隆已经完成了，但按钮还在处理」）：合成中=「正在
+                   克隆声音 k/n…」；全部产物 wav 已落盘、主进程仍在做字幕对齐=「声音已生成…正在对齐
+                   字幕…」。批次返回即释放按钮，口播上传音频库+脚本同步转后台（文案见 cloneStatusLineOf） -->
+              <div class="concat-status-line">{{ cloneStatusLine }}</div>
+              <div class="clone-progress-bar"><div class="clone-progress-fill" :style="{ width: voiceProgress + '%' }"></div></div>
+            </template>
+          </section>
 
-        <!-- 分镜脚本（公共组件 voice 态，始终显示；2026-09-21 用户报障：从视频素材返回本步时分镜消失） -->
-        <CopywritingStoryboard mode="voice" />
+          <!-- A-Roll 数字人（2026-11-28 自视频素材步迁入；按自然停顿段制） -->
+          <section class="sb-side-g s3-side-g">
+            <ArollPausePanel />
+          </section>
 
+          <!-- 上传新样本区迁出右栏（2026-11-28 用户裁决：放整界面底部，见面板尾部） -->
+        </template>
+      </CopywritingStoryboard>
+
+      <!-- 上传新样本（2026-11-28 用户裁决：原页尾区放整界面底部全宽；无想要的声音样本时用） -->
+      <section v-if="step === 1" class="ns-section ns-section--bottom">
+        <div class="ns-title">没有想要的样本？上传音频创建新样本</div>
+            <div
+              class="dropzone"
+              :class="{ 'is-active': nsDragging, 'has-file': !!nsFilePath }"
+              @click="pickNsFile"
+              @drop.prevent="onNsDropForward"
+              @dragover.prevent="acceptFileDragOver($event); onNsDragOver(); nsDragging = true"
+              @dragleave.prevent="onNsDragLeave(); nsDragging = false"
+            >
+              <svg v-if="!nsFilePath" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+              </svg>
+              <div class="dropzone__text">
+                <template v-if="!nsFilePath">
+                  <span class="dropzone__main">点击选择音频或拖拽到此处</span>
+                  <span class="dropzone__hint">支持 MP3 / WAV / M4A / FLAC</span>
+                </template>
+                <template v-else>
+                  <span class="dropzone__main">{{ nsFileName }}</span>
+                  <span class="dropzone__hint">点击重新选择</span>
+                </template>
+              </div>
+            </div>
+            <div v-if="nsFilePath" class="ns-fields">
+              <div class="ns-field">
+                <label class="ns-label">样本名称 *</label>
+                <input v-model="nsName" class="input" placeholder="例：小美-温柔女声" />
+              </div>
+              <div class="ns-field">
+                <div class="ns-field-head">
+                  <label class="ns-label">对应文字（可选）</label>
+                  <TButton label="识别参考文字" size="small" :loading="nsTranscribing" :disabled="!nsFilePath" @click="transcribeNewSample" />
+                </div>
+                <textarea v-model="nsText" class="input ns-textarea" rows="2" placeholder="与参考音频一致的文字；也可点击右侧按钮自动识别"></textarea>
+              </div>
+              <div class="ns-actions">
+                <TButton label="上传为样本" icon="upload" :loading="nsBusy" :disabled="!nsFilePath || !nsName.trim()" @click="uploadNewSampleRef" />
+              </div>
+              <div v-if="nsError" class="ns-msg ns-err">{{ nsError }}</div>
+              <div v-if="nsSuccess" class="ns-msg ns-ok">{{ nsSuccess }}</div>
+            </div>
       </section>
 
-    <!-- 批量声音克隆（2026-09-21 用户裁决：批量生成的所有脚本的声音克隆，独立分组） -->
-    <section class="card">
-      <div class="fx-pack-title">批量声音克隆（全部分镜脚本）</div>
-
-        <!-- 2. 参考声音（2026-09-21 用户裁决：移到克隆操作行上方，选定声音即开始克隆；
-             对齐 VoiceClone 页形态：样本下拉 + 常驻播放条换 src；数据源 = GET /voice/samples；
-             选中样本自动带出参考文案） -->
-        <div class="row ref-row">
-          <label class="label">参考声音:</label>
-          <TSelect :model-value="selectedRefSample ? `sample:${selectedRefSample.id}` : ''" :options="refAudioOptions" class="grow" @update:model-value="onRefAudioChange" />
-          <!-- 2026-09-09 用户裁决：播放条放到样本下拉框后面（同行右侧）。2026-09-11
-               实测修复：TSelect 根默认 width:100% 会独占整行把播放条挤到下一行 →
-               行内归位为弹性填充（.ref-row 规则） -->
-          <audio v-if="refPreviewUrl" :src="refPreviewUrl" controls preload="auto" class="ref-audio" />
-        </div>
-
-        <!-- 3. 参考文案行（2026-09-11 用户裁决：单行显示不全 → 两行 textarea） -->
-        <div class="row">
-          <label class="label">参考文案:</label>
-          <textarea v-model="refText" rows="2" class="input grow ref-text" placeholder="可选，填入样本台词..."></textarea>
-        </div>
-
-        <div class="row between clone-row">
-          <div class="row clone-eng-row">
-            <!-- 2026-11-26 用户裁决：引擎下拉补「模型选择:」标签，与上两行格式对齐 -->
-            <label class="label">模型选择:</label>
-            <TSelect v-model="ttsEngine" :options="TTS_ENGINE_OPTIONS" class="tts-engine-select" />
-            <TButton label="设置声音克隆" variant="secondary" size="small" @click="openCloneParams" />
+      <!-- 克隆范围选择（2026-11-28 用户裁决：克隆声音先选脚本——像选择素材的智能
+           分配形态；缺省只勾激活脚本，勾多个=各自克隆一条整段口播） -->
+      <div v-if="clonePickDlg.show" class="modal-mask" @click.self="clonePickDlg.show = false">
+        <div class="modal clone-pick-modal">
+          <span class="modal-title">选择要克隆声音的脚本</span>
+          <span class="hint">勾选要克隆的分镜脚本（缺省勾选当前脚本）；每份脚本各自克隆一条整段口播。</span>
+          <div class="clone-pick-list">
+            <label v-for="t in cloneTabs" :key="t.id" class="clone-pick-row">
+              <input v-model="clonePickDlg.checked[t.id]" type="checkbox" />
+              <span class="clone-pick-name" :title="t.name">{{ t.name }}</span>
+              <span class="clone-pick-info">{{ t.narrative.length }} 字<template v-if="t.voiceWav"> · 已有声</template><template v-if="t.id === activeStoryboardId"> · 当前</template></span>
+            </label>
+            <span v-if="!cloneTabs.length" class="muted">没有可克隆的旁白：请先在「文案编写」页生成文案。</span>
           </div>
-          <!-- 2026-11-26 用户裁决：按钮改名「开始声音克隆」；完成亮对号（数据派生防丢失） -->
-          <TButton label="开始声音克隆" :loading="voiceBusy" :icon="cloneOk ? 'check' : ''" @click="startSynthesizeVoice" />
-          <!-- 只重试失败项（2026-11-05 用户裁定：服务端 TTS 资源性单条失败——不再重克已成功的） -->
-          <TButton v-if="lastCloneFailedIds.length" label="只重试失败项" variant="secondary"
-            :loading="voiceBusy" title="仅重新克隆上一轮失败的分镜声音（已成功的不重克）"
-            @click="retryFailedClones" />
-        </div>
-
-        <!-- 7. 配音动作已迁 Step4 统一合成（2026-09-09 用户裁决：Step3 只合成口播声音，
-             配音+特效烧制+BGM 混音在第四步点「开始混音合成」一键完成） -->
-
-
-        <!-- 克隆批量进度（2026-11-05 用户裁定：按文案个数整体进度+进行到哪个；
-             主进程逐条 emitRow 聚合为整体百分比） -->
-        <template v-if="voiceBusy">
-          <!-- 2026-11-05 用户问「第二步为何显示字体加载提示」：全局 statusText 会被
-               无关预取（如字体加载）写入，进度块不再回显它，只显示克隆自身进度 -->
-          <div class="concat-status-line">正在克隆声音 {{ voiceDone }}/{{ voiceTotal }}：{{ cloneProgressLabel }}（{{ voiceProgress }}%）</div>
-          <!-- div 确定性进度条（2026-11-05 用户报障原生 progress 暗色下不可见） -->
-          <div class="clone-progress-bar"><div class="clone-progress-fill" :style="{ width: voiceProgress + '%' }"></div></div>
-        </template>
-      </section>
-
-        <!-- 拆分声音到分镜脚本（2026-11-26 用户裁决：独立成行、主按钮样式；
-             服务端按契约把各脚本整段克隆口播按镜拆分，逐镜绑定（卡顶「拆分口播」回显）） -->
-        <div class="row split-voice-row">
-          <!-- 2026-11-26 用户裁决：成功后按钮亮完成对号（口径同生成剪辑方案）；按钮后的
-               完成文案删除——结果走 notify 弹窗，逐镜标识在各分镜卡上 -->
-          <TButton label="拆分声音到分镜脚本" :loading="splitVoiceBusy" :disabled="!canSplitVoice"
-            :icon="splitOk ? 'check' : ''"
-            :title="canSplitVoice ? '把每个分镜脚本绑定的整段克隆口播按镜时长拆分，逐镜绑定（A-Roll 数字人读该镜音频）' : '先完成批量克隆人声合成（生成口播音频并同步脚本）后才能拆分'"
-            @click="splitVoiceToShots" />
-          <span v-if="!canSplitVoice" class="muted">先完成批量克隆人声合成，生成口播音频后才能拆分。</span>
-        </div>
-        <template v-if="splitVoiceBusy">
-          <div class="concat-status-line">正在拆分声音 {{ splitDone }}/{{ splitTotal }}：逐镜对齐口播（首次走 whisper 对齐，分钟级）</div>
-          <div class="clone-progress-bar"><div class="clone-progress-fill" :style="{ width: splitProgress + '%' }"></div></div>
-        </template>
-
-        <!-- 导航行（2026-11-26 用户裁决：移除，容器悬浮底栏统一渲染） -->
-    <div v-if="step === 1" class="ns-section">
-      <div class="ns-title">没有想要的样本？上传音频创建新样本</div>
-      <div
-        class="dropzone"
-        :class="{ 'is-active': nsDragging, 'has-file': !!nsFilePath }"
-        @click="pickNsFile"
-        @drop.prevent="onNsDropForward"
-        @dragover.prevent="acceptFileDragOver($event); onNsDragOver(); nsDragging = true"
-        @dragleave.prevent="onNsDragLeave(); nsDragging = false"
-      >
-        <svg v-if="!nsFilePath" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
-        </svg>
-        <div class="dropzone__text">
-          <template v-if="!nsFilePath">
-            <span class="dropzone__main">点击选择音频或拖拽到此处</span>
-            <span class="dropzone__hint">支持 MP3 / WAV / M4A / FLAC</span>
-          </template>
-          <template v-else>
-            <span class="dropzone__main">{{ nsFileName }}</span>
-            <span class="dropzone__hint">点击重新选择</span>
-          </template>
+          <div class="row between clone-pick-actions">
+            <span class="muted">已选 {{ cloneCheckedIds.length }}/{{ cloneTabs.length }} 个脚本</span>
+            <div class="row">
+              <TButton label="取消" plain @click="clonePickDlg.show = false" />
+              <TButton label="开始克隆" :loading="voiceBusy" :disabled="!cloneCheckedIds.length" @click="confirmClonePick" />
+            </div>
+          </div>
         </div>
       </div>
-      <div v-if="nsFilePath" class="ns-fields">
-        <div class="ns-field">
-          <label class="ns-label">样本名称 *</label>
-          <input v-model="nsName" class="input" placeholder="例：小美-温柔女声" />
-        </div>
-        <div class="ns-field">
-          <div class="ns-field-head">
-            <label class="ns-label">对应文字（可选）</label>
-            <TButton label="识别参考文字" size="small" :loading="nsTranscribing" :disabled="!nsFilePath" @click="transcribeNewSample" />
-          </div>
-          <textarea v-model="nsText" class="input ns-textarea" rows="2" placeholder="与参考音频一致的文字；也可点击右侧按钮自动识别"></textarea>
-        </div>
-        <div class="ns-actions">
-          <TButton label="上传为样本" icon="upload" :loading="nsBusy" :disabled="!nsFilePath || !nsName.trim()" @click="uploadNewSampleRef" />
-        </div>
-        <div v-if="nsError" class="ns-msg ns-err">{{ nsError }}</div>
-        <div v-if="nsSuccess" class="ns-msg ns-ok">{{ nsSuccess }}</div>
-      </div>
-    </div>
+
       <div v-if="cloneParamsDlg.show" class="modal-mask" @click.self="closeCloneParams">
         <div class="modal">
           <span class="modal-title">设置声音克隆</span>
@@ -374,7 +304,7 @@ const tabVoices = computed(() => {
           </template>
           <template v-else-if="cloneParamsDlg.engine === 'voxcpm'">
           <div class="cp-field">
-            <span class="hint">VoxCPM2 克隆参数只有「样本参考文本」（ref_text，必填——由样本转写自动填充，第三步上方可编辑）。不支持 IndexTTS 的语速/情感数值参数，也不支持 QwenTTS 的预置音色/指令文本。合成时长契约无上限声明，长文案由宿主按句拆分拼接。</span>
+            <span class="hint">VoxCPM2 克隆参数只有「样本参考文本」（ref_text，必填——由样本转写自动填充，右侧可编辑）。不支持 IndexTTS 的语速/情感数值参数，也不支持 QwenTTS 的预置音色/指令文本。合成时长契约无上限声明，长文案由宿主按句拆分拼接。</span>
           </div>
           </template>
           <div class="cp-field">
@@ -395,25 +325,26 @@ const tabVoices = computed(() => {
 </template>
 
 <style scoped>
-.spacer { flex: 1; }
-.ta-c { text-align: center; }
 .card { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-/* 2026-09-07 用户裁决：全程序拖拽上传区高度统一 min-height 120px（以本区原高 ≈80px 基准 +1/2），内容垂直居中 */
-.dropzone { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; min-height: 120px; padding: var(--space-5); background: color-mix(in srgb, var(--primary) 6%, var(--surface-container)); border: 1.5px dashed color-mix(in srgb, var(--primary) 40%, var(--border)); border-radius: var(--radius-lg); cursor: pointer; color: var(--foreground); transition: border-color var(--duration-fast), background var(--duration-fast); }
-.dropzone:hover { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface-container)); }
-/* Step1 解析进度条（复用 vd-progress 配色） */
-.split-progress { margin: 6px 0 2px; }
+/* 右栏注入组（#side 槽内容带本组件作用域——sb-side-g/sb-side-title 需本面板同款
+   定义，与 CopywritingStoryboard 内右栏组样式保持一致，见 Step2Panel 同款先例） */
+.s3-side-g { display: flex; flex-direction: column; gap: 8px; padding: var(--space-5); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.sb-side-title { font-size: 13px; font-weight: 600; color: var(--foreground); }
 .row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
-.row.right { justify-content: flex-end; }
-.row.left { justify-content: flex-start; }
-.label, .card-title { font-size: 13px; font-weight: 600; color: var(--foreground); }
+/* 2026-11-28 用户裁决：label 不随窄列折字（竖排「模型/选/择」修正） */
+.label { white-space: nowrap; }
+/* 开始声音克隆整行占满（2026-11-28 用户裁决：布局占满）；只重试失败项同行续排 */
+.clone-run-row { display: flex; flex-wrap: wrap; gap: var(--space-3); width: 100%; }
+.clone-run-row :deep(.t-button), .clone-run { flex: 1 1 100%; }
+.label { font-size: 13px; font-weight: 600; color: var(--foreground); }
 .muted { color: var(--muted-foreground); font-size: 12px; }
 .hint { color: var(--muted-foreground); font-size: 12px; }
+.sb-info { font-size: 12px; color: var(--muted-foreground); }
 .input { height: 32px; padding: 0 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--foreground); outline: none; font-size: 13px; }
 .input:focus { border-color: var(--primary); }
 .input.grow { flex: 1; min-width: 120px; }
-/* 弹窗（产品信息 / 口播文案查看） */
+/* 弹窗（设置声音克隆） */
 .modal-mask {
   position: fixed; inset: 0; z-index: 1002; display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,.7);
@@ -422,65 +353,68 @@ const tabVoices = computed(() => {
   display: flex; flex-direction: column; gap: 12px; width: 440px; max-width: 90vw; max-height: 80vh;
   padding: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
-.modal-wide { width: 600px; }
-/* 口播弹窗三块 1:1:1（2026-09-11 用户裁决）：左列=内嵌产品选择区（其内部
-   列表 : 详情预览 = 对半），右列=填写表单——列表 : 详情 : 表单 ≈ 1 : 1 : 1 */
-.modal-pick { width: 80vw; max-width: 90vw; height: 80vh; }
-.pick-right .modal-field { flex: 0 0 auto; }
-/* 2026-09-09 用户裁决：字段换行（label 上、输入框下占满整行） */
-.pick-right .modal-field--stack { flex-direction: column; align-items: stretch; gap: 6px; }
-.pick-right .modal-field--stack label { width: auto; }
-.pick-right .modal-field--stack :deep(.input) { width: 100%; flex: none; }
-.pick-right .modal-field.modal-extra { flex: 1 1 auto; min-height: 0; }
-/* 2026-09-09 用户裁决：补充卖点与上方输入框左右对齐（占满整行），高度弹性填满
-  剩余空间（不出现右侧滚动条） */
-.pick-right .modal-textarea--tall { min-height: 0; height: auto; flex: 1 1 auto; width: 100%; }
-/* 生成/取消与右侧表单贴底（2026-09-09 裁决：预览确认按钮已删，点行即选） */
-.pick-right .modal-actions { margin-top: auto; }
-.pick-right .modal-actions--split { justify-content: stretch; gap: 12px; }
-.pick-right .modal-actions--split :deep(.t-button) { flex: 1 1 0; }
-.modal-textarea--tall { min-height: 220px; }
 .modal-title { font-size: 15px; font-weight: 600; }
-.modal-field { display: flex; align-items: center; gap: 8px; }
-.modal-field label { width: 64px; flex: none; font-size: 13px; }
-.modal-field.modal-extra { align-items: flex-start; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
-/* Step3 口播配音样式（对照 VoiceRowDetailWidget 三行布局；颜色走 V3 design tokens） */
-/* Step3 参考声音行（2026-09-09 用户裁决：播放条与样本下拉同行、位于其后；
-   2026-09-11 修复：TSelect 根默认 width:100%，在 flex-wrap 行内独占整行把
-   播放条挤到下一行 → 行内将下拉归位为弹性填充，宽度交给剩余空间） */
+/* 参考声音行（播放条与样本下拉同行；TSelect 根默认 width:100% 曾把播放条挤下一行） */
 .ref-row :deep(.t-select) { flex: 1 1 0; width: auto; min-width: 0; }
-.ref-audio { height: 32px; width: 320px; flex: 0 1 auto; }
-/* 参考文案（2026-09-11 用户裁决：单行 input 显示不全 → 两行高度，可纵向拉伸）。
-   源序必须在 .input 之后（同特异性覆盖其 height:32px / padding:0 10px） */
+.ref-audio { height: 32px; width: 100%; flex: 0 1 auto; }
+/* 参考文案（默认 5 行；可纵向拉伸；源序在 .input 之后覆盖其 height:32px） */
 .ref-text {
-  height: auto; min-height: 52px; padding: 6px 10px;
+  height: auto; min-height: 132px; padding: 6px 10px;
   line-height: 1.5; font-family: inherit; resize: vertical;
 }
-/* 页尾上传新样本（VoiceClone upload-section 同款卡片 + dropzone 拖拽区） */
-.ns-section {
-  padding: var(--space-5);
-  background: var(--surface-container);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+/* 克隆进度（确定性进度条，2026-11-05 用户报障原生 progress 暗色下不可见） */
+.concat-status-line { font-size: 11px; color: var(--primary); margin: 4px 0 2px; }
+.clone-progress-bar { width: 100%; height: 8px; background: var(--surface-container); border-radius: 4px; overflow: hidden; }
+.clone-progress-fill { height: 100%; background: var(--primary); border-radius: 4px; transition: width 0.3s; }
+.clone-row { align-items: center; flex-wrap: nowrap; }
+.clone-row :deep(.t-button) { height: var(--size-input-height); }
+/* 引擎选择+设置按钮同行不换行 */
+.clone-eng-row { flex-wrap: nowrap; }
+/* TTS 引擎下拉（不占满） */
+.tts-engine-select { width: 220px; flex: none; }
+/* 克隆范围选择弹窗（2026-11-28） */
+.clone-pick-modal { width: 480px; }
+.clone-pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; padding: 6px 8px; background: var(--surface-container); border-radius: var(--radius-md, 6px); }
+.clone-pick-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--foreground); cursor: pointer; min-width: 0; padding: 4px; border-radius: 4px; }
+.clone-pick-row:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.clone-pick-name { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.clone-pick-info { flex: 1 1 auto; min-width: 0; text-align: right; color: var(--muted-foreground); font-size: 11px; }
+.clone-pick-actions { margin-top: 4px; }
+/* 设置声音克隆弹窗 */
+.cp-field { display: flex; flex-direction: column; gap: 6px; }
+.cp-value { font-size: 13px; font-weight: 700; color: var(--primary); }
+.cp-labels { font-size: 11px; color: var(--muted-foreground); }
+.cp-tip { font-size: 11px; color: var(--muted-foreground); line-height: 1.5; }
+/* 口播文案带（右栏组内；确认合成后自动填入各行配音文案） */
+.carry-copy { display: flex; flex-direction: column; gap: 6px; }
+/* 内容区高度（2026-09-30 用户裁决：192px，rows 6 同步） */
+.carry-textarea {
+  height: auto; min-height: 192px; padding: 8px 10px;
+  line-height: 1.6; font-family: inherit; resize: vertical;
 }
+/* 克隆声音播放条（右栏组内单行：名称定宽在左、时长在右，audio 吃中间剩余宽度） */
+.s3-voice-row { display: flex; align-items: center; gap: 8px; }
+.s3-voice-lbl { flex: none; font-size: 12px; font-weight: 600; color: var(--foreground); }
+.s3-voice-audio { flex: 1 1 auto; width: auto; min-width: 0; height: 32px; }
+.s3-voice-dur { flex: none; font-size: 11px; font-weight: 700; color: var(--success); }
+.s3-voice-dur.none { color: var(--muted-foreground); font-weight: 400; }
+/* 页尾上传新样本（VoiceClone upload-section 同款卡片 + dropzone 拖拽区） */
 .ns-title {
   font-size: var(--font-size-lead); font-weight: var(--font-weight-semibold);
-  color: var(--foreground); margin-bottom: var(--space-4);
+  color: var(--foreground);
 }
-.dropzone {
-  display: flex; align-items: center; gap: var(--space-3); min-height: 120px; padding: var(--space-5);
+.dropzone { display: flex; align-items: center; gap: var(--space-3); min-height: 120px; padding: var(--space-5);
   background: color-mix(in srgb, var(--primary) 6%, var(--surface-container));
   border: 1.5px dashed color-mix(in srgb, var(--primary) 40%, var(--border));
   border-radius: var(--radius-lg); color: var(--muted-foreground); cursor: pointer;
-  transition: border-color var(--duration-fast), background var(--duration-fast);
-}
+  transition: border-color var(--duration-fast), background var(--duration-fast); }
 .dropzone:hover, .dropzone.is-active { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface-container)); }
 .dropzone.has-file { border-style: solid; color: var(--foreground); }
 .dropzone__text { display: flex; flex-direction: column; gap: 2px; }
 .dropzone__main { font-size: var(--font-size-body); font-weight: var(--font-weight-medium); color: var(--foreground); }
 .dropzone__hint { font-size: var(--font-size-caption); color: var(--muted-foreground); }
-.ns-fields { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-4); }
+.ns-fields { display: flex; flex-direction: column; gap: var(--space-3); }
 .ns-field { display: flex; flex-direction: column; gap: var(--space-2); }
 .ns-label { font-size: var(--font-size-caption); font-weight: var(--font-weight-medium); color: var(--foreground-muted); }
 .ns-field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
@@ -489,69 +423,4 @@ const tabVoices = computed(() => {
 .ns-msg { font-size: var(--font-size-caption); }
 .ns-err { color: var(--error, var(--destructive, #e5484d)); }
 .ns-ok { color: var(--success, #2e9e5b); }
-/* 2026-09-22 用户裁决：旧「待合成视频列表」表移除，其行样式（voice-table/vd-* 行簇）一并清除；
-   保留 .vd-voice-audio/.vd-dur-voice/.vd-progress/.concat-status-line（分镜声音播放条与克隆进度仍用） */
-/* 行内原生试听播放条（2026-09-15 用户裁决：<audio controls>，Chromium 原生控件） */
-.vd-voice-audio {
-  width: 260px; height: 32px; vertical-align: middle;
-}
-.concat-status-line { font-size: 11px; color: var(--primary); margin: 4px 0 2px; }
-.vd-dur-voice { flex: none; width: 60px; text-align: right; font-size: 11px; font-weight: 700; color: var(--success); }
-.vd-dur-voice.none { color: var(--muted-foreground); font-weight: 400; }
-.vd-progress { width: 100%; height: 6px; appearance: none; border-radius: 3px; overflow: hidden; }
-.clone-progress-bar { width: 100%; height: 8px; background: var(--surface-container); border-radius: 4px; overflow: hidden; }
-.clone-progress-fill { height: 100%; background: var(--primary); border-radius: 4px; transition: width 0.3s; }
-.vd-progress::-webkit-progress-bar { background: var(--surface-container); }
-.vd-progress::-webkit-progress-value { background: var(--primary); transition: width 0.3s; }
-/* 2026-09-10 用户裁决：设置组靠左、克隆主操作居最右（两端对齐）。
-   2026-09-11 用户裁决：本行控件等高——下拉 34 / 小按钮 28 / 主按钮 36 三种高度
-   混排 → 统一为输入高度 34px（与下拉及页面表单控件同口径，含四颗按钮） */
-.clone-row { align-items: center; flex-wrap: nowrap; }
-/* 引擎选择+设置按钮同行不换行（2026-11-05 用户裁定：设置声音克隆放在引擎下拉后的
-   空位，不单独换行） */
-.clone-eng-row { flex-wrap: nowrap; }
-/* 拆分声音到分镜脚本（2026-11-26 用户裁决：克隆组外独占一行、主按钮样式、运行时进度条） */
-.split-voice-row { margin-top: 2px; flex-wrap: wrap; }
-.split-voice-row :deep(.t-button) { flex: 1 1 0; height: var(--size-input-height); }
-.clone-row :deep(.t-button) { height: var(--size-input-height); }
-/* TTS 引擎下拉（表格标题行内，不占满） */
-.tts-engine-select { width: 220px; flex: none; }
-/* 设置声音克隆弹窗 */
-.cp-field { display: flex; flex-direction: column; gap: 6px; }
-.cp-value { font-size: 13px; font-weight: 700; color: var(--primary); }
-.cp-labels { font-size: 11px; color: var(--muted-foreground); }
-.cp-tip { font-size: 11px; color: var(--muted-foreground); line-height: 1.5; }
-/* 配音文案编辑弹窗：原文/修改后左右对照 1:1（2026-09-11 用户裁决：左右并排等宽，
-   而非上原文下编辑框；两栏等高，原文栏为只读框、修改栏为编辑 textarea） */
-.edit-cols { display: flex; gap: var(--space-3); align-items: stretch; }
-.edit-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.edit-col .vd-orig {
-  flex: 1 1 auto; min-height: 300px; padding: 8px;
-  background: var(--surface-container); border: 1px solid var(--border);
-  border-radius: var(--radius-md); color: var(--foreground); font-size: 13px;
-  white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto;
-}
-.bgm-pick-right .row { gap: 6px; }
-/* 2026-09-21 用户裁决：本步只有声音 → 右侧配音预览栏删除，
-   vd-unified 两栏壳/vd-split 分隔条样式一并移除（全宽单栏） */
-/* 第一步文案带过来（无视频行时展示；确认合成后自动填入各行配音文案） */
-.carry-copy { display: flex; flex-direction: column; gap: 6px; }
-/* 分镜卡/旁白小框样式已随分镜界面迁至公共组件 CopywritingStoryboard.vue */
-
-/* 左上角框内的分镜声音播放条列表（2026-09-21 用户裁决：克隆完成后就地试听） */
-.carry-voice-list { display: flex; flex-direction: column; gap: 6px; }
-/* 2026-09-29 用户裁决：名称/播放条/时长同一行——名称定宽在左、时长在右，
-   <audio> flex-grow 吃中间剩余宽度（替代旧 260px 定宽） */
-.carry-voice-row { display: flex; align-items: center; gap: 8px; }
-.carry-voice-row .vd-voice-audio { flex: 1 1 auto; width: auto; min-width: 0; }
-.carry-voice-name {
-  flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 12px; font-weight: 600; color: var(--foreground);
-}
-/* 源序在 .input 之后（覆盖其 height:32px / padding:0 10px）。
-   2026-09-30 用户裁决：内容区高度翻倍（96px → 192px，rows 3→6 同步） */
-.carry-textarea {
-  height: auto; min-height: 192px; padding: 8px 10px;
-  line-height: 1.6; font-family: inherit; resize: vertical;
-}
 </style>

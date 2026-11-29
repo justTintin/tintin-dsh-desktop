@@ -23,6 +23,7 @@ import CopywritingStep1Panel from '../src/components/media-tools/copywriting-mon
 import CopywritingMontage from '../src/components/media-tools/copywriting-montage/CopywritingMontage.vue'
 import CopywritingStep2Panel from '../src/components/media-tools/copywriting-montage/CopywritingStep2Panel.vue'
 import CopywritingStoryboard from '../src/components/media-tools/copywriting-montage/CopywritingStoryboard.vue'
+import ArollPausePanel from '../src/components/media-tools/copywriting-montage/ArollPausePanel.vue'
 import VoiceoverPickerDialog from '../src/components/media-tools/VoiceoverPickerDialog.vue'
 import { copywritingMontageShellKey } from '../src/components/media-tools/copywriting-montage/copywritingMontageUiContext'
 import { storyboardShotsExpanded } from '../src/composables/storyboardShotsState'
@@ -76,7 +77,7 @@ function fakeShell() {
       // 逐镜逐轨生成状态（2026-11-26 四源四轨：fake shell 同步补成员）
       shotMatMsg: ref(''),
       shotGenStates: ref({}), shotGenActiveOf: () => false, shotGenStateOf: () => undefined,
-      shotBatchAI: async () => {}, shotBatchARoll: async () => {}, shotBatchProgressOf: () => ({ total: 0, done: 0, failed: 0, active: 0 }),
+      shotBatchAI: async () => {}, shotBatchProgressOf: () => ({ total: 0, done: 0, failed: 0, active: 0 }),
       toAbsolute: (p: string) => p,
       storyboards,
       activeStoryboardId,
@@ -165,12 +166,13 @@ describe('CopywritingStep1Panel 渲染冒烟（1105 批一改版）', () => {
     shell.s.activeStoryboardId.value = 't1'
     shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
     const html = await renderWithShell(CopywritingStep2Panel, shell)
-    // 右栏组标题（次序=注入序：素材库 → AI生成；文案声音/A-Roll 两组组件内自持在前）
+    // 右栏组标题（次序=注入序：素材库 → AI生成；文案声音组组件内自持在前）。
+    // 2026-11-28 A-Roll 退役按镜制：视频素材右栏不再有 A-Roll 组（迁口播配音右栏）
     expect(html).toContain('口播文案及声音')
-    expect(html).toContain('视频素材：A-Roll')
+    expect(html).not.toContain('视频素材：A-Roll')
     expect(html).toContain('视频素材：素材库')
     expect(html).toContain('视频素材：AI生成')
-    expect(html.indexOf('视频素材：A-Roll')).toBeLessThan(html.indexOf('视频素材：素材库'))
+    expect(html.indexOf('口播文案及声音')).toBeLessThan(html.indexOf('视频素材：素材库'))
     expect(html.indexOf('视频素材：素材库')).toBeLessThan(html.indexOf('视频素材：AI生成'))
     // 分割线可拖（占位元素）+ 组内关键件（选择素材/生成剪辑方案/参数设置随脚本留左栏）
     expect(html).toContain('sb-div')
@@ -308,14 +310,14 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(voice).not.toContain('本脚本输出画幅')
   })
 
-  it('四源四轨：轨道瓦片 + 右列单选/搜索按钮 + A-Roll 组（2026-11-26 用户裁决）', async () => {
+  it('三轨瓦片：轨道瓦片 + 复选/搜索按钮（2026-11-26 四源四轨；2026-11-28 A-Roll 退役=三轨）', async () => {
     const { shell } = fakeShell()
     shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
     shell.s.activeStoryboardId.value = 't1'
     shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
     storyboardShotsExpanded.value = true
     const idle = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material' })
-    // 四轨瓦片 + 右列控制 + A-Roll 组（图1/图2 红框位）
+    // 三轨瓦片 + 瓦片级控制（2026-11-28：素材/AI生成/在线搜索）
     expect(idle).toContain('seg-tracks')
     // 2026-11-26 用户裁决：右列复选/搜索钮退役——复选上瓦片右上（cell-check，仅
     // material 态）、在线搜索钮入搜索瓦片下半（cell-search）
@@ -325,22 +327,16 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(idle).toContain('>在线搜索<')
     expect(idle).not.toContain('seg-ctl') // 右列控制列已删
     expect(idle).not.toContain('>在线搜索素材<') // 旧列钮文案随删（title 内文字不算）
-    expect(idle).toContain('生成A-Roll') // TrackBatchBar kind=aroll 组按钮
-    expect(idle).toContain('A-Roll 数字人') // TrackBatchBar kind=aroll 组标题
+    // 2026-11-28 A-Roll 退役按镜制：material 态不再渲染任何批量组（A-Roll 组迁口播
+    // 配音右栏、AI 组在视频素材右栏注入），卡片瓦片=素材/AI生成/在线搜索三轨
+    expect(idle).not.toContain('生成A-Roll')
+    expect(idle).not.toContain('A-Roll 数字人')
     expect(idle).toContain('track-ph') // 未绑定占位图
     expect(idle).toContain('素材状态：未绑定素材') // 素材状态行单行口径（1126 用户裁决）
-    expect(idle).toContain('上传人物图')
-    expect(idle).toContain('拆分口播') // 卡顶拆分声音绑定回显（1126 用户裁决）
-    // 停止按钮显隐（1127 用户裁决 + 1048 实机报障回归：script computed 里 Ref 必须
-    // 手动解包，否则停止钮永不渲染）——空闲不显示；跑批本组显示、跨组不显示
+    expect(idle).not.toContain('上传人物图') // 2026-11-28：人物图随 A-Roll 组迁口播配音右栏
+    // 2026-11-28 A-Roll 退役按镜制：material 态不再渲染批量组（AI 组停止钮随其迁
+    // 视频素材右栏注入，停止口径回归在 shot-material-gen 用例），本页无停止钮
     expect(idle).not.toContain('停止等待')
-    shell.s.shotMatBusy.value = true
-    shell.s.shotMatActiveGroup.value = 'aroll'
-    const running = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material' })
-    expect(running).toContain('停止等待') // A-Roll 跑批：本组生成按钮旁出现停止
-    shell.s.shotMatActiveGroup.value = 'ai'
-    const cross = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material' })
-    expect(cross).not.toContain('停止等待') // AI 跑批：A-Roll 组不出现停止（归属闸）
     // 素材复选框（2026-11-26 用户裁决：默认全选；「选择素材（追加）」按钮删除——
     // 解绑全部移到素材状态行最右，无绑定镜不渲染）
     expect(idle).toContain('勾选后参与素材匹配/绑定（默认勾选；「解绑全部」清空该镜全部视频源）')
@@ -382,6 +378,115 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
     expect(html).not.toContain('选择分镜脚本')
     expect(html).toContain('AI 生成分镜脚本')
+  })
+
+  it('文案标签在分镜脚本生成成功后显示对号（2026-11-28 用户裁决）：已有分镜的标签带 ✓，仅文案标签不带', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '价格冲击式'), tab('t2', '成分背书式'), tab('t3', '场景带入式')]
+    shell.s.activeStoryboardId.value = 't2'
+    const before = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
+    expect(before).not.toContain('sb-tab-done') // 生成前三份都是仅文案标签：全无对号
+    // 批量补全后（串行逐份写回 shots）：仅 t2 已生成分镜
+    shell.s.storyboards.value = [tab('t1', '价格冲击式'), tab('t2', '成分背书式', [shot()]), tab('t3', '场景带入式')]
+    shell.s.copyShots.value = shell.s.storyboards.value[1]!.shots
+    const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
+    expect(html.match(/sb-tab-done/g)).toHaveLength(1)
+    expect(html).toContain('>✓</span>') // 对号=绿字 ✓（口径同拆分完成标识）
+    // 唯一对号落在「成分背书式」标签内、名称之前（前后标签均无）
+    const doneAt = html.indexOf('sb-tab-done')
+    expect(doneAt).toBeGreaterThan(html.indexOf('价格冲击式'))
+    expect(doneAt).toBeLessThan(html.indexOf('成分背书式'))
+    expect(doneAt).toBeLessThan(html.indexOf('场景带入式'))
+    // 删除钮保留（对号是状态标识，不替代 ×）
+    expect(html.match(/sb-tab-close/g)).toHaveLength(3)
+    // 标签条四步共用：voice 态（左右分栏）同显对号
+    const voice = await renderWithShell(CopywritingStoryboard, shell, { mode: 'voice', sidePanel: true })
+    expect(voice.match(/sb-tab-done/g)).toHaveLength(1)
+  })
+})
+
+describe('ArollPausePanel 渲染冒烟（2026-11-28 拆分声音按钮整行占满）', () => {
+  it('拆分声音钮挂在 aroll-row 行容器内，提交生成任务钮在其后（两钮同宽的结构前提）', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    shell.s.activeStoryboardId.value = 't1'
+    const html = await renderWithShell(ArollPausePanel, shell)
+    expect(html).toContain('A-Roll 数字人')
+    expect(html).toContain('拆分声音（按自然停顿）')
+    // 锚按钮标签全称（引导文案里也含「提交生成任务」字样，不能用短语定位）
+    const submitAt = html.indexOf('提交生成任务（逐段串行）')
+    expect(submitAt).toBeGreaterThan(-1)
+    const rowAt = html.indexOf('class="aroll-row"')
+    const splitAt = html.indexOf('aroll-split-btn')
+    expect(rowAt).toBeGreaterThan(-1)
+    expect(splitAt).toBeGreaterThan(rowAt)
+    expect(splitAt).toBeLessThan(submitAt)
+    expect(submitAt).toBeGreaterThan(html.indexOf('aroll-run-row'))
+  })
+
+  it('信息行只保留一行（2026-11-28 用户裁决「信息重复，只保留上面部分」）：流程消息 · 已选 · 失败合一，不再重复「勾选后提交逐段生成」', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    shell.s.arollSegs = ref([
+      { arseq: 0, index: 0, startSec: 0, endSec: 20, durSec: 20, audioPath: '', selected: true, phase: 'failed', msg: '提交失败：HTTP 409', taskId: '', error: 'HTTP 409' },
+      { arseq: 1, index: 1, startSec: 20, endSec: 32, durSec: 12, audioPath: '', selected: true, phase: 'generating', msg: '数字人生成中…', taskId: '2064' },
+    ])
+    shell.s.arollSegsMsg = ref('拆分完成：2 段（已全选 · 点「提交生成任务」逐段跟踪并取回产物）')
+    shell.s.arollSegFlow = ref({ phase: 'running', msg: '逐段生成中：第 2/2 段（#2）…', error: '', elapsedSec: 3, curIdx: 1 })
+    shell.s.arollSegsBusy = ref(true)
+    const html = await renderWithShell(ArollPausePanel, shell)
+    // 一行=最新流程消息 + 实时计数
+    expect(html).toContain('逐段生成中：第 2/2 段（#2）… · 已选 2/2 段 · 失败 1')
+    expect((html.match(/aroll-split-info/g) || []).length).toBe(1)
+    // 旧的第二条流程状态行并入；重复尾注删除
+    expect((html.match(/class="aroll-status"/g) || []).length).toBe(0)
+    expect(html).not.toContain('勾选后提交逐段生成')
+    expect(html).not.toContain('拆分完成：2 段') // 运行中以流程消息为准，不与拆分消息叠显
+  })
+
+  it('拆分前置=已克隆口播（契约①干跑预览不需人物图）：无克隆口播时拆分钮禁用并说明；无段时引导为单行', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    const noVoice = await renderWithShell(ArollPausePanel, shell)
+    expect(noVoice).toMatch(/<button[^>]*class="[^"]*aroll-split-btn[^"]*"[^>]*disabled/)
+    expect(noVoice).toContain('先完成批量声音克隆')
+    expect((noVoice.match(/class="aroll-hint"/g) || []).length).toBe(1)
+    expect((noVoice.match(/class="aroll-status"/g) || []).length).toBe(0)
+    // 引导口径=最终形态：先预览（只切分不生成），再传人物图提交
+    expect(noVoice).toContain('预览服务端切分的真实段窗口')
+    expect(noVoice).toContain('只切分不生成')
+    // 已克隆口播但未选人物图：预览不需人物图 → 拆分钮可点（Proxy 兜底的 ref([]) 是真值，忙态须显式给布尔）
+    shell.s.arollSegsBusy = ref(false)
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()], { voiceWav: 'D:/x/a.wav' })]
+    const ready = await renderWithShell(ArollPausePanel, shell)
+    expect(ready).not.toMatch(/<button[^>]*class="[^"]*aroll-split-btn[^"]*"[^>]*disabled/)
+    expect(ready).toContain('服务端按自然停顿切分预览')
+  })
+
+  it('任务列表逐段显示执行时间（2026-11-29 用户要求「每个执行的任务列表里显示执行时间」）：执行中实时、完成/失败定格耗时、未开跑不显示；信息行带已执行/超时上限', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    const NOW = 1_764_400_000_000
+    const row = (index: number, phase: string, extra: Record<string, unknown>) =>
+      ({ arseq: index, index, startSec: 0, endSec: 6, durSec: 6, audioPath: '', selected: true, phase, msg: '', taskId: '', ...extra })
+    shell.s.arollSegs = ref([
+      row(0, 'done', { elapsedSec: 552, local: 'C:/cache/a.mp4' }),
+      row(1, 'generating', { startedAt: NOW - 201_000, msg: '数字人生成中…' }),
+      row(2, 'failed', { elapsedSec: 1500, msg: '生成超时（25 分钟/段）——已请求取消', error: '生成超时（25 分钟/段）' }),
+      row(3, 'pending', {}),
+    ])
+    shell.s.arollSegFlow = ref({ phase: 'running', msg: '逐段生成中：第 2/4 段（#2）…', error: '', elapsedSec: 0, curIdx: 1 })
+    shell.s.arollSegsBusy = ref(true)
+    shell.s.arollSegClock = ref(NOW)
+    const html = await renderWithShell(ArollPausePanel, shell)
+    // 状态标签后紧跟执行时间（scoped 样式会给 span 追加 data-v-* 属性、动态/静态 class 先后不定，断言只锚 class 名与文本）
+    expect(html).toMatch(/✓ 已生成<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*"[^>]*>9:12<\/span>/)
+    expect(html).toMatch(/生成中<\/span><span class="[^"]*\bis-running\b[^"]*\baroll-seg-clock\b[^"]*"[^>]*>3:21<\/span>|生成中<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*\bis-running\b[^"]*"[^>]*>3:21<\/span>/)
+    expect(html).toMatch(/✗ 失败<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*"[^>]*>25:00<\/span>/)
+    // 未开跑（待生成）不显示执行时间：状态标签后直接收行
+    expect(html).toMatch(/待生成<\/span>\s*<\/label>/)
+    // 信息行：流程消息 · 计数 · 当前段已执行 / 超时上限（固定 25 分钟）
+    expect(html).toContain('逐段生成中：第 2/4 段（#2）… · 已选 4/4 段 · 完成 1 · 失败 1 · 已执行 3:21（超时 25:00）')
   })
 })
 
@@ -433,5 +538,46 @@ describe('分镜卡展开契约（进面板自动展开）', () => {
   })
   it('第四步（包装交付）面板挂载即置 storyboardShotsExpanded=true（既有先例钉住）', () => {
     expect(step4PanelSrc).toContain("onMounted(() => { storyboardShotsExpanded.value = true })")
+  })
+})
+
+// ── 源码契约（2026-11-28 用户裁决：拆分声音按钮整行占满，与下方「提交生成任务」
+//    同宽同高——此前四轮只在按钮上写 flex:1 1 100% 均不生效：父容器 .aroll-row 是
+//    默认 block，非 flex 父级里子项 flex 是空操作；SSR 冒烟不带样式，读源码钉死
+//    「行容器自身是 flex + 按钮宽 100%」防再退） ──
+const arollPanelSrc = readFileSync(new URL('../src/components/media-tools/copywriting-montage/ArollPausePanel.vue', import.meta.url), 'utf8')
+describe('拆分声音按钮整行占满契约', () => {
+  it('.aroll-row 行容器自身是 flex 容器（按钮 flex 生效的前提；与 .aroll-run-row 同构）', () => {
+    expect(arollPanelSrc).toMatch(/\.aroll-row\s*\{[^}]*display:\s*flex/)
+  })
+  it('拆分按钮宽 100%（行容器即使被改回 block 也照常占满）', () => {
+    expect(arollPanelSrc).toMatch(/\.aroll-split-btn\s*\{[^}]*width:\s*100%/)
+  })
+})
+
+// ── 源码契约（2026-11-28 探针实证：脚本保存=整份覆盖，载荷缺 aroll / voice_audio_id 即被
+//    清空——「拆分声音」产出的 aroll.segments 会被客户端任意一次同步冲掉，逐段提交随即
+//    失败。两条保存路径（自动同步 / 手动保存）都必须在 POST 前带回服务端现存块；纯函数
+//    attachServerAroll 的行为回归在 tintin-montage-voice-ref.test.ts） ──
+const step3VoiceSrc = readFileSync(new URL('../src/composables/copywritingMontage/useCopywritingMontageStep3Voice.ts', import.meta.url), 'utf8')
+describe('脚本保存带回服务端 aroll 块契约', () => {
+  const fnBody = (startMarker: string, endMarker: string): string => {
+    const from = step3VoiceSrc.indexOf(startMarker)
+    const to = step3VoiceSrc.indexOf(endMarker, from + 1)
+    expect(from).toBeGreaterThan(-1)
+    expect(to).toBeGreaterThan(from)
+    return step3VoiceSrc.slice(from, to)
+  }
+  it('syncStoryboardsToServer：attachServerArollBlock 在 POST /api/storyboard/scripts 之前', () => {
+    const body = fnBody('async function syncStoryboardsToServer', '/** A-Roll rhythm 预置')
+    const attachAt = body.indexOf('await attachServerArollBlock(payload, tab)')
+    expect(attachAt).toBeGreaterThan(-1)
+    expect(attachAt).toBeLessThan(body.indexOf("window.tintin.server.post('/api/storyboard/scripts'"))
+  })
+  it('saveStoryboard：attachServerArollBlock 在 POST /api/storyboard/scripts 之前', () => {
+    const body = fnBody('async function saveStoryboard', 'scriptSaving.value = false\n    }')
+    const attachAt = body.indexOf('await attachServerArollBlock(payload, tab)')
+    expect(attachAt).toBeGreaterThan(-1)
+    expect(attachAt).toBeLessThan(body.indexOf("window.tintin.server.post('/api/storyboard/scripts'"))
   })
 })

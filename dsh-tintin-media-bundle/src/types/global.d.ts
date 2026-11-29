@@ -119,7 +119,7 @@ declare interface TintinBridgeServer {
   uploadImage(path: string): Promise<{ paths?: string[]; count?: number } | { error: string } | null>
   /** 数字人 A-roll 一次上传直生成（multipart 图+声+script_id，mode=per_shot）
    *  → 202 {task_id, poll} */
-  arollGenerate(p: { imagePath: string; audioPath: string; scriptId?: string; mode?: string }):
+  arollGenerate(p: { imagePath?: string; audioPath?: string; scriptId?: string; mode?: string; arseq?: number }):
     Promise<{ task_id?: string; poll?: string } | { error: string } | null>
 
   // ---------- health / stats ----------
@@ -563,6 +563,9 @@ declare interface TintinBridgeFfmpeg {
   probeDuration(file: string): Promise<number>
   /** 是否含音轨（2026-11-27 带声 A-Roll 裁决：数字人口型音轨=该镜旁白权威源，探测它决定整段旁白是否静音） */
   probeHasAudio(file: string): Promise<boolean>
+  /** 克隆口播按自然停顿切分（2026-11-28 停顿段制）：silencedetect 探静音→段界≤20s→
+   *  逐段切 wav 落 outDir；返回 {segments?: Array<{index,path,startSec,endSec,durSec}>, error?} */
+  voicePauseSplit(payload: { wavPath: string; outDir?: string }): Promise<{ segments?: Array<{ index: number; path: string; startSec: number; endSec: number; durSec: number }>; error?: string }>
   /** A-Roll 声波对齐（2026-11-27 带声裁决）：每条 aroll 音轨与整段旁白 NCC 互相关
    *  定位真实起点；产物无音轨/解析失败时 matched=false（调用方回退估算窗） */
   arollAlign(payload: {

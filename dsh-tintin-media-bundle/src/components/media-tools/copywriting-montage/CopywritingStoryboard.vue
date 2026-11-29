@@ -9,7 +9,7 @@
 //   fx（第四步）      = 只读（字幕/花字/文字模板挂接的旁白与画面依据）
 // 数据源 = shell.s.copyShots（四步共享同一份分镜数据）；组件自注入 shell。
 // ═════════════════════════════════════════════════════════════
-import { computed, reactive, ref, inject } from 'vue'
+import { computed, reactive, ref, inject, watch } from 'vue'
 import TButton from '@/components/common/TButton.vue'
 import SbCollapseToggle from '../SbCollapseToggle.vue'
 import { storyboardShotsExpanded } from '@/composables/storyboardShotsState'
@@ -33,7 +33,10 @@ const props = defineProps<{
    *  素材库/AI生成四组（后两组由上层 #side 注入）；分割线可拖，默认 6:4 */
   sidePanel?: boolean
 }>()
-const emit = defineEmits<{ (e: 'sfx-regen', shot: StoryboardShot): void; (e: 'sfx-remove', shot: StoryboardShot): void }>()
+const emit = defineEmits<{ (e: 'sfx-regen', shot: StoryboardShot): void; (e: 'sfx-remove', shot: StoryboardShot): void; (e: 'unbind-all'): void }>()
+// 2026-11-28 用户裁决：第二步（voice 态）进入即默认展开分镜卡（其余步骤维持收起默认；
+// 共享展开态会跨步留存——用户手动收起后离开再进 voice 仍展开，属预期默认口径）
+watch(() => props.mode, (m) => { if (m === 'voice') storyboardShotsExpanded.value = true }, { immediate: true })
 
 const isDark = useHostDark() // 弹窗 teleport 到 body（App 根外），暗色类需显式绑定（2026-11-05 白弹窗同款）
 const shell = inject(copywritingMontageShellKey)!
@@ -56,13 +59,12 @@ function onShotOnlineAdd(items: OnlineItem[]): void {
 
 // ── 四源四轨（2026-11-26 用户裁决重申：三复选互不影响多选——1126 单选裁决仅指
 //    在线搜索弹窗结果选择；产物各归各轨占位）──
-const TRACK_KEYS = ['gen', 'stock', 'aroll'] as const
-function setMark(shot: StoryboardShot, kind: 'material' | 'aroll' | 'ai', on: boolean): void {
+const TRACK_KEYS = ['gen', 'stock'] as const
+function setMark(shot: StoryboardShot, kind: 'material' | 'ai', on: boolean): void {
   if (kind === 'material') shot.markMaterial = on || undefined
-  else if (kind === 'aroll') shot.markARoll = on || undefined
   else shot.markAI = on || undefined
 }
-function slotLocal(i: number, track: 'gen' | 'stock' | 'aroll'): string {
+function slotLocal(i: number, track: 'gen' | 'stock'): string {
   const local = copyShots.value[i]?.slots?.[track]?.local || ''
   return local ? toFileUrl(local) : ''
 }
@@ -90,14 +92,14 @@ function onSbDivDown(e: MouseEvent): void {
 }
 // ── 素材状态行（2026-11-26 用户裁决：显示该镜生效源——A-Roll/AI生成/在线素材/
 //    实拍素材/未绑定素材，单行不换行；与合成取用同一解析 resolveShotTrack）──
-const TRACK_LABEL: Record<ShotTrack, string> = { aroll: 'A-Roll', gen: 'AI生成', stock: '在线素材', material: '实拍素材' }
+const TRACK_LABEL: Record<ShotTrack, string> = { gen: 'AI生成', stock: '在线素材', material: '实拍素材' }
 function trackStatus(i: number): { text: string; none: boolean; material: boolean } {
   const shot = copyShots.value[i]
   const resolved = shot ? resolveShotTrack(shot, boundClips(i).length > 0) : null
   if (!resolved) return { text: '未绑定素材', none: true, material: false }
   return { text: TRACK_LABEL[resolved.track] || resolved.track, none: false, material: resolved.track === 'material' }
 }
-/** 该镜是否有任一视频源绑定（解绑全部按钮的显隐判据：素材绑定组或三轨占位任一有货） */
+/** 该镜是否有任一视频源绑定（解绑全部按钮的显隐判据：素材绑定组或两轨占位任一有货） */
 function trackHasAnySource(i: number): boolean {
   const shot = copyShots.value[i]
   if (!shot) return false
@@ -109,6 +111,9 @@ function unbindAllSources(i: number): void {
   unbindShotMaterial(i)
   const shot = copyShots.value[i]
   if (shot) shot.slots = undefined
+  // 2026-11-28 用户裁决：解绑全部后与右栏智能分配同步——通知宿主自动重新智能匹配
+  // （防抖由宿主处理，连点多镜合并为一次重分配）
+  emit('unbind-all')
 }
 /** 是否有任一镜任一轨在生成（顶部全局状态行的新旧样式判据） */
 const shotGenAnyActive = computed(() => copyShots.value.some((_, i) =>
@@ -122,9 +127,6 @@ const tileAspect = computed(() => {
   const m = /(\d+)\s*[x×]\s*(\d+)/.exec(splitResolution.value || '')
   return m ? `${m[1]} / ${m[2]}` : '9 / 16'
 })
-/** A-Roll 组标题计数（2026-11-26 用户裁决：每组标题后带该组视频素材信息，
- *  随左列复选变化；生成 A-Roll 时跑的就是这个数量） */
-const arollBatch = computed(() => shotBatchProgressOf('aroll'))
 /** 横屏画幅时四瓦片 2×2（2026-11-26 用户裁决：两个在上两个在下；竖屏保持一排）——
  *  按 tileAspect 宽高比判定，覆盖 horizontal 与「与分割视频一致」的横版分辨率 */
 const tracksGrid = computed(() => {
@@ -272,7 +274,8 @@ const EMPTY_HINT: Record<string, string> = {
       <div class="sb-col-main" :style="sidePanel ? sbLeftStyle : undefined">
 
     <!-- 分镜 tab 条（多分镜：每 tab 一个脚本对应一个视频；双击重命名，删除二次确认，上限 10。
-         2026-11-05 用户裁定：行尾收起/展开钮（控制分镜卡显示，不控制视频文案）——加长样式） -->
+         2026-11-05 用户裁定：行尾收起/展开钮（控制分镜卡显示，不控制视频文案）——加长样式。
+         2026-11-28 用户裁决：标签在「AI 生成分镜脚本」成功后显示对号（=该份文案已有分镜） -->
     <div class="sb-tabs">
       <div v-for="sb in storyboards" :key="sb.id" class="sb-tab" :class="{ active: sb.id === activeStoryboardId }"
         @click="onTabActivate(sb.id)">
@@ -281,6 +284,7 @@ const EMPTY_HINT: Record<string, string> = {
             @keyup.enter="commitRename(sb.id)" @keyup.esc="renamingId = ''" @blur="commitRename(sb.id)" />
         </template>
         <template v-else>
+          <span v-if="sb.shots.length" class="sb-tab-done" title="分镜脚本已生成">✓</span>
           <span class="sb-tab-name" :title="`${sb.name}（双击重命名）`" @dblclick.stop="startRename(sb.id, sb.name)">{{ sb.name }}</span>
         </template>
         <button v-if="!singleScript" class="sb-tab-close" title="删除该分镜"
@@ -306,14 +310,11 @@ const EMPTY_HINT: Record<string, string> = {
       <template v-if="activeMeta"> ｜ 输出画幅：{{ layoutFull(activeMeta.layout) }}</template>
         <span v-if="copyShotsStale" class="sb-stale">⚠ 分镜基于旧版文案（文案已修改），克隆将使用当前旁白全文；请重新生成分镜</span>
       </span>
-      <span v-if="mode !== 'edit' && MODE_STATUS[mode]" class="sb-info">{{ MODE_STATUS[mode] }}</span>
+      <!-- 2026-11-28 用户裁决：收起/展开钮钉在基本信息行右端；口播状态独立成行 -->
       <SbCollapseToggle v-if="storyboards.length" />
     </div>
+    <div v-if="mode !== 'edit' && MODE_STATUS[mode]" class="sb-info sb-status-line">{{ MODE_STATUS[mode] }}</div>
     <div v-if="shotMatMsg" class="sb-info" :class="shotGenAnyActive ? '' : 'sb-stale'">{{ shotGenAnyActive ? '生成中… ' : '' }}{{ shotMatMsg }}</div>
-    <!-- A-Roll 数字人组（2026-11-26 用户裁决：图2 红框位——分镜标签行下方独立分组；
-         人物图素材 ID 组内共用，批量生成所有勾选「生成A-Roll」的分镜） -->
-    <TrackBatchBar v-if="mode === 'material' && !sidePanel" kind="aroll" />
-
     <template v-if="!storyboards.length || storyboardShotsExpanded">
     <template v-if="copyShots.length">
       <!-- 2026-11-26 用户裁决：分镜卡列表默认显示约 6 个分镜，更多的列表内滚动——
@@ -338,13 +339,6 @@ const EMPTY_HINT: Record<string, string> = {
             <span class="spacer"></span>
           </template>
         </div>
-        <!-- 声音拆分完成标识（2026-11-26 用户裁决：每个分镜都要有——已拆分=绿字对号
-             「✓ 声音拆分完成（切片 N）」；未拆分=灰字「拆分口播：未绑定」。共享组件
-             一处改=四个步骤全脚本生效） -->
-        <div class="sb-line sb-split" :class="shot.splitAudioId ? 'sb-split--done' : 'sb-split--none'">
-          {{ shot.splitAudioId ? `✓ 声音拆分完成（切片 ${shot.splitAudioId}）` : '拆分口播：未绑定' }}
-        </div>
-
         <label v-if="editable" class="seg-field"><span class="lbl">画面描述（视频生成提示词）</span>
           <textarea v-model="shot.visual" rows="2" class="input carry-textarea" placeholder="具体的画面/动作链/镜头运动/光影（点「AI 生成分镜」自动填写，也可手写）"></textarea>
         </label>
@@ -401,7 +395,7 @@ const EMPTY_HINT: Record<string, string> = {
                 title="Σ片段全长 vs 镜标：差值<15% 达标；欠装时预合成按现有片段合成（末端裁剪照常）">{{ fillBadge(i)!.text }}</span></span>
               <span class="spacer"></span>
               <TButton v-if="mode === 'material' && trackHasAnySource(i)" label="解绑全部" variant="secondary" size="small"
-                title="清空该镜全部视频源绑定：素材绑定组 + AI生成/在线搜索/A-Roll 三轨占位一并解绑" @click="unbindAllSources(i)" />
+                title="清空该镜全部视频源绑定：素材绑定组 + AI生成/在线搜索 两轨占位一并解绑" @click="unbindAllSources(i)" />
             </div>
             <div v-if="trackStatus(i).material && boundClips(i).length" class="sb-line track-status">
               <span v-for="(s, j) in boundClips(i)" :key="s.idx" class="bound-clip">
@@ -417,17 +411,9 @@ const EMPTY_HINT: Record<string, string> = {
                视频中央半透明大图标点击播放/暂停（与右上复选热点不重叠），在线搜索钮
                移入搜索瓦片下半；逻辑不变=点击瓦片上的复选即选择。横屏 2×2 竖屏一排） -->
           <div class="seg-right">
-            <!-- 2026-11-26 用户裁决：四轨顺序=A-Roll→素材→AI生成→在线搜索；
-                 共享组件一处改=四个步骤全脚本生效 -->
+            <!-- 2026-11-28 用户裁决：A-Roll 瓦片退役（按镜制→整体停顿段制，A-Roll 组
+                 迁口播配音右栏）；三轨顺序=素材→AI生成→在线搜索，共享组件一处改生效 -->
             <div class="seg-tracks" :class="{ 'seg-tracks--grid': tracksGrid }">
-              <div class="track-cell">
-                <TrackTile label="A-Roll" :aspect="tileAspect" :video-src="slotLocal(i, 'aroll')" :state="shotGenStateOf(i, 'aroll')" fallback="A-Roll" />
-                <button v-if="mode === 'material'" type="button" class="cell-check" :class="{ on: !!copyShots[i]?.markARoll }"
-                  title="勾选后由上方 A-Roll 组批量生成数字人（读该镜拆分口播音频）"
-                  @click.stop="setMark(copyShots[i]!, 'aroll', !copyShots[i]?.markARoll)">
-                  <span class="cell-check-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11" /></svg></span>
-                </button>
-              </div>
               <div class="track-cell">
                 <TrackTile label="素材" :aspect="tileAspect" :video-src="previewSrc(i)" fallback="未绑定素材" />
                 <button v-if="mode === 'material'" type="button" class="cell-check" :class="{ on: !!copyShots[i]?.markMaterial }"
@@ -463,7 +449,6 @@ const EMPTY_HINT: Record<string, string> = {
         <TButton label="＋ 添加镜头" variant="secondary" size="small" @click="copyShots.splice(copyShots.length, 0, {
           index: copyShots.length + 1, shot_type: '', visual: '', audio: '', sfx: '', duration: 3,
           material_path: '', material_type: '', material_hash: '', material_id: 0,
-          markARoll: true,
           markMaterial: true,
         })" />
       </div>
@@ -497,17 +482,9 @@ const EMPTY_HINT: Record<string, string> = {
       <template v-if="sidePanel">
         <div class="sb-div" title="拖拽调节左右比例" @mousedown="onSbDivDown"></div>
         <div class="sb-col-side">
-          <section class="sb-side-g">
+          <section v-if="mode === 'material'" class="sb-side-g">
             <div class="sb-side-title">口播文案及声音</div>
-            <div v-if="mode === 'edit' && activeMeta" class="sb-copy-edit">
-              <label class="sb-copy-lbl">
-                口播文案（可选）
-                <span class="sb-copy-tip" title="该脚本绑定的口播文案（=激活分镜的旁白，克隆声音以此为准）；由方案一/二生成后随标签装载，也可就地编辑">ⓘ</span>
-              </label>
-              <textarea v-model="activeNarrative" class="input carry-textarea sb-copy-ta" rows="8"
-                placeholder="该脚本的口播文案（由方案一/二生成后随标签装载，可就地编辑）"></textarea>
-            </div>
-            <div v-else-if="mode !== 'edit' && mode !== 'voice' && activeMeta?.narrative" class="sb-copy" :title="activeMeta.narrative">文案：{{ activeMeta.narrative }}</div>
+            <div v-if="activeMeta?.narrative" class="sb-copy" :title="activeMeta.narrative">文案：{{ activeMeta.narrative }}</div>
             <div v-if="activeMeta?.voiceWav" class="sb-voice-row">
               <span class="sb-voice-lbl">克隆声音</span>
               <audio
@@ -520,10 +497,6 @@ const EMPTY_HINT: Record<string, string> = {
               />
               <span class="sb-voice-dur" :class="{ none: !activeMeta.voiceDurSec }">{{ activeMeta.voiceDurSec > 0 ? fmtDur(activeMeta.voiceDurSec) : '--:--' }}</span>
             </div>
-          </section>
-          <section v-if="mode === 'material'" class="sb-side-g">
-            <div class="sb-side-title">视频素材：A-Roll<span class="sb-side-info">已选 {{ arollBatch.total }} 镜：完成 {{ arollBatch.done }}{{ arollBatch.active ? ` · 进行中 ${arollBatch.active}` : '' }}{{ arollBatch.failed ? ` · 失败 ${arollBatch.failed}` : '' }}</span></div>
-            <TrackBatchBar kind="aroll" />
           </section>
           <slot name="side" />
         </div>
@@ -605,6 +578,8 @@ const EMPTY_HINT: Record<string, string> = {
 .sb-copy-ta { min-height: 160px; }
 .sb-audio { color: var(--primary); }
 .sb-stale { color: var(--warning, #f1c40f); font-weight: 600; margin-left: 8px; }
+/* 口播状态独立行（2026-11-28 用户裁决：不与基本信息/收起钮挤同一行） */
+.sb-status-line { line-height: 1.6; }
 .muted { color: var(--muted-foreground); font-size: 12px; }
 .row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
@@ -625,6 +600,9 @@ const EMPTY_HINT: Record<string, string> = {
 }
 .sb-tab.active { color: var(--primary); font-weight: 600; border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--surface-container)); }
 .sb-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 脚本已生成对号（2026-11-28 用户裁决：文案标签在「AI 生成分镜脚本」成功后显示对号；
+   绿字口径同达标徽标/拆分完成标识） */
+.sb-tab-done { flex: none; color: var(--success, #2e9e5b); font-weight: 700; line-height: 1; }
 /* 第三步改画幅警示行（2026-11-26 用户裁决：修改画幅会导致视频可能出现裁切） */
 .sb-aspect-warn { font-size: 12px; color: var(--warning, #f59e0b); }
 .sb-rename { width: 90px; max-width: 100%; box-sizing: border-box; height: 22px; padding: 0 6px; font-size: 12px; }

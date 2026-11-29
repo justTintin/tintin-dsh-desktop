@@ -371,7 +371,8 @@ export async function apply(ctx, config) {
   // 服务端依赖经 createHttpRequest/isExpectedOfflineError/getServerUrl 注入——
   // 注入面与源 createMontageVoiceIpc/createMontageFinalIpc 工厂参数一致。
   // jyaudio:*（剪映音频自动同步定时任务）随 final 工厂一并注册。
-  const montageDeps = { httpRequest, isExpectedOfflineError, getServerUrl }
+  // resolveCacheDir 在其后定义（TDZ）——参考声音缓存改为惰性求值注入，调用时才解析（2026-11-29）
+  const montageDeps = { httpRequest, isExpectedOfflineError, getServerUrl, resolveCacheDir: () => resolveCacheDir() }
   // 视频扩展名 → multipart Content-Type（分割上传用）
   const VIDEO_MIME = {
     '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',

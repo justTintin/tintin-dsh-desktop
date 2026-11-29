@@ -547,26 +547,55 @@ export function createChannelTable(deps) {
         return isExpectedOfflineError(err) ? null : { error: err?.message ?? String(err) }
       }
     },
-    // server:arollGenerate — 数字人 A-roll 一次上传直生成（2026-11-26 用户裁决：
-    // multipart 图+声一次收齐，script_id 绑脚本 mode=per_shot → 服务端内部按镜拆分
-    // 对齐并逐镜生成（有素材镜自动跳过、镜级回写）→ 202 {task_id, poll}）。
+    // server:arollGenerate — 数字人 A-roll 三形态（2026-11-28 服务端接口修正后契约，实测
+    // 10.118.47.54:8000 openapi + 探针）：
+    //   · mode='preview'      → POST /digital-human/aroll/rhythm-preview（form script_id）：干跑切分
+    //                            预览，只切分不生成不写库 → {total,windows[{index,start,end,duration}],…}
+    //   · mode='segment'/arseq → POST /digital-human/aroll/segment（form script_id+arseq 显式必填）：
+    //                            独立逐段端点，arseq=段序号 0-based（0 是合法值，不能按真值判），
+    //                            段任务互斥豁免、重复提交幂等 → 202 {task_id,poll,seq,script_id,mode}
+    //   · 其余（imagePath+audioPath+scriptId）→ POST /digital-human/aroll 整条模式 multipart：
+    //                            切分派发主任务（秒级；段任务自动入队）→ 202 {task_id,poll,audio_id,…}
+    // httpRequest 成功返回 {data,status,headers,raw} 信封——这里一律拆出 data 再回渲染层
+    // （1128 事故：段分支曾把整包信封丢回，渲染层在顶层找不到 task_id/id →「提交响应缺 task_id」）。
     'server:arollGenerate': async (args) => {
       const p = args?.[0] ?? {}
+      const hasArseq = p.arseq !== undefined && p.arseq !== null && p.arseq !== ''
       try {
-        if (!p.imagePath) throw new Error('server:arollGenerate requires imagePath')
-        if (!p.audioPath) throw new Error('server:arollGenerate requires audioPath')
-        if (!existsSync(p.imagePath)) throw new Error(`图片不存在: ${p.imagePath}`)
-        if (!existsSync(p.audioPath)) throw new Error(`音频不存在: ${p.audioPath}`)
+        // 表单 POST（契约文档口径 application/x-www-form-urlencoded）→ 拆信封
+        const formPost = async (endpoint, fields, timeout = 30000) => {
+          const res = await httpRequest('POST', endpoint, {
+            timeout, body: new URLSearchParams(fields).toString(),
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          })
+          return res.data
+        }
+        if (p.mode === 'preview') {
+          if (!p.scriptId) throw new Error('server:arollGenerate preview requires scriptId')
+          return await formPost(API_ENDPOINTS.digitalHuman.arollRhythmPreview, { script_id: String(p.scriptId) })
+        }
+        if (p.mode === 'segment' || hasArseq) {
+          if (!p.scriptId) throw new Error('server:arollGenerate segment requires scriptId')
+          if (!hasArseq) throw new Error('server:arollGenerate segment requires arseq（段序号 0-based）')
+          const arseq = Number(p.arseq)
+          if (!Number.isInteger(arseq) || arseq < 0) throw new Error(`段序号非法: ${String(p.arseq)}（应为 ≥0 的整数，0-based）`)
+          return await formPost(API_ENDPOINTS.digitalHuman.arollSegment, { script_id: String(p.scriptId), arseq: String(arseq) })
+        }
         const ext = extname(String(p.imagePath)).toLowerCase()
         const imageMime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/jpeg'
         return await multipartPost(API_ENDPOINTS.digitalHuman.aroll, [
           { name: 'image', path: String(p.imagePath), contentType: imageMime },
           { name: 'audio', path: String(p.audioPath), contentType: audioMimeOf(p.audioPath) },
           { name: 'script_id', value: String(p.scriptId || '') },
-          { name: 'mode', value: String(p.mode || 'per_shot') },
+          // mode 缺省空串（2026-11-28 停顿段制：单段音频 ≤20s 无需服务端再切；openapi 契约 mode default ''）
+          { name: 'mode', value: String(p.mode ?? '') },
         ], 120000)
       } catch (err) {
-        return isExpectedOfflineError(err) ? null : { error: err?.message ?? String(err) }
+        if (isExpectedOfflineError(err)) return null
+        // 非 2xx：status 与响应体 detail 一并带出（渲染层据 detail 文案分流：「缺口播音频」
+        // =服务端还没有这条口播→回落整条模式；「未切分」=派发缺失→提示重新提交）
+        const detail = err?.response && typeof err.response === 'object' ? err.response.detail : undefined
+        return { error: err?.message ?? String(err), ...(err?.status ? { status: err.status } : {}), ...(detail !== undefined ? { detail } : {}) }
       }
     },
     // server:downloadResult — 服务端文件下载落盘（SRC server-proxy.js:545；超时 600s
