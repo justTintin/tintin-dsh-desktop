@@ -22,7 +22,7 @@ import {
 } from '../copywritingMontageLogic'
 import { notify, unwrapIpc, errText, joinPath } from './context'
 import { buildBoundaryTransitions } from '../copywritingMontageStep2ConcatLogic.ts'
-import { applyVoiceCoverFit } from '../copywritingMontageStep4FxBgmLogic.ts'
+import { applyVoiceCoverFit, voiceGapsAroundAroll } from '../copywritingMontageStep4FxBgmLogic.ts'
 import { useCopywritingMontageStep3Voice } from './useCopywritingMontageStep3Voice'
 import { useCopywritingMontageBgmGen } from './useCopywritingMontageBgmGen'
 import { useCopywritingMontageBgmPlayer } from './useCopywritingMontageBgmPlayer'
@@ -557,7 +557,7 @@ async function exportAllToJianyingDraft(): Promise<void> {
      *  resolveKeywordHits；产品未关联词时 LLM 兜底提词）——逐视频事件（词+时间点）原样落段 */
     fancyEvents?: Array<Array<{ word: string; startUs: number; durUs: number }>>
     /** 2026-09-15：逐视频口播 wav（音频三轨体系：口播轨独立，对应素材段静音） */
-    voiceClips?: Array<Array<{ path: string; startUs: number; durUs: number }>>
+    voiceClips?: Array<Array<{ path: string; startUs: number; durUs: number; srcStartUs?: number; mute?: boolean }>>
     /** 2026-09-17：音效兜底来源（所选花字模板的本地 sound 声明；音效轨跟随文字模板
      *  命中位置——与花字轨无关）。2026-09-18 用户裁决：音效主来源=服务端音频库
      *  剪映音效库 <2s 条目（主进程下载落 sfxDestDir 后按命中循环指派） */
@@ -895,6 +895,9 @@ async function exportAllToJianyingDraft(): Promise<void> {
           const sp = String(s.serverPath || '')
           const trackKind = sp.startsWith('track:gen') ? 'gen'
             : sp.startsWith('track:stock') ? 'stock'
+            // 2026-11-30 修复：A-Roll 补位行（serverPath=track:aroll）原被误判为 material——
+            // 既没进 A-Roll 轨/口型保护，也被整片静音吃掉自带音轨
+            : sp.startsWith('track:aroll') ? 'aroll'
             : 'material'
           const durSec = Math.max(0.1, Number(g.useDurs[si]) || Math.max(0.1, Number(s.duration) || 0.1))
           segs.push({
@@ -975,7 +978,7 @@ async function exportAllToJianyingDraft(): Promise<void> {
     exportStage.value = `剪辑方案共 ${vPlans.length} 条虚拟时间轴 / ${segsReady.length} 个片段，生成字幕资产...`
     const srtPaths: Array<string | null> = []
     const textTemplateClips: Array<Array<{ phrase: string; startUs: number; durUs: number; resourceId: string }>> = []
-    const voiceClips: Array<Array<{ path: string; startUs: number; durUs: number }>> = []
+    const voiceClips: Array<Array<{ path: string; startUs: number; durUs: number; srcStartUs?: number; mute?: boolean }>> = []
     const fancyEvents: Array<Array<{ word: string; startUs: number; durUs: number }>> = []
     const sfxClips: Array<Array<{ path: string; startUs: number; durUs: number }>> = []
     // 各方案总时长（µs）：整段旁白 SRT 的字幕窗口（2026-09-24 修复：曾限首段时长致 4s 后字幕全丢）
@@ -1029,7 +1032,15 @@ async function exportAllToJianyingDraft(): Promise<void> {
         clientError('copywriting-montage', '口播首片段缺文案/声音', `text 长度=${String(m.text || '').length}，voicePath=${m.voicePath || '(空)'}——该分镜将无字幕轨`)
       }
       if (m.planFirst && m.voicePath && voiceDurUs > 0) {
-        voiceClips.push([{ path: m.voicePath, startUs: 0, durUs: voiceDurUs }])
+        // 2026-11-30 用户裁决「有 A-Roll，人声轨道默认静音；没有 A-Roll，人声不静音」：
+        // A-Roll 自带口型音轨即人声 → 旁白轨整条保留但默认静音（剪映里可手动打开）；
+        // 无 A-Roll 的方案旁白轨正常发声（B-roll 段的人声由它承载）。
+        const arollWins = segs
+          .filter((sg) => sg.planIdx === m.planIdx && sg.trackKind === 'aroll')
+          .map((sg) => [Math.round(sg.c0 * 1e6), Math.round(sg.c1 * 1e6)] as [number, number])
+          .sort((a, b) => a[0] - b[0])
+        if (arollWins.length) voiceClips.push([{ path: m.voicePath, startUs: 0, durUs: voiceDurUs, mute: true }])
+        else voiceClips.push(voiceGapsAroundAroll(voiceDurUs, arollWins).map((g) => ({ path: m.voicePath, ...g, mute: false })))
         planVoiceOk.add(m.planIdx)
       } else {
         voiceClips.push([])
@@ -1113,11 +1124,12 @@ async function exportAllToJianyingDraft(): Promise<void> {
       // 2026-11-26 四视频占位=四条剪映视频轨：逐段轨属（与 cands 平行），
       // 导出器按轨属落四条命名视频轨（A-Roll→素材→AI生成→在线搜索）
       videoTrackKinds: segsReady.map((sg) => sg.trackKind),
-      // 2026-09-22 虚拟时间轴：逐段源裁剪时长（微秒）+ 视频段静音（旁白轨覆盖）。
-      // 2026-11-28 带声 aroll 逐段静音随按镜制退役——整体停顿段制落地后再按段接管
+      // 2026-09-22 虚拟时间轴：逐段源裁剪时长（微秒）+ 视频段静音。
+      // 2026-11-30 用户裁决「视频所有轨道的声音都不删除」：不再静音任何视频轨（A-Roll 口型音轨、
+      // 实拍素材原声、在线搜索原声全部保留）；旁白轨仍按 A-Roll 窗口切段避免与 A-Roll 自带声叠音
       videoDurations,
       gapAfterUs,
-      muteVideoAudio: true,
+      muteVideoAudio: false,
       srtPaths,
       srtLimitUs,
       // 逐边界转场：镜间=转场设置、镜内=硬切（导出器 normalizeTransitions 数组口径）

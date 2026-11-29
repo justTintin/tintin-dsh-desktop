@@ -45,6 +45,8 @@ import {
   toScriptOption,
   parseScriptDetail,
   copyFromShots,
+  ratioOfLayout,
+  layoutOfRatio,
   type ScriptSummary,
   type StoryboardShot,
 } from '../opsStoryboardLogic'
@@ -859,7 +861,7 @@ function clearVoiceProgressListener(): void {
     const info = sharedProductInfo.value
     const payload = buildScriptPayload({
       topic: tab.topic,
-      ratio: 'vertical',
+      ratio: ratioOfLayout(tab.layout),
       shots: tab.shots,
       product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
     })
@@ -896,7 +898,7 @@ function clearVoiceProgressListener(): void {
           if (!tab.topic) tab.topic = defaultStoryboardTopic()
           const payload = buildScriptPayload({
             topic: tab.topic,
-            ratio: 'vertical',
+            ratio: ratioOfLayout(tab.layout),
             shots: tab.shots,
             product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
           })
@@ -951,7 +953,7 @@ function clearVoiceProgressListener(): void {
     const info = sharedProductInfo.value
     const payload = buildScriptPayload({
       topic: tab.topic,
-      ratio: 'vertical',
+      ratio: ratioOfLayout(tab.layout),
       shots: tab.shots,
       product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
     })
@@ -1076,6 +1078,8 @@ function clearVoiceProgressListener(): void {
         }
       }
       storyboardShotsExpanded.value = true // 2026-11-30 用户裁决：生成后自动展开分镜脚本
+      // 2026-11-30 修复：重新生成后刷新旁白快照——「分镜基于旧版文案」过期徽标随之消失
+      if (liveTab) liveTab.sourceNarrative = String(liveTab.narrative || '').trim()
       const total = (liveTab?.shots ?? parsed.shots).reduce((s, x) => s + (Number(x.duration) || 0), 0)
       statusText.value = `完成： 分镜「${tab.name}」已生成（${(liveTab?.shots ?? parsed.shots).length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒）`
       void syncStoryboardsToServer()
@@ -1108,7 +1112,7 @@ function clearVoiceProgressListener(): void {
       const info = sharedProductInfo.value
       const payload = buildScriptPayload({
         topic: tab.topic,
-        ratio: 'vertical',
+        ratio: ratioOfLayout(tab.layout),
         shots: copyShots.value,
         product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
       })
@@ -1239,6 +1243,11 @@ function clearVoiceProgressListener(): void {
       return
     }
     const tab = addStoryboardTab({ name: detail.topic || '', scriptId: id, topic: detail.topic || '', narrative: shotsNarrationText(detail.shots), shots: detail.shots, productBrief: productBriefOf(detail.product) })
+    if (tab) {
+      // 2026-11-30：服务端 ratio 回填 tab.layout（否则 16:9 脚本再次保存会被写成竖屏）
+      const liveApplied = storyboards.value.find((t) => t.id === tab.id)
+      if (liveApplied) liveApplied.layout = layoutOfRatio(detail.ratio)
+    }
     if (!tab) {
       if (!quiet) notify('分镜数量已达上限', `最多支持 ${COPY_STORYBOARD_MAX} 个分镜脚本，请先删除部分分镜。`)
       return

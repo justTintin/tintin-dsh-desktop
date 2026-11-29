@@ -695,3 +695,28 @@ export function applyVoiceCoverFit(
   durs[brollIdx[brollIdx.length - 1]] = Math.max(0.1, Math.round((target - others) * 100) / 100)
   return { durs, arollOverVoice: false }
 }
+
+/** 口播轨补段：把 [0, voiceDurUs] 减去 A-Roll 覆盖窗口后剩下的区间（2026-11-30 用户原则
+ *  「A-Roll 保留自带音轨，口型对齐」）——A-Roll 段播自己的声音，旁白轨只补未覆盖窗口，
+ *  避免同一句话叠两遍。startUs=时间轴放置点，srcStartUs=源内起点（两者相等：口播时间轴即方案时间轴）。
+ *  窗口非法/倒挂时按原顺序收敛；剩余 <10ms 的碎片丢弃。 */
+export function voiceGapsAroundAroll(
+  voiceDurUs: number,
+  arollWins: Array<[number, number]>,
+): Array<{ startUs: number; durUs: number; srcStartUs: number }> {
+  const total = Math.max(0, Math.round(Number(voiceDurUs) || 0))
+  if (!(total > 0)) return []
+  const wins = (Array.isArray(arollWins) ? arollWins : [])
+    .map(([a, b]) => [Math.max(0, Math.round(Number(a) || 0)), Math.min(total, Math.round(Number(b) || 0))] as [number, number])
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0])
+  const gaps: Array<{ startUs: number; durUs: number; srcStartUs: number }> = []
+  let cursor = 0
+  for (const [a, b] of wins) {
+    const end = Math.min(a, total)
+    if (end - cursor > 10_000) gaps.push({ startUs: cursor, durUs: end - cursor, srcStartUs: cursor })
+    cursor = Math.max(cursor, Math.min(b, total))
+  }
+  if (total - cursor > 10_000) gaps.push({ startUs: cursor, durUs: total - cursor, srcStartUs: cursor })
+  return gaps
+}

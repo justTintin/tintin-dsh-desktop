@@ -233,6 +233,8 @@ export function createStoryboardTabs(deps: StoryboardTabsDeps) {
           live.shots = fitShotDurationsToTotal(parsed.shots, voiceDurSec)
           live.clipGroups = live.shots.map(() => [])
           storyboardShotsExpanded.value = true // 2026-11-30 用户裁决：生成后自动展开分镜脚本
+          // 2026-11-30 修复：重新生成后刷新旁白快照（否则「分镜基于旧版文案」徽标不消失）
+          live.sourceNarrative = String(live.narrative || '').trim()
           done++
           const total = live.shots.reduce((s, x) => s + (Number(x.duration) || 0), 0)
           deps.statusText.value = `完成：分镜「${live.name}」已生成（${live.shots.length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒；${done}/${tabs.length}）`

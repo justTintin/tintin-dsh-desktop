@@ -500,8 +500,10 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
               </div>
               <div class="track-cell">
                 <TrackTile label="AI" :aspect="tileAspect" :video-src="slotLocal(i, 'gen')" :state="shotGenStateOf(i, 'gen')" fallback="AI 生成" />
+                <!-- 2026-11-30 用户裁决：生成中的镜不能取消勾选（只能取消还没提交的任务） -->
                 <button v-if="mode === 'material'" type="button" class="cell-check" :class="{ on: !!copyShots[i]?.markAI }"
-                  title="勾选后由「AI生成」组批量生成视频（与其他勾选互不影响）"
+                  :disabled="shotGenActiveOf(i, 'gen')"
+                  :title="shotGenActiveOf(i, 'gen') ? '该镜正在生成，不能取消勾选（可等完成或点停止）' : '勾选后由「AI生成」组批量生成视频（与其他勾选互不影响）'"
                   @click.stop="setMark(copyShots[i]!, 'ai', !copyShots[i]?.markAI)">
                   <span class="cell-check-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11" /></svg></span>
                 </button>

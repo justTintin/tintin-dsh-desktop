@@ -1278,9 +1278,9 @@ function exportMultiToDraft({ videoPaths, videoTrackKinds = null, videoDurations
         speeds.push(vsp)
         voiceTrack.segments.push({
           ...baseSegmentFields(mat.id, cursorUs + vc.startUs, vc.durUs),
-          source_timerange: { start: 0, duration: vc.durUs },
+          source_timerange: { start: Math.max(0, Math.round(Number(vc.srcStartUs) || 0)), duration: vc.durUs }, // srcStartUs=源内起点：A-Roll 自带音轨窗口外的补段从 wav 对应位置取声（2026-11-30）
           speed: 1.0,
-          volume: 1.0,
+          volume: vc.mute ? 0 : 1.0, // 2026-11-30：有 A-Roll 的方案人声（旁白）轨默认静音，可手动打开
           extra_material_refs: [vsp.id],
           is_tone_modify: false,
           clip: null,

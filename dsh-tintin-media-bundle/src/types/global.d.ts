@@ -421,7 +421,7 @@ declare interface TintinBridgeServer {
     /** 2026-09-15：逐视频原生文字模板命中（match textfx_clips 权威指派）→ 导出器三件套轨 */
     textTemplateClips?: Array<Array<{ phrase: string; startUs: number; durUs: number; resourceId: string }>>
     /** 2026-09-15：逐视频口播 wav（音频三轨体系：口播轨独立，对应素材段静音） */
-    voiceClips?: Array<Array<{ path: string; startUs: number; durUs: number }>>
+    voiceClips?: Array<Array<{ path: string; startUs: number; durUs: number; srcStartUs?: number; mute?: boolean }>>
     /** 2026-09-22 用户裁决「音效包装对齐导出」：镜级 AI 音效显式指派（音效包装产物落
      *  本地后的 {本地路径, 镜起点us, 镜长us}，逐视频；有显式指派时音效池事件轨让位） */
     sfxClips?: Array<Array<{ path: string; startUs: number; durUs: number }>>
