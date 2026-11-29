@@ -690,7 +690,7 @@ const fancyCustomPreviewStyle = computed<Record<string, string>>(() =>
               <TButton label="选择BGM" size="small" variant="secondary" @click="openBgmPickDlg(c.key)" />
               <TButton v-if="rowBgmName(c.key)" label="清除" size="small" plain @click="clearRowBgm(c.key)" />
             </div>
-            <div v-if="!scriptBgmRows.length" class="muted vd4-rowbgm-empty">暂无分镜脚本：请先在「文案编写」页生成或选择分镜脚本</div>
+            <div v-if="!scriptBgmRows.length" class="muted vd4-rowbgm-empty">暂无分镜脚本：请先在「2. 分镜脚本」页生成分镜脚本</div>
           </div>
         </div>
 

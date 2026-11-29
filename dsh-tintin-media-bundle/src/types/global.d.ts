@@ -235,7 +235,9 @@ declare interface TintinBridgeServer {
   } | { error: string }>
   /** 批量克隆人声（TTS 逐句 + wav 拼接 + 变速 + .timing.json；对照 VoiceCloneWorker api 模式） */
   voiceCloneBatch(payload: {
-    tasks: Array<{ rowIdx: number; text: string; videoPath: string; outWavPath: string }>
+    /** scriptId（2026-11-29）：随 /indextts/tts 的 script_id 下发——服务端据它把音频入库并回写脚本
+     *  voice_audio_id/voice_dur_sec（脚本不存在会 404 拒绝，调用方需先建档） */
+    tasks: Array<{ rowIdx: number; text: string; videoPath: string; outWavPath: string; scriptId?: string }>
     refAudioPath: string
     /** 服务端样本库参考声音（/voice/samples audio_url；主进程下载后转 b64 prompt_audio） */
     refAudioUrl?: string
@@ -254,7 +256,15 @@ declare interface TintinBridgeServer {
     /** 参考音频文稿（Qwen3 克隆必填 ref_text 的文稿源；渲染层参考样本转写/手输） */
     refText?: string
     progressChannel?: string
-  }): Promise<{ results: Record<string, string>; durations: Record<string, number>; failures: Array<{ rowIdx: number; msg: string }> } | { error: string }>
+  }): Promise<{
+    results: Record<string, string>
+    durations: Record<string, number>
+    failures: Array<{ rowIdx: number; msg: string }>
+    /** 2026-11-29 script_id 绑定回执：服务端入库音频库 id（已回写脚本 voice_audio_id），取自 X-Audio-Id 头 */
+    audioIds?: Record<string, number>
+    /** 入库/绑定失败原文（服务端不静默：声音照常返回，失败原因随带）。键=videoPath */
+    bindErrors?: Record<string, string>
+  } | { error: string }>
   /** 停止批量克隆（2026-09-23 用户裁决）：按 progressChannel 定向置停止标记，当前条完成后停止 */
   voiceCloneBatchStop(payload: { progressChannel: string }): Promise<{ ok?: boolean }>
   /** 批量替换原声（ffmpeg 字幕/花字/atempo；对照 VideoDubbingWorker；2026-09-07 PR#4 新口径） */

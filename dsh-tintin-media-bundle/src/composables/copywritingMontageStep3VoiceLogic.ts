@@ -290,3 +290,17 @@ export function storyboardNameAfterSave(name: string, topic: string): string {
   const t = String(topic || '').trim()
   return isAutoStoryboardName(name) && t ? t : String(name || '')
 }
+
+/** 生成分镜前的声音门控（2026-11-29 用户裁决「生成分镜脚本前要先克隆声音，因为声音定了后分镜的
+ *  时间才准」）：分镜时长按已克隆声音的实测时长生成，没有声音就没有可信的时间轴。
+ *  返回空串=可生成；否则返回可直接展示/alert 的阻断文案（点名缺声音的文案）。
+ *  判据=voiceWav 非空且 voiceDurSec>0（克隆产物落盘 + 时长已知）。 */
+export function storyboardVoiceGate(targets: Array<{ name?: unknown; voiceWav?: unknown; voiceDurSec?: unknown }>): string {
+  const list = Array.isArray(targets) ? targets : []
+  const missing = list.filter((t) => !String(t?.voiceWav ?? '').trim() || !(Number(t?.voiceDurSec) > 0))
+  if (!missing.length) return ''
+  const names = missing.slice(0, 5).map((t, i) => String(t?.name ?? '').trim() || `文案${i + 1}`).join('、')
+  const more = missing.length > 5 ? ` 等 ${missing.length} 份` : ''
+  return `先生成声音克隆再生成分镜：分镜时长按已克隆声音的真实时长生成（缺声音：${names}${more}）。`
+    + '请先回到「1. 文案口播」为这些文案克隆声音，再回来点「✨ AI 生成分镜脚本」。'
+}

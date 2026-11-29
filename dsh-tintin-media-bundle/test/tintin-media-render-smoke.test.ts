@@ -22,6 +22,7 @@ import { renderToString } from 'vue/server-renderer'
 import CopywritingStep1Panel from '../src/components/media-tools/copywriting-montage/CopywritingStep1Panel.vue'
 import CopywritingMontage from '../src/components/media-tools/copywriting-montage/CopywritingMontage.vue'
 import CopywritingStep2Panel from '../src/components/media-tools/copywriting-montage/CopywritingStep2Panel.vue'
+import CopywritingStoryboardPanel from '../src/components/media-tools/copywriting-montage/CopywritingStoryboardPanel.vue'
 import CopywritingStoryboard from '../src/components/media-tools/copywriting-montage/CopywritingStoryboard.vue'
 import ArollPausePanel from '../src/components/media-tools/copywriting-montage/ArollPausePanel.vue'
 import VoiceoverPickerDialog from '../src/components/media-tools/VoiceoverPickerDialog.vue'
@@ -54,7 +55,7 @@ function fakeShell() {
   const shell = {
     step: ref(0),
     go: () => {},
-    steps: ['1. 文案编写', '2. 口播配音', '3. 视频素材', '4. 包装交付'],
+    steps: ['1. 文案口播', '2. 分镜脚本', '3. 视频素材', '4. 包装交付'],
     s: {
       // Step1 面板消费
       sharedProductInfo: ref({ brand: '', product: '', model: '', extra: '', keywords: [] as string[] }),
@@ -140,16 +141,17 @@ describe('CopywritingStep1Panel 渲染冒烟（1105 批一改版）', () => {
     expect(html).toContain('disabled')
   })
 
-  it('分镜未生成时悬浮导航下一步禁用、生成后可用（2026-11-05 裁定；2026-11-26 移容器悬浮底栏）', async () => {
+  it('悬浮导航门控（2026-11-29 步骤重排）：第①步需文案+已克隆声音才可进「分镜脚本」；第②步需已生成分镜', async () => {
     const { shell } = fakeShell()
-    shell.s.storyboards.value = [tab('t1', '痛点式')] // 纯文案 tab（无镜头）
+    shell.s.storyboards.value = [tab('t1', '痛点式')] // 纯文案 tab（无镜头、无声音）
     shell.s.activeStoryboardId.value = 't1'
     const html = await renderWithShell(CopywritingMontage, shell)
     // 悬浮导航渲染面：底栏胶囊 + 去序号步骤名（第①步无上一步）；第④步展示名已改包装交付
     expect(html).toContain('step-float-nav')
-    expect(html).toContain('下一步：口播配音')
+    expect(html).toContain('下一步：分镜脚本')
     expect(html).not.toContain('上一步：')
-    expect(html).toContain('尚未生成分镜脚本')
+    // 第①步门控=文案+声音（分镜时长按克隆声音生成）
+    expect(html).toContain('并为它克隆声音')
     expect(html).toMatch(/disabled/)
     shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
     shell.s.activeStoryboardId.value = 't1'
@@ -195,18 +197,23 @@ describe('CopywritingStep1Panel 渲染冒烟（1105 批一改版）', () => {
 })
 
 describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
-  it('默认收起：有分镜时只渲染 tab 行（含「展开」钮），不渲染任何分镜卡', async () => {
+  it('edit 全量态默认展开（2026-11-30 用户裁决：第②步生成后/进入即展开）；tabsOnly（第①步）不渲染分镜卡', async () => {
     const { shell } = fakeShell()
     shell.s.storyboards.value = [tab('t1', '仿拍_1105', [shot(), shot({ index: 2 })])]
     shell.s.activeStoryboardId.value = 't1'
     shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
+    storyboardShotsExpanded.value = false // 组件 setup 即默认展开，不依赖外部置位
     const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
     expect(html).toContain('仿拍_1105')
-    expect(html).toContain('>展开分镜脚本<')
-    expect(html).toContain('sb-copy-edit') // 文案框不受收起控制（有激活脚本即显示）
-    expect(html).not.toContain('seg-card')
-    expect(html).not.toContain('画面描述（视频生成提示词）')
-    expect(html).not.toContain('＋ 添加镜头')
+    expect(html).toContain('>收起分镜脚本<') // 已展开态
+    expect(html).toContain('画面描述（视频生成提示词）')
+    expect(html).toContain('＋ 添加镜头')
+    // 第①步 tabsOnly：不渲染分镜卡（无生成按钮/无逐镜编辑面），tab 行仍在
+    const tabsOnly = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit', tabsOnly: true })
+    expect(tabsOnly).toContain('仿拍_1105')
+    expect(tabsOnly).not.toContain('画面描述（视频生成提示词）')
+    expect(tabsOnly).not.toContain('＋ 添加镜头')
+    expect(tabsOnly).not.toContain('sb-actions')
   })
 
   it('展开态：渲染分镜卡全字段（镜别/时长/画面/旁白/音效）与加镜钮，钮面文字为「收起」', async () => {
@@ -217,9 +224,12 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     storyboardShotsExpanded.value = true
     const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
     expect(html).toContain('>收起分镜脚本<')
-    // 文案绑定脚本：edit 态脚本顶部显示视频文案框（2026-11-05 用户裁定迁入分镜顶部）
+    // 文案绑定脚本：2026-11-30 用户裁决——第②步文案移到基本信息下面、克隆声音上面，默认折叠
     expect(html).toContain('口播文案（可选）')
-    expect(html).toContain('sb-copy-edit')
+    expect(html).toContain('sb-copy-fold')
+    expect(html).toContain('>展开文案<')
+    expect(html).not.toContain('sb-copy-edit') // 第②步不再用顶部大文案框
+    expect(html.indexOf('sb-copy-fold')).toBeGreaterThan(html.indexOf('sb-meta-big'))
     // 输出画幅在脚本基本信息行（2026-11-27 用户裁决：纯文字只读——生成后改画幅
     // 必然图文不符；画幅唯一修改入口=生成区「画幅比例」选择，在 AI 按钮前）
     expect(html).toContain('输出画幅')
@@ -243,9 +253,9 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(html).toContain('价格冲击式')
     expect(html).toContain('成分背书式')
     expect(html).toContain('sb-collapse')
-    // 收起/展开钮回到 tab 行尾（tab 行内、AI 按钮之前）
+    // 收起/展开钮在基本信息行内（tab 行之后）；生成行 2026-11-30 移到脚本标签上方
+    expect(html.indexOf('sb-actions')).toBeLessThan(html.indexOf('sb-tabs'))
     expect(html.indexOf('sb-tabs')).toBeLessThan(html.indexOf('sb-collapse'))
-    expect(html.indexOf('sb-collapse')).toBeLessThan(html.indexOf('sb-actions'))
   })
 
   it('空态引导不受收起影响：无分镜时收起态仍渲染 EMPTY_HINT，且不显示切换钮', async () => {
@@ -257,17 +267,17 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(html).toContain('✨ AI 生成分镜')
   })
 
-  it('多稿装载态（仅文案 tab）展开时提示批量补全入口；收起时只留 tab 行', async () => {
+  it('多稿装载态（仅文案 tab）：edit 全量态默认展开并提示批量补全入口；tabsOnly 不显示该提示', async () => {
     const { shell } = fakeShell()
     shell.s.storyboards.value = [tab('t1', '价格冲击式'), tab('t2', '成分背书式')]
     shell.s.activeStoryboardId.value = 't1'
-    const collapsed = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
-    expect(collapsed).toContain('价格冲击式')
-    expect(collapsed).not.toContain('已装载')
-    storyboardShotsExpanded.value = true
+    storyboardShotsExpanded.value = false
     const expanded = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
     expect(expanded).toContain('已装载 2 份文案')
     expect(expanded).toContain('将为每份文案各生成一套分镜')
+    // 第①步 tabsOnly：生成按钮不在此步，提示改由空态指引承担
+    const tabsOnly = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit', tabsOnly: true })
+    expect(tabsOnly).not.toContain('已装载 2 份文案')
   })
 
   it('进入模块默认态（分镜存在但未激活）：展开后提示点标签查看，不再误导「还没有分镜」', async () => {
@@ -280,16 +290,23 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(html).not.toContain('还没有分镜')
   })
 
-  it('非编辑态：material/fx 保留只读文案行；voice 态无文案行（口播文案框在面板、tab 上方）', async () => {
+  it('非编辑态：material 分栏态文案在右栏组；fx（第④步）文案移到基本信息下方并默认折叠；voice 态无文案块', async () => {
     const { shell } = fakeShell()
     shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
     shell.s.activeStoryboardId.value = 't1'
     storyboardShotsExpanded.value = true
-    const mat = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material' })
-    expect(mat).toContain('文案：旁白') // material/fx 保留只读行
+    const mat = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material', sidePanel: true })
+    expect(mat).toContain('文案：旁白') // 右栏「口播文案及声音」组
+    expect(mat).not.toContain('sb-copy-fold') // 分栏态不重复渲染折叠块
+    const fx = await renderWithShell(CopywritingStoryboard, shell, { mode: 'fx' })
+    expect(fx).toContain('口播文案')
+    expect(fx).toContain('>展开文案<') // 默认折叠
+    expect(fx).not.toContain('文案：旁白') // 顶部只读行已移除
+    expect(fx.indexOf('sb-copy-fold')).toBeGreaterThan(fx.indexOf('sb-meta-big')) // 基本信息下面
     const voice = await renderWithShell(CopywritingStoryboard, shell, { mode: 'voice' })
     expect(voice).not.toContain('sb-copy"') // voice 态不渲染文案行（面板口播文案框已上移）
     expect(voice).not.toContain('sb-copy-edit')
+    expect(voice).not.toContain('sb-copy-fold')
   })
 
   it('输出画幅在基本信息行纯文字（1127 裁决）：全部形态只读回显当前值，不再可改', async () => {
@@ -394,9 +411,10 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(html).toContain('>✓</span>') // 对号=绿字 ✓（口径同拆分完成标识）
     // 唯一对号落在「成分背书式」标签内、名称之前（前后标签均无）
     const doneAt = html.indexOf('sb-tab-done')
-    expect(doneAt).toBeGreaterThan(html.indexOf('价格冲击式'))
-    expect(doneAt).toBeLessThan(html.indexOf('成分背书式'))
-    expect(doneAt).toBeLessThan(html.indexOf('场景带入式'))
+    // 用 lastIndexOf：声音门控提示行（在标签上方）也会列出这些标签名
+    expect(doneAt).toBeGreaterThan(html.lastIndexOf('价格冲击式'))
+    expect(doneAt).toBeLessThan(html.lastIndexOf('成分背书式'))
+    expect(doneAt).toBeLessThan(html.lastIndexOf('场景带入式'))
     // 删除钮保留（对号是状态标识，不替代 ×）
     expect(html.match(/sb-tab-close/g)).toHaveLength(3)
     // 标签条四步共用：voice 态（左右分栏）同显对号
@@ -478,15 +496,18 @@ describe('ArollPausePanel 渲染冒烟（2026-11-28 拆分声音按钮整行占�
     shell.s.arollSegFlow = ref({ phase: 'running', msg: '逐段生成中：第 2/4 段（#2）…', error: '', elapsedSec: 0, curIdx: 1 })
     shell.s.arollSegsBusy = ref(true)
     shell.s.arollSegClock = ref(NOW)
+    shell.s.arollSegRunStart = ref(NOW - 201_000) // 整轮起点（总时长口径，2026-11-30）
     const html = await renderWithShell(ArollPausePanel, shell)
     // 状态标签后紧跟执行时间（scoped 样式会给 span 追加 data-v-* 属性、动态/静态 class 先后不定，断言只锚 class 名与文本）
-    expect(html).toMatch(/✓ 已生成<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*"[^>]*>9:12<\/span>/)
+    expect(html).toMatch(/已生成<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*"[^>]*>9:12<\/span>/)
     expect(html).toMatch(/生成中<\/span><span class="[^"]*\bis-running\b[^"]*\baroll-seg-clock\b[^"]*"[^>]*>3:21<\/span>|生成中<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*\bis-running\b[^"]*"[^>]*>3:21<\/span>/)
     expect(html).toMatch(/✗ 失败<\/span><span class="[^"]*\baroll-seg-clock\b[^"]*"[^>]*>25:00<\/span>/)
     // 未开跑（待生成）不显示执行时间：状态标签后直接收行
     expect(html).toMatch(/待生成<\/span>\s*<\/label>/)
     // 信息行：流程消息 · 计数 · 当前段已执行 / 超时上限（固定 25 分钟）
-    expect(html).toContain('逐段生成中：第 2/4 段（#2）… · 已选 4/4 段 · 完成 1 · 失败 1 · 已执行 3:21（超时 25:00）')
+    expect(html).toContain('逐段生成中：第 2/4 段（#2）… · 已选 4/4 段 · 完成 1 · 失败 1 · 总时长 3:21（每段超时 25:00）')
+    // 2026-11-30：成功对号钉在行最右端（状态列不再带 ✓）
+    expect(html).toMatch(/aroll-seg-clock[^>]*>9:12<\/span><span class="[^"]*aroll-seg-check[^"]*"[^>]*>✓<\/span><\/label>/)
   })
 })
 
@@ -579,5 +600,66 @@ describe('脚本保存带回服务端 aroll 块契约', () => {
     const attachAt = body.indexOf('await attachServerArollBlock(payload, tab)')
     expect(attachAt).toBeGreaterThan(-1)
     expect(attachAt).toBeLessThan(body.indexOf("window.tintin.server.post('/api/storyboard/scripts'"))
+  })
+})
+
+// ── 2026-11-29 用户裁决步骤重排：①文案口播（文案+标签+克隆/A-Roll）②分镜脚本（画幅+生成+分镜卡）──
+describe('步骤重排渲染面（2026-11-29）', () => {
+  it('第①步「文案口播」：有批量声音克隆与 A-Roll，但没有分镜卡与生成按钮（分镜归第②步）', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    shell.s.activeStoryboardId.value = 't1'
+    shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
+    const html = await renderWithShell(CopywritingStep1Panel, shell)
+    expect(html).toContain('批量声音克隆')
+    expect(html).toContain('A-Roll 数字人')
+    expect(html).toContain('克隆声音')
+    // tabsOnly：不渲染分镜卡与「✨ AI 生成分镜脚本」按钮
+    expect(html).not.toContain('✨ AI 生成分镜脚本')
+    expect(html).not.toContain('画面描述（视频生成提示词）')
+    // 步骤名已是新序
+    expect(html).toContain('1. 文案口播')
+    expect(html).toContain('2. 分镜脚本')
+  })
+
+  it('第②步「分镜脚本」：画幅选择 + 生成按钮 + 分镜卡（可编辑）齐全，无克隆面板', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot()])]
+    shell.s.activeStoryboardId.value = 't1'
+    shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
+    storyboardShotsExpanded.value = false // 2026-11-30：第②步进入即默认展开（不靠手动置位）
+    const html = await renderWithShell(CopywritingStoryboardPanel, shell)
+    expect(html).toContain('✨ AI 生成分镜脚本')
+    expect(html).toContain('画幅比例')
+    expect(html).toContain('画面描述（视频生成提示词）') // 默认展开即渲染逐镜编辑面
+    expect(html).not.toContain('批量声音克隆')
+    expect(html).toContain('2. 分镜脚本')
+    // 生成分镜行在脚本标签上方（2026-11-30 用户裁决）
+    expect(html.indexOf('sb-actions')).toBeGreaterThan(-1)
+    expect(html.indexOf('sb-actions')).toBeLessThan(html.indexOf('sb-tabs'))
+  })
+})
+
+// ── 2026-11-30 用户裁决：克隆声音播放条移到脚本基本信息行下面（声音是脚本级数据）──
+describe('克隆声音播放条位置', () => {
+  it('渲染在「分镜脚本…基本信息」之后、且在 tab 条之后（不再顶在文案/tab 上方）', async () => {
+    const { shell } = fakeShell()
+    const t = tab('t1', '痛点式', [shot()], { voiceWav: 'D:/cache/v.wav', voiceDurSec: 62 })
+    shell.s.storyboards.value = [t]
+    shell.s.activeStoryboardId.value = 't1'
+    shell.s.copyShots.value = t.shots
+    const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'edit' })
+    // 用结构类锚定（「克隆声音」字样也出现在文案框 tip 里，不能按文本定序）
+    const tabAt = html.indexOf('class="sb-tabs"')
+    const metaAt = html.indexOf('sb-meta-big')
+    const voiceAt = html.indexOf('class="sb-voice-row"')
+    expect(tabAt).toBeGreaterThan(-1)
+    expect(metaAt).toBeGreaterThan(tabAt)
+    expect(voiceAt).toBeGreaterThan(metaAt) // 播放条在基本信息行之后
+    // 2026-11-30：口播文案折叠块夹在基本信息与克隆声音之间
+    const foldAt = html.indexOf('sb-copy-fold')
+    expect(foldAt).toBeGreaterThan(metaAt)
+    expect(foldAt).toBeLessThan(voiceAt)
+    expect(html).toMatch(/sb-voice-lbl[^>]*>克隆声音/) // scoped 属性夹在 class 与文本之间
   })
 })

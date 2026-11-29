@@ -23,11 +23,13 @@ import {
   STORYBOARD_LLM_MAX_TOKENS, STORYBOARD_LLM_TIMEOUT_MS,
   type TextFxTrack, type SubtitleStylePreset, type PrecomposePlan, type VoiceRow,
 } from '../copywritingMontageLogic'
-import { storyboardNameAfterSave, cloneProgressLabelOf, cloneDisplayProgress, cloneStatusLineOf } from '../copywritingMontageStep3VoiceLogic'
+import { storyboardNameAfterSave, cloneProgressLabelOf, cloneDisplayProgress, cloneStatusLineOf, storyboardVoiceGate } from '../copywritingMontageStep3VoiceLogic'
+import { storyboardShotsExpanded } from '../storyboardShotsState'
+import { fitShotDurationsToTotal } from '../copywritingMontageStep2ConcatLogic'
 import { notify, errText, joinPath } from './context'
 import { attachVoiceRef, voiceRefFromScriptDetail, attachArollTrack, arollTrackFromScriptDetail, attachServerAroll } from '../copywritingMontageVoiceRefLogic'
 import { arollProductUrl, arollLocalFileName } from '../arollProductRefLogic'
-import { uploadTabVoiceWav, restoreTabVoiceFromLibrary, refreshTabNamesFromServer as refreshTabNamesFromServerImpl } from './useCopywritingMontageVoiceSync'
+import { restoreTabVoiceFromLibrary, refreshTabNamesFromServer as refreshTabNamesFromServerImpl } from './useCopywritingMontageVoiceSync'
 // 分镜 tab 生命周期与多稿装载（2026-11-05 迁出以控本文件行数，铁律 10；宿主只留接缝）
 import {
   COPY_STORYBOARD_MAX, createStoryboardTabs, productBriefOf,
@@ -839,6 +841,42 @@ function clearVoiceProgressListener(): void {
     } catch { /* 查询通道抖动：按旧口径不带 aroll 块继续保存 */ }
   }
 
+  /** 按需为脚本标签建档并回学 scriptId（2026-11-29 用户裁决步骤重排：声音克隆与 A-Roll 前移到
+   *  第 1 步，此时标签通常还没有分镜）。为何不能靠 syncStoryboardsToServer：它为防刷库对
+   *  `shots` 为空的 tab 直接跳过，零镜标签永远拿不到 scriptId，而 A-Roll 的拆分/派发硬要求它。
+   *  服务端契约：POST /api/storyboard/scripts 的 ScriptIn 仅必填 topic，shots 为可选数组
+   *  （openapi 实测 maxItems 200、无 minItems）→ 零镜脚本是合法载荷。失败上抛（面板显示原文）。 */
+  async function ensureTabScriptRecord(tab: StoryboardTab): Promise<string> {
+    const existed = String(tab.scriptId || '').trim()
+    if (existed) return existed
+    if (!tab.topic) tab.topic = defaultStoryboardTopic()
+    const info = sharedProductInfo.value
+    const payload = buildScriptPayload({
+      topic: tab.topic,
+      ratio: 'vertical',
+      shots: tab.shots,
+      product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
+    })
+    attachClipGroups(payload, tab)
+    attachVoiceRef(payload, tab)
+    attachArollTrack(payload, tab)
+    await attachServerArollBlock(payload, tab)
+    const postScript = (): Promise<unknown> =>
+      window.tintin.server.post('/api/storyboard/scripts', payload, undefined, 120000)
+    let res: unknown
+    try {
+      res = await postScript()
+    } catch {
+      res = await postScript().catch(() => null) // 自动重试 1 次（同 sync 口径）
+    }
+    if (res === null || res === undefined) throw new Error('请求两次超时或服务端不可达')
+    if (typeof res === 'object' && 'error' in res) throw new Error(String((res as { error: unknown }).error || '脚本建档失败'))
+    const sid = (res as { id?: unknown } | null)?.id
+    if (!sid) throw new Error('建档响应缺脚本 id')
+    tab.scriptId = String(sid)
+    return tab.scriptId
+  }
+
   async function syncStoryboardsToServer(): Promise<void> {
     if (!storyboards.value.length) return
     if (scriptSyncing.value) { scriptSyncQueued = true; return }
@@ -955,8 +993,17 @@ function clearVoiceProgressListener(): void {
    *  useCopywritingMontageStoryboardTabs.ts）；无装载态保持单稿行为（激活旁白→新 tab）。
    *  ratio=本次生成画幅（2026-11-27 用户裁决：按钮前选择）——prompt 按画幅出画面
    *  描述并写入新 tab.layout 锁定；生成走 /llm 纯文本接口，横竖屏由 prompt 文字控制 */
-  async function genStoryboard(ratio = 'vertical'): Promise<void> {
+  async function genStoryboard(ratio = 'vertical', opts?: { tabIds?: string[] }): Promise<void> {
     if (storyboardBusy.value) return
+    // 2026-11-30 用户裁决「生成分镜脚本时要选择哪个脚本，因为上一步可能有多个脚本」：
+    // 面板先弹「选择脚本」再生成——传入 tabIds 即只按勾选生成（已有分镜的脚本就地重生成）
+    const pickedIds = opts?.tabIds
+    if (pickedIds) {
+      const picked = storyboards.value.filter((t) => pickedIds.includes(t.id) && t.narrative.trim())
+      if (!picked.length) { notify('未选择脚本', '请勾选要生成分镜的脚本（缺少旁白的脚本不能生成）。'); return }
+      await genStoryboardsForTabs(picked, ratio)
+      return
+    }
     const pending = storyboards.value.filter((t) => t.narrative.trim() && !t.shots.length)
     if (pending.length) {
       await genStoryboardsForTabs(pending, ratio)
@@ -966,10 +1013,28 @@ function clearVoiceProgressListener(): void {
     // （activeNarrative：有 tab=激活 tab.narrative，无 tab=全局草稿），不再读全局草稿
     const copy = activeNarrative.value.trim()
     if (!copy) { notify('文案为空', '请先在「文案编写」页生成或填写视频文案。'); return }
+    // 2026-11-29 用户裁决「生成分镜脚本前要先克隆声音，因为声音定了后分镜的时间才准」：
+    // 只有全局草稿（无 tab）时先装载成「仅文案」标签——否则去口播配音没有可克隆的对象
+    const active = activeStoryboard.value
+    if (!active) {
+      const tab = addStoryboardTab({ narrative: copy, shots: [], productBrief: productBriefOf(sharedProductInfo.value) })
+      if (!tab) {
+        notify('分镜数量已达上限', `最多支持 ${COPY_STORYBOARD_MAX} 个分镜脚本，请先删除部分分镜。`)
+        return
+      }
+      const gate = storyboardVoiceGate([tab])
+      statusText.value = gate
+      notify('先生成声音克隆', gate)
+      return
+    }
+    const gate = storyboardVoiceGate([active])
+    if (gate) { statusText.value = gate; notify('先生成声音克隆', gate); return }
+    /** 已克隆声音的实测总时长（秒）：分镜各镜时长之和按它分配（原分镜按经验估时长，与口播对不上） */
+    const voiceDurSec = Math.max(0, Number(active.voiceDurSec) || 0)
     storyboardBusy.value = true
     try {
-      statusText.value = '正在根据旁白生成分镜脚本...'
-      const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio)
+      statusText.value = `正在按口播实测时长（${voiceDurSec.toFixed(1)} 秒）生成分镜脚本...`
+      const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio, voiceDurSec)
       // 显式 max_tokens + 放宽超时（2026-11-25 长文案截断修复，参数注释见常量出处）
       const res = await window.tintin.server.post('/llm/chat/completions', {
         model: '',
@@ -986,7 +1051,7 @@ function clearVoiceProgressListener(): void {
       if (parsed.fallback || !parsed.shots.length) {
         throw new Error(finish === 'length' ? '分镜解析失败（模型输出被 max_tokens 截断，请精简文案后重试）' : '分镜解析失败（模型未返回 JSON 数组），请重试')
       }
-      const tab = addStoryboardTab({ narrative: copy, shots: parsed.shots, productBrief: productBriefOf(sharedProductInfo.value) })
+      const tab = addStoryboardTab({ narrative: copy, shots: fitShotDurationsToTotal(parsed.shots, voiceDurSec), productBrief: productBriefOf(sharedProductInfo.value) })
       if (!tab) {
         notify('分镜数量已达上限', `最多支持 ${COPY_STORYBOARD_MAX} 个分镜脚本，请先删除部分分镜。`)
         return
@@ -994,9 +1059,19 @@ function clearVoiceProgressListener(): void {
       // 生成画幅写入新 tab（2026-11-27 用户裁决：生成时定死贯穿各步；必须经
       // storyboards.value 重新解析写——闭包原始对象直写不触发响应式与持久化 watch）
       const liveTab = storyboards.value.find((t) => t.id === tab.id)
-      if (liveTab) liveTab.layout = ratio
-      const total = parsed.shots.reduce((s, x) => s + (Number(x.duration) || 0), 0)
-      statusText.value = `完成： 分镜「${tab.name}」已生成（${parsed.shots.length} 镜 / 约 ${Math.round(total)} 秒）`
+      if (liveTab) {
+        liveTab.layout = ratio
+        // 同一份旁白的声音一致：新 tab 继承已克隆声音（2026-11-29）——分镜时长即按它生成，
+        // 口令与时长带过来，免得用户为同一段文案再克隆一次
+        if (active.voiceWav) {
+          liveTab.voiceWav = active.voiceWav
+          liveTab.voiceDurSec = active.voiceDurSec
+          liveTab.voiceAudioId = active.voiceAudioId
+        }
+      }
+      storyboardShotsExpanded.value = true // 2026-11-30 用户裁决：生成后自动展开分镜脚本
+      const total = (liveTab?.shots ?? parsed.shots).reduce((s, x) => s + (Number(x.duration) || 0), 0)
+      statusText.value = `完成： 分镜「${tab.name}」已生成（${(liveTab?.shots ?? parsed.shots).length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒）`
       void syncStoryboardsToServer()
     } catch (e) {
       statusText.value = `失败： ${errText(e)}`
@@ -1233,9 +1308,25 @@ function clearVoiceProgressListener(): void {
     const now = new Date()
     const p2 = (n: number) => String(n).padStart(2, '0')
     const stamp = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`
+    // 2026-11-29 用户裁决（服务端 TTS 新增 script_id 绑定）：克隆前先确保脚本已建档——
+    // 服务端据 script_id 把音频入库并回写脚本 voice_audio_id/voice_dur_sec（脚本不存在会 404 拒绝）。
+    // 建档失败会阻断整批（否则声音拿不到脚本绑定），失败原因点名到脚本。
+    const ensureFails: string[] = []
+    for (const tab of tabs) {
+      try {
+        await ensureTabScriptRecord(tab)
+      } catch (e) {
+        ensureFails.push(`「${tab.name}」：${errText(e)}`)
+      }
+    }
+    if (ensureFails.length) {
+      notify('脚本建档失败', `以下脚本未能创建，无法把声音绑定到脚本，已中止本次克隆：\n${ensureFails.join('\n')}`)
+      return
+    }
     const tasks = tabs.map((tab, i) => {
       const outWavPath = joinPath(cacheDir, 'copy-montage', 'voice', `${tab.name}_voice_${stamp}_${i + 1}.wav`)
-      return { rowIdx: i, text: tab.narrative.trim(), videoPath: outWavPath, outWavPath, tabId: tab.id }
+      // scriptId 随任务下发：宿主逐条带进 /indextts/tts 的 script_id（服务端绑定 + 自动入库）
+      return { rowIdx: i, text: tab.narrative.trim(), videoPath: outWavPath, outWavPath, tabId: tab.id, scriptId: String(tab.scriptId || '') }
     })
     // 2026-09-28 [object Object] 事故防回归：输出路径必须是绝对路径——旧热部署
     // host 的 env:cacheDir 曾返回对象（String 化成 '[object Object]' 当目录用），
@@ -1288,12 +1379,28 @@ function clearVoiceProgressListener(): void {
       let ok = 0
       const fails: string[] = []
       const failedIds: string[] = []
+      /** 声音时长与既有分镜总时长的偏差提示（服务端 match 口径：差 >0.5s 建议重生成分镜，不拦） */
+      const mismatchNotes: string[] = []
+      /** 服务端入库/绑定失败原文（audio_bind_error，服务端约定不静默） */
+      const bindNotes: string[] = []
       for (const tk of tasks) {
         const wav = res.results[tk.videoPath]
         const tab = storyboards.value.find((s) => s.id === tk.tabId)
         if (wav && tab) {
           tab.voiceWav = wav
           tab.voiceDurSec = Number(res.durations[tk.videoPath] || 0)
+          // 2026-11-29：audio_id 由服务端在 X-Audio-Id 头里回传（已入库并回写脚本 voice_audio_id），
+          // 客户端不再调 /audio/library/upload 手工入库
+          const aid = String(res.audioIds?.[tk.videoPath] ?? '').trim()
+          if (aid) tab.voiceAudioId = aid
+          const bindErr = String(res.bindErrors?.[tk.videoPath] ?? '').trim()
+          if (bindErr) bindNotes.push(`「${tab.name}」：${bindErr}`)
+          // 已有分镜时校验时长一致性（与服务端 shots_total/diff/match 同口径）
+          const shotSum = tab.shots.reduce((s, sh) => s + (Number(sh.duration) || 0), 0)
+          const diff = Math.abs(shotSum - tab.voiceDurSec)
+          if (tab.shots.length && shotSum > 0 && diff > 0.5) {
+            mismatchNotes.push(`「${tab.name}」声音 ${tab.voiceDurSec.toFixed(1)}s 与分镜 ${shotSum.toFixed(1)}s 差 ${diff.toFixed(1)}s`)
+          }
           ok++
         } else {
           const f = res.failures.find((x) => x.rowIdx === tk.rowIdx)
@@ -1303,27 +1410,17 @@ function clearVoiceProgressListener(): void {
       }
       lastCloneFailedIds.value = failedIds
       if (ok) {
-        statusText.value = `完成： ${ok}/${tabs.length} 个分镜声音已生成`
+        statusText.value = `完成： ${ok}/${tabs.length} 个分镜声音已生成（已绑定到脚本）`
         notify('批量克隆完成', ok === tabs.length
-          ? `${ok} 个分镜声音全部生成。`
+          ? `${ok} 个分镜声音全部生成，并已绑定到对应脚本（服务端已回写口播音频）。`
           : `${ok}/${tabs.length} 个成功：${fails.join('；')}
 可点「只重试失败项」补齐（不重克已成功的）`)
-        // 2026-09-30 用户裁决 B：克隆产物上传音频库（category=口播→归一「配音」池，
-        // 编排实现在 useCopywritingMontageVoiceSync.ts），id 记 tab.voiceAudioId 随下方
-        // 里程碑脚本同步跨机携带；单 tab 失败仅打点不阻断。必须先于
-        // syncStoryboardsToServer 完成才能同轮携带。
-        // 2026-11-05 用户裁定：克隆后的「镜标已按旁白放大」欠装提示整体移除——
-        // 该提示属第三步（视频素材/智能匹配）语义，第二步只管声音；补片仍在
-        // 生成剪辑方案时自动进行（2026-09-30 裁决 B 不变）
-        // 2026-09-22 用户裁决：声音克隆完成后自动触发服务端同步——让脚本库及时
-        // 感知声音状态（120s 超时、best-effort 不阻断）
-        // 2026-11-29 用户报障「声音克隆已经完成了，但按钮还在处理」：上传+同步改后台
-        // 串行（uploadClonedVoicesThenSync），批次返回即释放 voiceBusy——此前上传在
-        // 忙态内串行 await，播放条已出、「批量克隆完成」已提示，按钮仍转圈到上传回包
-        void uploadClonedVoicesThenSync(tasks.flatMap((tk) => {
-          const tab = storyboards.value.find((s) => s.id === tk.tabId)
-          return tab?.voiceWav ? [{ tabId: tk.tabId, wav: tab.voiceWav }] : []
-        }))
+        // 2026-11-29 服务端 script_id 绑定后的两条可见性提示（服务端约定：绑定失败不静默）
+        if (bindNotes.length) notify('声音已生成，但脚本绑定失败', `${bindNotes.join('\n')}\n声音文件已保留，可点「只重试失败项」重新克隆以补绑定。`)
+        if (mismatchNotes.length) notify('声音时长与分镜不一致', `${mismatchNotes.join('\n')}\n建议到「2. 分镜脚本」按新时长重新生成分镜（不阻断后续步骤）。`)
+        // 2026-09-22 用户裁决：声音克隆完成后自动触发服务端同步——让脚本库及时感知声音状态
+        // （2026-11-29：脚本已在克隆前建档并由服务端回写 voice_audio_id，此处同步仅为 shots 落库兜底）
+        void syncStoryboardsToServer()
       } else {
         notify('批量克隆失败', fails.join('\n') || '未知原因')
       }
@@ -1336,17 +1433,6 @@ function clearVoiceProgressListener(): void {
       stopClonePoll()
       offVoiceProgress?.(); offVoiceProgress = null
     }
-  }
-  /** 克隆收尾后台链：产物上传音频库 → 脚本同步（不占 voiceBusy）。两项均为 best-effort
-   *  （0930 裁决 B / 0922 裁决），后台串行保持「上传先于同步完成」的既有次序（同轮携带
-   *  voiceAudioId）。wav 按批次完成时刻定格：后台上传期间用户可重新克隆，tab.voiceWav
-   *  换新后旧产物的库 id 不回写（uploadTabVoiceWav 内同值校验）。 */
-  async function uploadClonedVoicesThenSync(items: Array<{ tabId: string; wav: string }>): Promise<void> {
-    for (const it of items) {
-      const tab = storyboards.value.find((s) => s.id === it.tabId)
-      if (tab) await uploadTabVoiceWav(tab, it.wav)
-    }
-    await syncStoryboardsToServer()
   }
   /** 只重试上一轮失败的 tab（2026-11-05 用户裁定：服务端 TTS 资源性单条失败——
    *  不再重克已成功的；全成功时提示无操作对象） */
@@ -1706,7 +1792,7 @@ function clearVoiceProgressListener(): void {
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial,
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, activeNarrative, COPY_STORYBOARD_MAX,
     loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
-    scriptSyncing, syncStoryboardsToServer, syncArollRhythmPreset,
+    scriptSyncing, syncStoryboardsToServer, syncArollRhythmPreset, ensureTabScriptRecord,
     refreshTabNamesFromServer,
     genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
     scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript,

@@ -15,7 +15,7 @@ import { markdownListLines, stripProductCodeFromModel, parseProductKeywords } fr
 import { useHostDark } from '@/composables/hostTheme'
 import { libMid, libName, libSub, srcSummaryOf, SPLIT_MODE_OPTIONS } from '@/composables/copywritingMontageStep1SplitLogic'
 import { parseScriptDetail } from '@/composables/opsStoryboardLogic'
-import { resolveShotTrack } from '@/composables/copywritingMontageTrackLogic'
+import { resolveShotTrack, arollBaseAvailable } from '@/composables/copywritingMontageTrackLogic'
 import { copyPreviewText, SHOT_TYPE_COLORS, SHOT_TYPE_LABELS, buildAssignPool } from '@/composables/copywritingMontageLogic'
 import { buildAssignCandidateSet, buildAssignMatchPrompt, parseAssignMatchResponse, mergeTabAssignment, planShotGroup, prefilterShotCandidates, topUpClipGroups } from '@/composables/copywritingMontageAssignLogic'
 import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
@@ -616,7 +616,7 @@ async function onConfirmCompose(): Promise<void> {
       notify('装填已自动补齐', `镜标已按旁白时长放大：为 ${toppedShots} 个镜头自动补绑 ${toppedSegs} 段素材（方案将填满整条旁白）。`)
     }
   }
-  const tabs = storyboards.value.map((s) => ({ id: s.id, name: s.name, narrative: s.narrative, voiceDurSec: s.voiceDurSec, shots: s.shots, clipGroups: s.clipGroups.map((g) => g.slice()) }))
+  const tabs = storyboards.value.map((s) => ({ id: s.id, name: s.name, narrative: s.narrative, voiceDurSec: s.voiceDurSec, shots: s.shots, clipGroups: s.clipGroups.map((g) => g.slice()), arollTrack: s.arollTrack }))
   const ok = await runConcatFromAllStoryboards(tabs)
   // 2026-09-23 用户裁决：生成剪辑方案成功后同步脚本到服务端（await 确保确定性执行，
   // 同步进行中的重复触发由尾随合并守卫合并，不再静默丢弃）
@@ -624,12 +624,14 @@ async function onConfirmCompose(): Promise<void> {
 }
 
 /** 全部 tab 每镜至少一条轨道有视频源才允许预合成（2026-11-26 四源四轨裁决：
- *  素材绑定/AI生成/在线搜索 至少一项；标记轨有货优先，无标记素材轨兜底） */
+ *  素材绑定/AI生成/在线搜索 至少一项；标记轨有货优先，无标记素材轨兜底）。
+ *  2026-11-29 用户裁决「已经生成 A-roll 的情况下可以生成剪辑方案」：有 A-Roll 整体轨的
+ *  分镜不再逐镜拦截——缺 B-roll 的镜由 A-Roll 对应时间窗补位 */
 const tabsAllBound = computed(() =>
   storyboards.value.length > 0 &&
   storyboards.value.every((tab) =>
-    tab.shots.length > 0 && tab.shots.every((s, si) =>
-      !!resolveShotTrack(s, (tab.clipGroups[si] || []).length > 0))))
+    tab.shots.length > 0 && (arollBaseAvailable(tab.arollTrack) ||
+      tab.shots.every((s, si) => !!resolveShotTrack(s, (tab.clipGroups[si] || []).length > 0)))))
 
 /** 预合成完成标识（2026-09-22 用户裁决）：全部方案已确认合成 → 按钮前缀对号，
  *  同智能匹配完成形态；重新智能匹配生成新方案（未确认）后对号自然消失 */

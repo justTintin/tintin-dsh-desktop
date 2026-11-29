@@ -116,6 +116,13 @@ function makeGen(shots: StoryboardShot[]) {
       posts.push('/api/storyboard/scripts')
       arollPresetBody = { aroll: { mode: 'rhythm', source: 'digital_human', audio_id: activeTab.value.voiceAudioId, image: imagePath } }
     },
+    // 2026-11-29 步骤重排：声音/A-Roll 在第 1 步，脚本常常还没建档 → 用到 scriptId 时按需建档
+    ensureScriptId: async (tab: { scriptId?: string }) => {
+      posts.push('/api/storyboard/scripts')
+      const sid = tab.scriptId || 'script_ensured'
+      tab.scriptId = sid
+      return sid
+    },
   })
 }
 
@@ -482,16 +489,19 @@ describe('A-Roll 停顿段制·服务端契约对齐（2026-11-28 服务端接�
     expect(gen.arollSegsBusy.value).toBe(false)
   })
 
-  it('① 门控：无克隆口播 / 脚本未同步 → 拒拆分、零请求；预览其它失败原文透传', async () => {
+  it('① 门控：无克隆口播 → 拒拆分、零请求；脚本未建档 → 按需建档后继续（2026-11-29 步骤重排）；预览其它失败原文透传', async () => {
     resetSegState()
     const gen = makeGen([shot()])
     tabReady(); activeTab.value = { ...activeTab.value, voiceWav: '' }
     expect(await gen.splitArollVoice()).toBe(false)
     expect(gen.arollSegFlow.value.error).toContain('声音克隆')
-    tabReady(); activeTab.value = { ...activeTab.value, scriptId: '' }
-    expect(await gen.splitArollVoice()).toBe(false)
-    expect(gen.arollSegFlow.value.error).toContain('尚未同步')
     expect(arollPreviewCalls).toHaveLength(0)
+    // 2026-11-29：声音/A-Roll 前移到第 1 步后，标签通常还没有分镜 → 脚本未建档时按需建档（零镜脚本）
+    tabReady(); activeTab.value = { ...activeTab.value, scriptId: '' }
+    await gen.splitArollVoice()
+    expect(activeTab.value.scriptId).toBeTruthy()
+    expect(posts).toContain('/api/storyboard/scripts')
+    expect(arollPreviewCalls).toHaveLength(1)
     tabReady()
     arollPreviewResult = { error: 'HTTP 500：{"detail":"whisper worker down"}', status: 500, detail: 'whisper worker down' }
     expect(await gen.splitArollVoice()).toBe(false)

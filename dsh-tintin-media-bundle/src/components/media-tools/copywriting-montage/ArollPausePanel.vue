@@ -19,7 +19,7 @@ import { arollSegElapsedSec, AROLL_SEG_WINDOW_MS } from '@/composables/useShotMa
 import { fmtDur } from '@/composables/copywritingMontageStep3VoiceLogic'
 
 const shell = inject(copywritingMontageShellKey)!
-const { storyboards, activeStoryboardId, voiceBusy, arollSegs, arollSegsMsg, arollSegFlow, arollSegsBusy, arollSegClock, shotArollSplit, shotArollGenerate, shotArollStop } = shell.s
+const { storyboards, activeStoryboardId, voiceBusy, arollSegs, arollSegsMsg, arollSegFlow, arollSegsBusy, arollSegClock, arollSegRunStart, shotArollSplit, shotArollGenerate, shotArollStop } = shell.s
 
 /** 声音克隆完成才可提交（整段克隆口播=生成输入，同原门控口径） */
 const voiceReady = computed(() => storyboards.value.some((t) => !!t.voiceWav))
@@ -29,7 +29,7 @@ const doneCount = computed(() => segs.value.filter((x) => x.phase === 'done').le
 const failedCount = computed(() => segs.value.filter((x) => x.phase === 'failed').length)
 const curIdx = computed(() => arollSegFlow.value.curIdx)
 const segPhaseText = (p: string): string =>
-  ({ pending: '待生成', submitting: '提交中', generating: '生成中', downloading: '下载中', done: '✓ 已生成', failed: '✗ 失败' } as Record<string, string>)[p] || p
+  ({ pending: '待生成', submitting: '提交中', generating: '生成中', downloading: '下载中', done: '已生成', failed: '✗ 失败' } as Record<string, string>)[p] || p
 
 /** 每段执行时间（2026-11-29 用户要求「任务列表显示执行时间」）：执行中随秒针实时跳、完成/失败定格耗时；
  *  未开跑（排队/待生成/服务端已有产物直接取回）不显示。口径=开跑起算，与 25 分钟超时窗口同锚。 */
@@ -37,11 +37,15 @@ function clockOf(seg: { phase: string; startedAt?: number; elapsedSec?: number }
   const sec = arollSegElapsedSec(seg, Number(arollSegClock.value) || 0)
   return sec > 0 ? fmtDur(sec) : ''
 }
-/** 信息行的当前段计时（仅执行中显示，附超时上限） */
-const curClock = computed(() => {
-  if (!arollSegsBusy.value || curIdx.value < 0) return ''
-  const cur = segs.value.find((x) => x.index === curIdx.value)
-  return cur ? clockOf(cur) : ''
+/** 信息行「总时长」（2026-11-30 用户裁决：红框里显示整轮总时长，不是当前段）：
+ *  运行中=now − 整轮起点实时跳；结束后=流程收口时定格的 elapsedSec；未开跑不显示 */
+const totalElapsed = computed(() => {
+  const runStart = Number(arollSegRunStart.value) || 0
+  if (arollSegsBusy.value && runStart > 0) {
+    return fmtDur(Math.max(0, Math.round((Number(arollSegClock.value) - runStart) / 1000)))
+  }
+  const sec = Math.max(0, Math.round(Number(arollSegFlow.value.elapsedSec) || 0))
+  return sec > 0 ? fmtDur(sec) : ''
 })
 const windowText = fmtDur(AROLL_SEG_WINDOW_MS / 1000)
 
@@ -148,6 +152,8 @@ function stop(): void {
         <!-- 执行时间（2026-11-29 用户要求「任务列表显示执行时间」）：执行中实时跳、完成/失败定格耗时；未开跑不显示 -->
         <span v-if="clockOf(seg)" class="aroll-seg-clock" :class="{ 'is-running': seg.phase === 'generating' || seg.phase === 'downloading' }">{{ clockOf(seg) }}</span>
         <span v-if="seg.phase === 'failed' && seg.error" class="aroll-seg-err" :title="seg.error">{{ seg.msg }}</span>
+        <!-- 2026-11-30 用户裁决：成功对号放到列表最右边（状态列不再带 ✓） -->
+        <span v-if="seg.phase === 'done'" class="aroll-seg-check" title="该段已生成并取回">✓</span>
       </label>
     </div>
     <!-- 无段时：拆分中/拆分失败就地显示流程状态；否则显示引导 -->
@@ -158,7 +164,7 @@ function stop(): void {
     <!-- 信息行（2026-11-28 用户裁决「信息重复，只保留上面部分」：原拆分信息行+流程状态行两行常显
          同文、且重复「勾选后提交逐段生成」尾注——合并为一行=最新流程消息 · 已选 · 完成/失败） -->
     <div v-if="segs.length" class="aroll-info aroll-split-info" :class="{ 'aroll-status-err': arollSegFlow.phase === 'failed' }">
-      {{ arollSegFlow.msg || arollSegsMsg }} · 已选 {{ selectedCount }}/{{ segs.length }} 段<template v-if="doneCount"> · 完成 {{ doneCount }}</template><template v-if="failedCount"> · 失败 {{ failedCount }}</template><template v-if="curClock"> · 已执行 {{ curClock }}（超时 {{ windowText }}）</template>
+      {{ arollSegFlow.msg || arollSegsMsg }} · 已选 {{ selectedCount }}/{{ segs.length }} 段<template v-if="doneCount"> · 完成 {{ doneCount }}</template><template v-if="failedCount"> · 失败 {{ failedCount }}</template><template v-if="totalElapsed"> · 总时长 {{ totalElapsed }}（每段超时 {{ windowText }}）</template>
     </div>
     <div class="aroll-run-row">
       <TButton class="aroll-run" label="提交生成任务（逐段串行）" :loading="arollSegsBusy"
@@ -199,6 +205,8 @@ function stop(): void {
 /* 执行时间（2026-11-29 用户要求）：等宽数字防秒跳抖动；执行中主色 */
 .aroll-seg-clock { flex: none; font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .aroll-seg-clock.is-running { color: var(--primary); font-weight: 600; }
+/* 成功对号钉在行最右端（2026-11-30 用户裁决） */
+.aroll-seg-check { margin-left: auto; flex: none; color: var(--success, #2e9e5b); font-weight: 700; }
 .aroll-state-ok { color: var(--success, #2e9e5b); font-weight: 600; }
 .aroll-state-err { color: var(--error, var(--destructive, #e5484d)); font-weight: 600; }
 .aroll-seg-err { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--error, var(--destructive, #e5484d)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

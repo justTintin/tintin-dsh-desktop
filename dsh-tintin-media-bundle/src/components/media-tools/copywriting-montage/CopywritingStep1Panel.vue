@@ -15,6 +15,7 @@
 import { ref, computed, onMounted, inject, watch } from 'vue'
 import TButton from '@/components/common/TButton.vue'
 import CopywritingStoryboard from './CopywritingStoryboard.vue'
+import CopywritingVoicePanel from './CopywritingVoicePanel.vue'
 import VdStepBar from '../VdStepBar.vue'
 import WbPickProductDialog from '@/components/workbench/WbPickProductDialog.vue'
 import VoiceoverPickerDialog from '../VoiceoverPickerDialog.vue'
@@ -183,7 +184,13 @@ function fillSample(): void {
              生成后作为四步公共显示组件，每步都有、只是状态不同——本步为编辑态） -->
         <!-- 2026-11-05 用户裁定：视频文案随分镜脚本显示（迁入分镜组件顶部；
              进默认无脚本不显示，每份文案对应一个分镜脚本） -->
-        <CopywritingStoryboard mode="edit" />
+        <!-- 2026-11-29 用户裁决步骤重排：第 1 步「文案口播」=文案+脚本标签+克隆声音/A-Roll，
+             分镜卡与「✨ AI 生成分镜脚本」按钮移到第 2 步「分镜脚本」——此处只渲染标签条/
+             基本信息/可编辑文案与克隆声音条（tabsOnly） -->
+        <CopywritingStoryboard mode="edit" tabs-only />
+        <!-- 口播声音（2026-11-29 迁入：批量声音克隆 + A-Roll 数字人 + 上传新样本）——
+             分镜时长按已克隆声音的真实时长生成，克隆必须先于第 2 步生成分镜 -->
+        <CopywritingVoicePanel />
 
 
       </section>
