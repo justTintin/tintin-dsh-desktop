@@ -84,6 +84,8 @@ describe('genStoryboardsForTabs LLM 调用契约（长文案截断修复）', ()
     // 2026-11-29 用户裁决：各镜时长按已克隆声音的实测总时长对齐（单镜=整条时长）
     expect(storyboards.value[0]!.shots[0]!.duration).toBe(12.5)
     expect(msgs[0]!.content).toContain('实测总时长 12.5 秒')
+    // 2026-11-30 修复：生成后刷新旁白快照，「分镜基于旧版文案」徽标不再常亮
+    expect(storyboards.value[0]!.sourceNarrative).toBe('长文案')
   })
 
   it('缺克隆声音：直接阻断、不发 LLM 请求、不写 shots（分镜时长没有可信来源）', async () => {

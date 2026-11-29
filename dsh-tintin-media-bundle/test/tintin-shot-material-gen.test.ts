@@ -308,6 +308,27 @@ describe('AI 生成串行流水线 + 闸前排队豁免（2026-11-27 实测：�
     expect(gen.groupMsgs.value.ai).toContain('成功 2/2')
   })
 
+  it('批量进行中取消勾选：未提交的镜不再提交（2026-11-30 用户报障「仍按第一次选择的 3 个任务生成」）', async () => {
+    const shots = [shot('a'), shot('b'), shot('c')]
+    for (const sh of shots) sh.markAI = true
+    const gen = makeGen(shots)
+    taskNode = () => ({ status: 'done', result: { output_url: 'http://srv/cn.mp4' } })
+    postResult = { task_id: 't-cn' }
+    downloadOk = true
+    posts.length = 0
+    const p = gen.batchGenerateAI()
+    // 第一镜跑起来后，用户取消第三镜的勾选（未提交 → 应被跳过；第二镜保持勾选）
+    for (let k = 0; k < 6 && !gen.active(0, 'gen'); k++) await vi.advanceTimersByTimeAsync(3000)
+    shots[2]!.markAI = undefined
+    for (let k = 0; k < 30 && gen.busy.value; k++) await vi.advanceTimersByTimeAsync(3000)
+    await p
+    expect(posts.filter((x) => x === '/generate/video').length).toBe(2) // 只提交了前两镜
+    expect(shots[0]!.slots?.gen?.local).toBeTruthy()
+    expect(shots[1]!.slots?.gen?.local).toBeTruthy()
+    expect(shots[2]!.slots?.gen).toBeUndefined()
+    expect(gen.groupMsgs.value.ai).toContain('1 镜已取消勾选，未提交')
+  })
+
   it('闸前排队豁免：status=processing 但 log 末条=在途闸等待 → 不吃窗口（16 分钟排队不误判），转开跑后满 15 分钟才判超时且消息带闸候秒数', async () => {
     const shots = [shot()]
     const gen = makeGen(shots)

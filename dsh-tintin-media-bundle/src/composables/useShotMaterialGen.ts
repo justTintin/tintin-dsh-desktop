@@ -365,14 +365,22 @@ export function useShotMaterialGen(deps: {
     try {
       let ok = 0
       let stoppedEarly = false
+      /** 中途取消勾选而未提交的镜数（2026-11-30 用户裁决：取消勾选只取消还没提交的任务） */
+      let skipped = 0
       for (const i of idxs) {
         if (stopFlags.value.ai) { stoppedEarly = true; break }
-        if (await generate(i, shots[i]!)) ok += 1
+        // 2026-11-30 用户报障「取消选择后仍按第一次选择的 3 个任务生成」：批量队列原为启动时快照，
+        // 中途取消勾选不生效。现每步按实时勾选复核——已提交的镜不受影响（其勾选框在生成中禁用），
+        // 尚未提交的被取消即跳过，右侧计数（batchProgressOf 实时按勾选统计）同步变小。
+        const liveMarked = new Set(markedShotIdxs(deps.activeShots(), 'ai'))
+        if (!liveMarked.has(i)) { skipped += 1; continue }
+        if (await generate(i, deps.activeShots()[i] ?? shots[i]!)) ok += 1
       }
+      const skipNote = skipped ? `（${skipped} 镜已取消勾选，未提交）` : ''
       // 停止收割后的批量结尾报「已停止」而非「完成 0/N」（2026-11-27 停止裁决）
       setGroupMsg('ai', (stoppedEarly || stopFlags.value.ai)
-        ? `AI 批量已停止：成功 ${ok}/${idxs.length}。`
-        : `AI 批量生成完成：成功 ${ok}/${idxs.length}。`)
+        ? `AI 批量已停止：成功 ${ok}/${idxs.length}${skipNote}。`
+        : `AI 批量生成完成：成功 ${ok}/${idxs.length}${skipNote}。`)
     } finally { busy.value = false }
   }
 

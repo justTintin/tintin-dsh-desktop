@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { buildCopywritingStoryboardPrompt, fitShotDurationsToTotal } from '../src/composables/copywritingMontageStep2ConcatLogic'
 import { storyboardVoiceGate } from '../src/composables/copywritingMontageStep3VoiceLogic'
+import { ratioOfLayout, layoutOfRatio } from '../src/composables/opsStoryboardLogic'
 
 describe('storyboardVoiceGate（缺克隆声音不许生成分镜）', () => {
   it('全部已克隆（wav 在 + 时长>0）→ 放行（空串）', () => {
@@ -140,5 +141,33 @@ describe('生成脚本选择（genStoryboard tabIds + 选择弹窗）', () => {
     expect(storyboardVueSrc).toContain('缺省勾选当前脚本')
     expect(storyboardVueSrc).toContain('已有分镜')
     expect(storyboardVueSrc).toContain('gen-pick-warn')
+  })
+})
+
+// ── 2026-11-30 修复：同步/保存载荷 ratio 写死 vertical；重新生成后旧版文案徽标不消失 ──
+describe('画幅口径与旁白快照（两项既有缺陷）', () => {
+  it('ratioOfLayout / layoutOfRatio：vertical↔9:16、horizontal↔16:9，异常值回落竖屏', () => {
+    expect(ratioOfLayout('vertical')).toBe('9:16')
+    expect(ratioOfLayout('horizontal')).toBe('16:9')
+    expect(ratioOfLayout(undefined)).toBe('9:16')
+    expect(layoutOfRatio('9:16')).toBe('vertical')
+    expect(layoutOfRatio('16:9')).toBe('horizontal')
+    expect(layoutOfRatio('1:1')).toBe('vertical') // 文案混剪 layout 域无方形分支
+  })
+
+  it('四处脚本载荷不再写死 vertical：按 tab.layout 取 ratio（服务端口径 9:16/16:9）', () => {
+    const calls = step3Src.match(/ratio: ratioOfLayout\(tab\.layout\)/g) || []
+    expect(calls.length).toBe(4) // 按需建档 / 里程碑同步 / A-Roll 预置 / 手动保存
+    expect(step3Src).not.toContain("ratio: 'vertical'")
+  })
+
+  it('应用脚本回填 tab.layout（服务端 ratio → layout），避免再次保存又写成竖屏', () => {
+    const body = step3Src.slice(step3Src.indexOf('function applySelectedScript'), step3Src.indexOf('/** 批量克隆全部分镜的旁白'))
+    expect(body).toContain('layoutOfRatio(detail.ratio)')
+  })
+
+  it('重新生成分镜后刷新 sourceNarrative（「分镜基于旧版文案」徽标随之消失）', () => {
+    expect(tabsSrc).toContain('live.sourceNarrative = String(live.narrative || \'\').trim()')
+    expect(step3Src).toContain('liveTab.sourceNarrative = String(liveTab.narrative || \'\').trim()')
   })
 })

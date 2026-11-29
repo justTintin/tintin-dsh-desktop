@@ -15,6 +15,17 @@
 
 export const RATIO_OPTIONS = ['9:16', '16:9', '1:1'] as const
 
+/** tab.layout ↔ 服务端脚本 ratio 映射（2026-11-30 修复：同步/保存载荷曾写死 'vertical'，
+ *  横屏脚本到服务端被记成竖屏）。服务端 ratio 口径 = RATIO_OPTIONS（9:16/16:9/1:1）；
+ *  tab.layout 只有 vertical/horizontal（文案混剪生成时 1:1 不进本链）。 */
+export function ratioOfLayout(layout: unknown): string {
+  return String(layout ?? '') === 'horizontal' ? '16:9' : '9:16'
+}
+/** 服务端 ratio → tab.layout（应用脚本时回填，保证再次保存时口径一致） */
+export function layoutOfRatio(ratio: unknown): string {
+  return String(ratio ?? '') === '16:9' ? 'horizontal' : 'vertical'
+}
+
 export function ratioToOrient(ratio: string): string {
   return { '9:16': '竖屏', '16:9': '横屏', '1:1': '方形' }[ratio] ?? ratio
 }

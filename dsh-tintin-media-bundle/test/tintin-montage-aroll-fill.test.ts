@@ -79,3 +79,49 @@ describe('接线：有 A-Roll 的分镜不再被逐镜预检拦下', () => {
     expect(panelSrc).toContain('arollBaseAvailable(tab.arollTrack)')
   })
 })
+
+// ── 2026-11-30 用户原则：A-Roll 保留自带音轨（口型对齐），旁白轨只补未覆盖窗口 ──
+import { voiceGapsAroundAroll } from '../src/composables/copywritingMontageStep4FxBgmLogic'
+
+describe('voiceGapsAroundAroll（口播轨按 A-Roll 窗口切段，防双声）', () => {
+  it('无 A-Roll 覆盖：整条旁白一段', () => {
+    expect(voiceGapsAroundAroll(60_000_000, [])).toEqual([{ startUs: 0, durUs: 60_000_000, srcStartUs: 0 }])
+  })
+  it('A-Roll 全片覆盖：旁白轨为空（A-Roll 音轨即口播）', () => {
+    expect(voiceGapsAroundAroll(60_000_000, [[0, 60_000_000]])).toEqual([])
+  })
+  it('中间被 A-Roll 覆盖：切成前后两段，源偏移=时间轴偏移', () => {
+    expect(voiceGapsAroundAroll(60_000_000, [[20_000_000, 30_000_000]])).toEqual([
+      { startUs: 0, durUs: 20_000_000, srcStartUs: 0 },
+      { startUs: 30_000_000, durUs: 30_000_000, srcStartUs: 30_000_000 },
+    ])
+  })
+  it('多窗口/重叠/越界：按顺序收敛，碎片（<10ms）丢弃', () => {
+    expect(voiceGapsAroundAroll(50_000_000, [[0, 10_000_000], [10_000_000, 25_000_000], [49_995_000, 60_000_000]])).toEqual([
+      { startUs: 25_000_000, durUs: 24_995_000, srcStartUs: 25_000_000 },
+    ])
+    expect(voiceGapsAroundAroll(0, [[0, 1]])).toEqual([])
+  })
+})
+
+const step4Src = readFileSync(new URL('../src/composables/copywritingMontage/useCopywritingMontageStep4Final.ts', import.meta.url), 'utf8')
+const exporterSrc = readFileSync(new URL('../../dsh-tintin-bundle/lib/jianying/jianying-exporter.js', import.meta.url), 'utf8')
+
+describe('导出：A-Roll 保留自带音轨（源码契约）', () => {
+  it('A-Roll 补位行识别为 aroll 轨（不再误判 material）', () => {
+    expect(step4Src).toContain(": sp.startsWith('track:aroll') ? 'aroll'")
+  })
+  it('逐段静音：仅非 A-Roll 段静音（A-Roll 口型音轨保留）', () => {
+    expect(step4Src).toContain('muteVideoAudio: false') // 2026-11-30：所有视频轨保留原声
+  })
+  it('旁白轨：有 A-Roll → 整条保留但默认静音；无 A-Roll → 正常发声', () => {
+    expect(step4Src).toContain('if (arollWins.length) voiceClips.push(')
+    expect(step4Src).toContain('mute: true')
+    expect(step4Src).toContain('mute: false')
+    expect(exporterSrc).toContain('volume: vc.mute ? 0 : 1.0')
+  })
+  it('无 A-Roll 时旁白轨按窗口切段（无窗口=整条）并带源偏移；导出器支持 source_timerange 起点', () => {
+    expect(step4Src).toContain('voiceGapsAroundAroll(voiceDurUs, arollWins)')
+    expect(exporterSrc).toContain("source_timerange: { start: Math.max(0, Math.round(Number(vc.srcStartUs) || 0)), duration: vc.durUs }")
+  })
+})
