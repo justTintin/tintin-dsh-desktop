@@ -67,25 +67,19 @@ export interface StoryboardShot {
   /** 生成的音效本地落盘路径（音效包装时经 downloadResult 落 copy-montage/sfx/；
    *  导出器只吃本地文件，音效轨按此路径落段；落盘失败为空=导出时该镜跳过音效轨） */
   sfxWavLocal?: string
-  /** 轨道视频源（2026-11-26 用户裁决：四源四轨各一占位——素材绑定轨=clipGroups 既有，
-   *  AI生成/在线搜索/A-Roll 三轨产物挂 slots；同步走 attach/extract（clip_groups 同款，
-   *  服务端原样透传），不入 toServerShot/normalizeShot 白名单 */
+  /** 轨道视频源（2026-11-28 用户裁决：A-Roll 退役按镜制改整体停顿段制——分镜只留
+   *  素材绑定轨(clipGroups 既有)/AI生成/在线搜索三轨产物挂 slots；同步走 attach/
+   *  extract（clip_groups 同款，服务端原样透传），不入 toServerShot/normalizeShot 白名单 */
   slots?: ShotTrackSlots
-  /** 右列复选标记（2026-11-26 用户裁决：复选框互不排斥——素材/AI生成/生成A-Roll
-   *  各自独立勾选；素材勾选=该镜开启按镜手动选择素材） */
+  /** 右列复选标记（素材/AI生成 各自独立勾选；素材勾选=该镜开启按镜手动选择素材） */
   markMaterial?: boolean
-  markARoll?: boolean
   markAI?: boolean
-  /** 服务端按镜拆分出的该镜口播音频 id（2026-11-26 用户裁决：A-Roll 组拆分后逐镜绑定
-   *  并在卡顶回显；attach/extract 同步） */
-  splitAudioId?: string
 }
 
 /** 逐轨产物（local=本地落盘路径，合成/预览直接吃；url=远端地址） */
 export interface ShotTrackSlots {
   stock?: { url: string; local: string; taskId?: string }
   gen?: { local: string; taskId?: string }
-  aroll?: { local: string; taskId?: string; audioId?: string }
 }
 
 /** 镜头默认值归一（对齐 _render_shots L2130-2142） */
@@ -106,10 +100,8 @@ export function normalizeShot(raw: unknown, fallbackIndex: number): StoryboardSh
     material_type: String(s.material_type ?? ''),
     material_hash: String(s.material_hash ?? ''),
     material_id: toMaterialId(s.material_id),
-    /** 默认勾选生成 A-Roll（2026-11-26 用户裁决：所有分镜默认 A-roll 选中）+
-     *  默认勾选素材（1126 续批：素材复选默认全选）——三复选互不影响多选；
-     *  恢复路径在其后按原始 shots 覆写 */
-    markARoll: true,
+    /** 默认勾选素材（1126 续批：素材复选默认全选）——复选互不影响多选；
+     *  恢复路径在其后按原始 shots 覆写。2026-11-28 A-Roll 退役按镜制：无 markARoll */
     markMaterial: true,
   }
 }

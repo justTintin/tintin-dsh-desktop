@@ -594,6 +594,39 @@ async function ensurePlayablePreview(ffmpegPath, file) {
 // 由 index.js NATIVE_CHANNELS 消费（client polyfill 按 {args:[...]} 位置参转发）。
 // P0 进度注：本域通道无进度语义；final:mix/voice:cloneBatch 的进度推送为
 // 同步阻塞返回，jobId 化是后续项（见 voice-ipc/final-ipc）。
+/** 停顿段段界计算（2026-11-28 用户裁决「≤20s 是硬要求」纯函数可单测）：
+ *  输入 silencedetect 静音区间 [start,end][] 与音频总时长；贪心产出 [a,b][] 段界：
+ *  ①候选切点=静音中点；②窗口 ≤maxSec 内取**最远**候选（少段长段）；③窗口内无候选
+ *  时按时长硬切 maxSec（纯声学无语义——超长无停顿只能硬切兜底，段界可能落在语流中）；
+ *  ④尾段 <1.2s 并入前段（合并后仍不破上限）。注意：不做语义/ASR——语义停顿属服务端
+ *  rhythm 分段领域（探针实证服务端接口后可换切分源，本函数仅客户端声学兜底）。 */
+export function computePauseSegments(silences, durProbe, maxSec = 20) {
+  const dur = Number(durProbe) || 0
+  if (!(dur > 0.5)) return []
+  const mids = (Array.isArray(silences) ? silences : [])
+    .map(([a, b]) => (Number(a) + Number(b)) / 2)
+    .filter((m) => Number.isFinite(m) && m > 0.5 && m < dur - 0.5)
+    .sort((x, y) => x - y)
+  const bounds = []
+  let last = 0
+  while (dur - last > maxSec) {
+    // 窗口 (last, last+maxSec] 内最远的静音中点；无=硬切
+    const win = mids.filter((m) => m > last + 0.5 && m <= last + maxSec)
+    const next = win.length ? win[win.length - 1] : last + maxSec
+    bounds.push([last, next])
+    last = next
+  }
+  bounds.push([last, dur])
+  // 短段合并（<1.2s 并入前段；合并后破上限则保留独立）
+  const merged = []
+  for (const [a, b] of bounds) {
+    if (merged.length && b - a < 1.2 && (b - merged[merged.length - 1][0]) <= maxSec) {
+      merged[merged.length - 1][1] = b
+    } else merged.push([a, b])
+  }
+  return merged
+}
+
 function createFfmpegGateApi({ ffmpegPath, ffprobePath }) {
   const channels = {}
 
@@ -696,9 +729,60 @@ function createFfmpegGateApi({ ffmpegPath, ffprobePath }) {
     return await cutClip(ffmpegPath, video, outPath, startSec, endSec, opts)
   }
 
+  // ── ffmpeg:voicePauseSplit — 克隆口播按自然停顿切分（2026-11-28 停顿段制）────
+  // ffmpeg silencedetect 探静音区间 → 段界取静音中点（段长≤20s 超长在最近停顿截断，
+  // 最短段合并）→ ffmpeg 逐段切 wav 落 outDir。返回 {segments:[{index,path,startSec,
+  // endSec,durSec}]}。纯宿主侧，无网络。
+  async function ffmpegVoicePauseSplit(payload) {
+    const p = payload || {}
+    try {
+      if (!p.wavPath || !fs.existsSync(p.wavPath)) throw new Error(`口播 wav 不存在: ${p.wavPath}`)
+      const outDir = p.outDir || path.join(path.dirname(p.wavPath), 'pause_split')
+      fs.mkdirSync(outDir, { recursive: true })
+      // 1) 静音区间探测（-32dB/≥0.35s 口径：句间自然停顿；词间短气口不切）
+      const raw = await new Promise((resolve) => {
+        const proc = spawn(ffmpegPath, ['-hide_banner', '-i', p.wavPath, '-af', 'silencedetect=noise=-32dB:d=0.35', '-f', 'null', '-'], { windowsHide: true })
+        let stderr = ''
+        proc.stderr.on('data', (d) => { stderr += d })
+        proc.on('error', () => resolve(''))
+        proc.on('close', () => resolve(stderr))
+      })
+      const silences = []
+      let sStart = null
+      for (const line of String(raw).split(/\r?\n/)) {
+        let m = /silence_start:\s*([\d.]+)/.exec(line)
+        if (m) { sStart = Number(m[1]); continue }
+        m = /silence_end:\s*([\d.]+)/.exec(line)
+        if (m && sStart !== null) { silences.push([sStart, Number(m[1])]); sStart = null }
+      }
+      // 2) 总时长（Duration 行）
+      const durProbe = await probeDurationViaFfmpeg(ffmpegPath, p.wavPath)
+      // 3) 段界：纯函数贪心（优先静音中点切、≤20s 硬上限、超长无停顿按时长硬切兜底、
+      //    短段合并不破上限）——2026-11-28 用户裁决「≤20s 是硬要求,超长段是 bug」
+      const merged = computePauseSegments(silences, durProbe, 20)
+      // 5) 逐段切 wav
+      const segments = []
+      for (let i = 0; i < merged.length; i++) {
+        const [a, b] = merged[i]
+        const outPath = path.join(outDir, `seg_${String(i + 1).padStart(2, '0')}.wav`)
+        await new Promise((resolve) => {
+          const proc = spawn(ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', '-i', p.wavPath, '-ss', String(a), '-t', String(b - a), '-c', 'copy', outPath], { windowsHide: true })
+          proc.on('error', () => resolve())
+          proc.on('close', () => resolve())
+        })
+        if (fs.existsSync(outPath)) segments.push({ index: i, path: outPath, startSec: Math.round(a * 1000) / 1000, endSec: Math.round(b * 1000) / 1000, durSec: Math.round((b - a) * 1000) / 1000 })
+      }
+      if (!segments.length) throw new Error('停顿切分未产出任何段（静音检测无结果）')
+      return { segments }
+    } catch (err) {
+      return { error: (err && err.message) || String(err) }
+    }
+  }
+
   channels['ffmpeg:probe'] = (args, _ctx) => ffmpegProbe(...args)
   channels['ffmpeg:probeDuration'] = (args, _ctx) => ffmpegProbeDuration(...args)
   channels['ffmpeg:probeHasAudio'] = (args, _ctx) => ffmpegProbeHasAudio(...args)
+  channels['ffmpeg:voicePauseSplit'] = (args, _ctx) => ffmpegVoicePauseSplit(...args)
   channels['ffmpeg:arollAlign'] = (args, _ctx) => ffmpegArollAlign(...args)
   channels['ffmpeg:ensurePlayable'] = (args, _ctx) => ffmpegEnsurePlayable(...args)
   channels['ffmpeg:extractFrames'] = (args, _ctx) => ffmpegExtractFrames(...args)

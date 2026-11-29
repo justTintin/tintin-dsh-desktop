@@ -107,6 +107,18 @@ export function cloneDisplayProgress(prevDisplay: number, done: number, total: n
   return Math.max(real, Math.min(cap, prevDisplay + 1))
 }
 
+/** 克隆状态行文案（2026-11-29 用户报障「声音克隆已经完成了，但按钮上的进度还在处理」）。
+ *  轮询按产物 wav 出现计完成数，但主进程写盘后还要做字幕对齐（silencedetect + whisperx，
+ *  单次 300s 超时、最多 3 次尝试）——1129 实测：wav 13:46:05 落盘、.aligned.srt 13:47:11
+ *  才回。全部 wav 已落盘而批次调用未返回期间，原样显示「正在克隆声音 n/n（100%）」与
+ *  事实不符：postProcessing=true 时改述为对齐阶段，点名正在对齐的那一条（=末条落盘的）。
+ *  调用口径：done=已落盘数、postProcessing=轮询判定全部落盘。 */
+export function cloneStatusLineOf(names: string[], done: number, total: number, progress: number, postProcessing: boolean): string {
+  if (!total || !names.length) return ''
+  if (postProcessing) return `声音已生成 ${done}/${total}，正在对齐字幕：${cloneProgressLabelOf(names, Math.max(0, done - 1), total)}…`
+  return `正在克隆声音 ${done}/${total}：${cloneProgressLabelOf(names, done, total)}（${progress}%）`
+}
+
 /** 花字自定义样式效果预览样式（2026-11-05 自三处面板 computed 去重迁入，铁律 10）：
  *  模板 style 解析（fancyDrawtextToPreview）优先；自定义（无模板/解析失败）时用
  *  选中样式预设的 CSS 近似（对照主进程 FANCY_STYLES） */

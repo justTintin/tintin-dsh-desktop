@@ -27,12 +27,73 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { spawn, execSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as L from './voice-tts-logic.js'
 import * as FT from './fancy-templates.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+// ── 参考声音样本本地缓存（2026-11-29 用户报障「批量克隆失败 Request timeout」实修）──
+// 现象（宿主日志 20:13:33）：`http ✗ GET https://tintinai.tocmcc.cn/voice/samples/109/audio Request timeout`
+// → voice:cloneBatch 整体返回「批量克隆失败 Request timeout」——TTS 一段都没开始。同一分钟连服务端根路径
+// （GET /）与 /skills 也 Request timeout，即媒体面公网线路当时不通/过慢（补记⑬已记该线路 ≈11KB/s）。
+// 旧实现的两个缺陷：①每批克隆都要重新下载一次参考样本（无缓存，线路抖一次就整批失败）；②固定 30s 超时、
+// 无重试。现改为：按样本 id（无 id 时按 URL）缓存到 <缓存目录>/ref_samples/，下载一次后直接读盘；超时放宽到
+// 120s 并重试 2 次（退避 2s/4s）；仍失败时给出可行动文案（点名主机 + 指路改媒体面地址/改用本地样本）。
+export function createRefAudioCache({ httpRequest, resolveCacheDir = () => '', getServerUrl = () => '', retryDelayMs = 2000 } = {}) {
+  const cacheRoot = () => {
+    const dir = String(resolveCacheDir() || '').trim()
+    return path.join(dir || path.join(process.env.TMP || process.env.TEMP || '.', 'tintin-cache'), 'ref_samples')
+  }
+  const cachePathOf = (sampleId, url) => {
+    const key = sampleId > 0
+      ? `sample_${sampleId}`
+      : `url_${crypto.createHash('sha1').update(String(url)).digest('hex').slice(0, 16)}`
+    return path.join(cacheRoot(), `${key}.audio`)
+  }
+  /** 取参考音频 b64：本地文件 > 本地缓存 > 联网下载（缓存命中即不再请求服务端） */
+  return async function loadRefAudioB64({ refAudioPath, refAudioUrl, sampleId } = {}) {
+    const local = String(refAudioPath || '')
+    if (local && fs.existsSync(local)) return fs.readFileSync(local).toString('base64')
+    const raw = String(refAudioUrl || '').trim()
+    if (!raw) return null
+    let url = raw
+    if (!/^https?:/i.test(url)) url = getServerUrl().replace(/\/$/, '') + (url.startsWith('/') ? url : '/' + url)
+    const id = Math.max(0, Number(sampleId) || 0)
+    const cachePath = cachePathOf(id, url)
+    try {
+      const cached = fs.readFileSync(cachePath)
+      if (cached.length > 0) return cached.toString('base64')
+    } catch (_) { /* 未缓存：走下载 */ }
+    let host = url
+    try { host = new URL(url).host } catch (_) { /* 非法 URL 原样显示 */ }
+    const attempts = 3
+    let lastErr = null
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const r = await httpRequest('GET', url, { timeout: 120000 })
+        const buf = Buffer.from(r && r.raw ? r.raw : '')
+        if (!buf.length) throw new Error('下载响应为空')
+        try {
+          fs.mkdirSync(path.dirname(cachePath), { recursive: true })
+          fs.writeFileSync(cachePath, buf)
+        } catch (_) { /* 缓存落盘失败不阻断本次克隆 */ }
+        return buf.toString('base64')
+      } catch (err) {
+        lastErr = err
+        if (attempt < attempts) await new Promise((r) => setTimeout(r, retryDelayMs * attempt))
+      }
+    }
+    throw new Error(
+      `参考声音下载失败（${host}，已重试 ${attempts} 次）：${(lastErr && lastErr.message) || lastErr}`
+      + '——该地址线路不通或过慢。请在该工具的「服务设置」里改用可直连的服务端地址后重试'
+      + '（每次成功下载后会缓存在本地，之后离线也能克隆）；也可改用本地上传的音频样本。',
+    )
+  }
+}
+
 
 // ── ffmpeg/ffprobe 路径（同 ffmpeg-gate.js getBinDir 口径，未导出故本地等价实现；
 //    harness 宿主注入 TINTIN_BIN_DIR 优先——index.js resolveBinary 同源机制）──
@@ -191,8 +252,21 @@ function lookupWindowsFontFile(family) {
 // ipcMain 参数由分发注册器顶替：工厂返回「通道名 → (args, ctx)」表，index.js
 // NATIVE_CHANNELS 消费；依赖注入面（httpRequest/isExpectedOfflineError/
 // getServerUrl）保持不变。
-function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerUrl }) {
+/** TTS 请求瞬态错误判定（2026-11-29 实修）。1129 21:0x 实测：媒体地址走公网慢线，599KB 的 WAV 响应
+ *  105 秒才收完（≈5.7KB/s，慢时 392B/s）；此时客户端常见的是 `Request timeout`（响应体未收全）与
+ *  ECONNRESET。旧判定把 `Request timeout` 归为确定性错误、直接失败不重试——于是出现「服务端任务
+ *  completed、客户端报失败」。连接类错误一律按瞬态重试。 */
+export function isTransientTtsError(err) {
+  if (!err) return false
+  // 同时看 code（errno 形态）与 message（httpRequest 的 'Request timeout' 只有 message）
+  const msg = `${(err && err.code) || ''} ${(err && err.message) || String(err)}`
+  return /Request timeout|socket hang up|ECONNRESET|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED/i.test(msg)
+}
+
+function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerUrl, resolveCacheDir }) {
   const channels = {}
+  // 参考声音样本缓存/下载（见上方 createRefAudioCache 注释）
+  const loadRefAudioB64 = createRefAudioCache({ httpRequest, resolveCacheDir, getServerUrl })
 
   // ── voice:scanDir — 扫描视频输入目录（_do_scan_voice_video_dir L1621-1695 口径）──
   // exts 无 .flv（.mp4/.mkv/.avi/.mov/.webm/.m4v）；basename 小写字典序；
@@ -300,7 +374,9 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
         return res.raw || Buffer.from(JSON.stringify(res.data ?? ''))
       } catch (err) {
         const status = err && err.status
-        const connReset = isExpectedOfflineError(err)
+        // 瞬态口径扩展（2026-11-29）：连接类错误（含响应体未收全的 Request timeout）一律重试；
+        // isExpectedOfflineError 只认带 errno 的 code，漏掉纯 'Request timeout' 消息
+        const connReset = isExpectedOfflineError(err) || isTransientTtsError(err)
         // 500 一律重试（2026-11-13 用户裁决，扩至全部克隆引擎）：VoxCPM2/IndexTTS/
         // Qwen3 的模型重载、CUDA 崩溃恢复、显存暂紧都以 500 呈现且措辞各异（关键词
         // 白名单追不全）——服务端回 500 即「本次生成未成」，重试 2 次可熬过恢复期；
@@ -315,7 +391,11 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
           await sleep(2000)
           continue
         }
-        throw new Error(`TTS 请求失败（已重试 ${maxAttempts} 次）: ${formatHttpErr(err)}`)
+        throw new Error(
+          `TTS 请求失败（已重试 ${maxAttempts} 次）: ${formatHttpErr(err)}`
+          + '——服务端可能已完成合成，但客户端未能收取响应（该地址线路过慢或中断）。'
+          + '请在本工具「服务设置」里改用可直连的服务端地址后重试。',
+        )
       }
     }
     throw new Error('TTS 请求失败')
@@ -544,15 +624,11 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
 
       let refAudioB64 = null
       const refAudioPath = String(p.refAudioPath || '')
-      if (refAudioPath && fs.existsSync(refAudioPath)) {
-        refAudioB64 = fs.readFileSync(refAudioPath).toString('base64')
-      } else if (p.refAudioUrl) {
-        // 参考声音来自服务端样本库（GET /voice/samples 的 audio_url；相对路径拼 serverUrl）
-        let u = String(p.refAudioUrl)
-        if (!/^https?:/i.test(u)) u = getServerUrl().replace(/\/$/, '') + (u.startsWith('/') ? u : '/' + u)
-        const r = await httpRequest('GET', u, { timeout: 30000 })
-        refAudioB64 = Buffer.from(r.raw || '').toString('base64')
-      }
+      // 参考音频：本地文件 > 本地缓存（一次下载长期复用）> 联网下载（120s 超时 + 重试 2 次）。
+      // 2026-11-29 修：旧实现在此每批固定 30s 超时重下，媒体面公网线路抖一次整批就「批量克隆失败 Request timeout」
+      refAudioB64 = await loadRefAudioB64({
+        refAudioPath, refAudioUrl: p.refAudioUrl, sampleId,
+      })
 
       // 进度推送：原 event.sender.send(channel, …) → ctx?.emit（调用方注入；
       // P0 同步阻塞返回最终结果，ctx.emit 为空时静默跳过，jobId 化是后续项）

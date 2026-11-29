@@ -421,8 +421,8 @@ export function useCopywritingMontage() {
     editDlg, voiceBusy, rewriteBusy, voiceProgress,
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial, genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, activeNarrative, COPY_STORYBOARD_MAX,
-    loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, lastCloneFailedIds, retryFailedClones,
-    scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript, syncStoryboardsToServer, syncScriptsWithArollPerShot,
+    loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
+    scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript, syncStoryboardsToServer, syncArollRhythmPreset,
     refreshTabNamesFromServer,
     loadLuts, loadCatalogLanes, resolveKeywordHits,
     currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates,
@@ -519,15 +519,10 @@ export function useCopywritingMontage() {
     productBrief: sharedProductInfo,
     // 轨道产物写激活 tab 的 shot.slots（2026-11-26 四源四轨裁决）
     activeShots: () => activeStoryboard.value?.shots || [],
-    // 数字人 A-Roll：取激活 tab 的脚本同步 id、口播音频 id 与本地克隆口播 wav 路径
-    // （2026-11-26 最终契约：scheduled stage=aroll 单任务触发，切分/对齐/逐镜生成/
-    //  回写全服务端包干；per_shot 模式经 syncArollPerShot PUT 预置）
-    digitalHuman: () => {
-      const t = activeStoryboard.value
-      return { scriptId: t?.scriptId || '', voiceAudioId: t?.voiceAudioId || '', voiceWav: t?.voiceWav || '' }
-    },
-    syncArollPerShot: async () => { await syncScriptsWithArollPerShot() },
-    hasMaterial: (i: number) => (activeStoryboard.value?.clipGroups[i]?.length ?? 0) > 0,
+    // A-Roll 整体轨：门控取自激活 tab（scriptId/voiceAudioId），产物写 tab.arollTrack
+    activeTab: () => activeStoryboard.value || null,
+    // A-Roll rhythm 预置：脚本根级 aroll 块先落库（worker 校验 source，探针 2045 实证）
+    syncArollPreset: async (imagePath: string) => { await syncArollRhythmPreset(activeStoryboard.value!, imagePath) },
   })
 
   return {
@@ -545,7 +540,7 @@ export function useCopywritingMontage() {
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, COPY_STORYBOARD_MAX,
     scriptPlatform, platformOptions, platformDefault, loadPlatforms,
     copyPrompt, resetScriptPageOnEnter,
-    voiceDone, voiceTotal, cloneProgressLabel, lastCloneFailedIds, retryFailedClones,
+    voiceDone, voiceTotal, cloneProgressLabel, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
     voiceoverCandidates, voiceoverFailedFormulas, voiceoverDlgOpen, voiceoverSelectedIdxs, closeVoiceoverDlg,
     genVoiceoverCandidates, confirmVoiceoverCandidates, appendManualCopy,
     updateSceneDesc, previewSourceVideo, previewScene, closePreview, clearSplitCache,
@@ -599,9 +594,16 @@ export function useCopywritingMontage() {
     shotMatActiveGroup: shotMat.activeGroup, // 停止按钮只出现在跑批组（2026-11-27 用户裁决）
     // 逐镜逐轨生成状态 + 批量入口（2026-11-26 四源四轨裁决：产物写 shot.slots 各轨占位）
     shotGenStates: shotMat.states, shotGenActiveOf: shotMat.active, shotGenStateOf: shotMat.stateOf,
-    shotBatchAI: shotMat.batchGenerateAI, shotBatchARoll: shotMat.batchGenerateARoll, shotBatchProgressOf: shotMat.batchProgressOf,
+    shotBatchAI: shotMat.batchGenerateAI, shotBatchProgressOf: shotMat.batchProgressOf,
+    arollFlow: shotMat.arollFlow, arollBusy: shotMat.arollBusy,
+    // A-Roll 分段串行（主路径：客户端切分+任务列表+逐段提交+草稿拼接）
+    arollSegs: shotMat.arollSegs, arollSegsMsg: shotMat.arollSegsMsg, arollSegFlow: shotMat.arollSegFlow, arollSegsBusy: shotMat.arollSegsBusy,
+    arollSegClock: shotMat.arollSegClock, // 段执行计时秒针（面板显示每段执行时间，2026-11-29）
+    shotArollSplit: shotMat.splitArollVoice, shotArollGenerate: shotMat.generateArollSegments,
+    shotArollStop: shotMat.stopArollSegments,
+    // A-Roll 服务端 rhythm 整体路径（dormant——rhythm worker 自锁未修，探针 2047）
+    shotArollGenerateWhole: shotMat.generateArollWhole,
     shotMatStop: shotMat.stopBatch, // 2026-11-27 用户裁决：生成按钮旁停止按钮（取消未完成任务，已落地产物保留）
-    shotSplitVoiceByScript: shotMat.splitVoiceByScript,
     scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript,
     scanVoiceDir, enterStepVoice, loadRefSamples, refPreviewUrl,
     nsFilePath, nsName, nsText, nsError, nsSuccess, nsBusy, nsTranscribing,

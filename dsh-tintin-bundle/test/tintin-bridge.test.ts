@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { deriveMachineId, MACHINE_ID_KEY, resolveMachineIdSync } from 'dsh-tintin-shared/lib/machine-id.js'
 import {
   createServerUrlResolver,
+  createHttpRequest,
   createFixOutputUrl,
   makeFixGenUrls,
   resolveEndpoint,
@@ -41,7 +42,7 @@ describe('tintin machine-id', () => {
 })
 
 describe('tintin server-proxy', () => {
-  it('resolves server.url first, then the TinTin store, then ai_config, then the default', () => {
+  it('resolves server.url first, then the TinTin store, then ai_config; 无配置即空串（不编默认地址）', () => {
     const withConfig = createServerUrlResolver({ readConfig: () => 'http://192.168.111.31:8000/' })
     expect(withConfig()).toBe('http://192.168.111.31:8000') // trailing slash stripped
 
@@ -63,8 +64,18 @@ describe('tintin server-proxy', () => {
     const withAi = createServerUrlResolver({ readConfig: () => null, readAiConfig: () => ({ server_url: 'http://10.0.0.2:9000' }) })
     expect(withAi()).toBe('http://10.0.0.2:9000')
 
+    // 2026-11-29 用户裁决「不要设置不存在的地址作为兜底，配置什么就是什么」：链上皆空 → 空串，
+    // 由 createHttpRequest 显式报错（曾内置 192.168.111.31:8000，实测不可达仍被当兜底）
     const fallback = createServerUrlResolver({ readConfig: () => null, readAiConfig: () => null })
-    expect(fallback()).toBe('http://192.168.111.31:8000') // 定制版默认=部署服务器（2026-10-12 裁决）
+    expect(fallback()).toBe('')
+    // 非字符串档值（schemastery 空对象占位）同样不采信，不产出 "[object Object]"
+    const placeholder = createServerUrlResolver({ readConfig: () => ({}), readTintinStore: () => null })
+    expect(placeholder()).toBe('')
+  })
+
+  it('未配置地址时请求层显式报错（不静默、不拿假地址兜底）；绝对地址不受影响', async () => {
+    const req = createHttpRequest({ getServerUrl: () => '', getMachineId: () => 'm' })
+    await expect(req('GET', '/voice/samples')).rejects.toThrow(/未配置服务端地址.*服务设置/)
   })
 
   it('rewrites /output/ urls onto the current server only when host differs', () => {

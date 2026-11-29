@@ -234,7 +234,7 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             // plan 级覆盖自动传播到两个导出器（它们只读 plan，不回读 clipGroups）
             const dur = Math.max(1, Number(shot.duration) || 3)
             syntheticSeq -= 1 // 负 idx 与真实素材池隔离（合成行不参与 scenes 查找/下载）
-            const label = resolved.track === 'aroll' ? 'A-Roll' : resolved.track === 'gen' ? 'AI生成' : '在线搜索'
+            const label = resolved.track === 'gen' ? 'AI生成' : '在线搜索'
             sceneGroups.push([{
               idx: syntheticSeq, name: `${label}·第${si + 1}镜`, sourceName: `${label}·第${si + 1}镜`,
               startSec: 0, endSec: dur, duration: dur, description: '', analysis: '',

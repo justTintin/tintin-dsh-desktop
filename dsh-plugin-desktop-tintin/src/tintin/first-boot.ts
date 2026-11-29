@@ -18,15 +18,15 @@ import { join } from 'node:path'
 import { resolveDesktopChannelHome } from '../desktop-channel-home.ts'
 import { DESKTOP_PRODUCT_IDENTITY } from '../product-identity.ts'
 
-// 定制版默认=部署服务器（2026-10-12 用户裁决：新装零配置即连；与
-// dsh-tintin-shared/lib/server-proxy.js 的解析链兜底同值，改动须两边同步）
-const DEFAULT_SERVER_URL = 'http://192.168.111.31:8000'
+// 2026-11-29 用户裁决「不要设置不存在的地址作为兜底，配置什么就是什么」：删除内置默认地址
+// （曾把 http://192.168.111.31:8000 播种进配置，实测不可达）。只在旧客户端配置里取到真实
+// 地址时才播种；取不到就不写配置，交给首启向导/服务设置由用户填。
 
 // The old client's userData used the package name; earlier packaged builds
 // used the productName. Read both (newest mtime wins when both exist).
 const LEGACY_APP_DIRS = ['tintin-client-electron', '螺丝钉-电商智能体矩阵']
 
-/** Resolve the seed server URL: legacy client config when present, else default. */
+/** Resolve the seed server URL: the legacy client config when present, else '' (no invented default). */
 function resolveSeedServerUrl(appDataDir: string | undefined): string {
   if (appDataDir !== undefined) {
     for (const dir of LEGACY_APP_DIRS) {
@@ -39,7 +39,7 @@ function resolveSeedServerUrl(appDataDir: string | undefined): string {
       } catch { /* absent or malformed — try the next dir */ }
     }
   }
-  return DEFAULT_SERVER_URL
+  return ''
 }
 
 /**

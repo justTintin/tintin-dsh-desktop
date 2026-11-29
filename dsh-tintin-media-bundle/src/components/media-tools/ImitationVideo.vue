@@ -30,6 +30,7 @@ import { toFileUrl } from '@/utils/fileUrl'
 import { readCacheDir } from '@/composables/useSettingsConfig'
 import { joinPath } from '@/composables/copywritingMontage/context'
 import { fmtDur } from '@/composables/copywritingMontageStep3VoiceLogic'
+import { arollPreviewUrlOf } from '@/composables/arollProductRefLogic'
 import TSelect from '@/components/common/TSelect.vue'
 import { createMontageSharedRuntime } from '@/composables/copywritingMontage/context'
 import { useImitationVideo } from '@/composables/useImitationVideo'
@@ -49,7 +50,6 @@ import {
   buildScriptPutPayload,
   enumLabel,
   framesBadgeText,
-  arollPreviewUrlFrom,
   disableShotReplaceItem,
   enableShotReplaceItem,
   isReplaceShot,
@@ -297,8 +297,10 @@ function onDeleteProductView(view: string, label: string): void {
 // ── A-roll 阶段③（数字人=人物图+口播音频/实拍=素材 id；aroll 块先 PUT 配置再提任务）──
 const arollBusy = ref('')
 const arollConfig = computed(() => { const a = (record.value?.aroll as Record<string, unknown> | undefined) || {}; return { source: String(a.source || ''), imageMaterialId: String(a.image_material_id || ''), materialId: String(a.material_id || '') } })
-/** A-roll 产物预览（material_id 回填后 /material/serve 流式） */
-const arollPreviewUrl = computed(() => toAbsolute(arollPreviewUrlFrom(arollConfig.value.materialId)))
+/** A-roll 产物预览（2026-11-29 服务端契约：生成的 A-roll 不入素材库——aroll.material_id 恒 null，
+ *  整条地址=aroll.material_path 相对路径 / meta.aroll_preview.url，拼服务地址直接播；实拍直绑与
+ *  2026-11-29 前已入库的旧 A-roll 仍是素材库引用 → /material/serve） */
+const arollPreviewUrl = computed(() => toAbsolute(arollPreviewUrlOf(record.value?.aroll, record.value?.meta)))
 async function generateAroll(config: { source: string; imageMaterialId: string; materialId: string }): Promise<void> {
   if (arollBusy.value || !record.value) return
   const bad = !record.value.voice_audio_id ? '请先在第 2 步「生成口播配音」并绑定口播音频（A-roll 依赖口播音频先行）。'

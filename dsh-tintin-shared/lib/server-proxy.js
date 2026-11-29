@@ -18,8 +18,7 @@ import { URL } from 'node:url'
  *      service refuses writes for overlay-inserted host plugins, so TinTin's
  *      own config persists here — wizard/card/migrations all write this file)
  *   3. ai_config.json `server_url` / `server.url` (legacy desktop fallback)
- *   4. built-in default http://192.168.111.31:8000 (定制版：内置部署服务器，与
- *      dsh-plugin-desktop-tintin/src/tintin/first-boot.ts 的播种默认同值，改动须两边同步)
+ * 无内置默认地址（2026-11-29 用户裁决）：链上皆未配置时返回空串，请求层显式报错。
  * `readConfig` is injected by the host (WP-1 config seam); `readTintinStore`
  * and `readAiConfig` are file readers, absent by default.
  */
@@ -47,9 +46,10 @@ export function createServerUrlResolver({ readConfig, readTintinStore, readAiCon
         if (cfg && cfg.server && cfg.server.url) return String(cfg.server.url).replace(/\/$/, '')
       } catch { /* fall through */ }
     }
-    // 定制版默认=部署服务器（2026-10-12 用户裁决：新装零配置即连；与 first-boot
-    // 播种默认同值。用户/设置卡配置的值在解析链 1-3 恒优先）
-    return 'http://192.168.111.31:8000'
+    // 2026-11-29 用户裁决「不要设置不存在的地址作为兜底，配置什么就是什么」：删掉内置默认
+    // 地址（曾硬编码 http://192.168.111.31:8000，实测不可达仍被当兜底）。未被配置时返回空串，
+    // 由请求层显式报错「未配置服务端地址」（铁律 2：缺失即显式报错，不静默兜底）。
+    return ''
   }
 }
 
@@ -140,7 +140,9 @@ export const API_ENDPOINTS = {
   storyboard: { scripts: '/api/storyboard/scripts', scriptItem: (id) => `/api/storyboard/scripts/${id}`, productUpload: '/api/storyboard/scripts/product-upload' },
   // 数字人 A-roll 一次上传直生成（2026-11-26 用户裁决：multipart 图+声一次收齐，
   // 绑脚本 mode=per_shot 服务端内部按镜拆分对齐逐镜生成，202 {task_id, poll}）
-  digitalHuman: { aroll: '/digital-human/aroll', batch: '/digital-human/batch' },
+  // arollSegment / arollRhythmPreview：1128 接口修正①③新增（服务端 openapi 实测）——
+  // 独立逐段端点（form script_id+arseq）与干跑切分预览（form script_id，只切分不生成不写库）
+  digitalHuman: { aroll: '/digital-human/aroll', arollSegment: '/digital-human/aroll/segment', arollRhythmPreview: '/digital-human/aroll/rhythm-preview', batch: '/digital-human/batch' },
   // /agent/* 编排已于 2026-09-25 服务端退役（chat/tasks/sessions/artifacts 全部
   // 下线，调用一律 404）；仅能力目录 registry 保留（MCP 与仪表盘仍在消费，
   // 后续 P2 defineTool 工具化的数据源）。与 SRC 的 API_PATHS 同步在此处有意分叉。
@@ -183,6 +185,12 @@ export function createHttpRequest({ getServerUrl, getMachineId, log = () => {}, 
   return function httpRequest(method, fullPath, { body, headers = {}, timeout = 30000 } = {}) {
     return new Promise((resolve, reject) => {
       const baseUrl = getServerUrl()
+      // 未配置服务端地址=显式报错（2026-11-29 用户裁决：不拿不存在的地址兜底、不静默）；
+      // 绝对 http(s) 地址不受配置缺席影响（如素材外链直取）
+      if (!fullPath.startsWith('http') && !baseUrl) {
+        reject(new Error('未配置服务端地址：请在该工具的「服务设置」里填写服务端地址后重试'))
+        return
+      }
       const url = new URL(fullPath.startsWith('http') ? fullPath : baseUrl + fullPath)
       try { log('http', `→ ${method} ${fullPath}`) } catch { /* ignore */ }
 

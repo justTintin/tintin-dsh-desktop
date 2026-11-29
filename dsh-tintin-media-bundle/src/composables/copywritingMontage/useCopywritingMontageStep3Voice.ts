@@ -23,11 +23,11 @@ import {
   STORYBOARD_LLM_MAX_TOKENS, STORYBOARD_LLM_TIMEOUT_MS,
   type TextFxTrack, type SubtitleStylePreset, type PrecomposePlan, type VoiceRow,
 } from '../copywritingMontageLogic'
-import { storyboardNameAfterSave, cloneProgressLabelOf, cloneDisplayProgress } from '../copywritingMontageStep3VoiceLogic'
+import { storyboardNameAfterSave, cloneProgressLabelOf, cloneDisplayProgress, cloneStatusLineOf } from '../copywritingMontageStep3VoiceLogic'
 import { notify, errText, joinPath } from './context'
-import { attachVoiceRef, voiceRefFromScriptDetail } from '../copywritingMontageVoiceRefLogic'
+import { attachVoiceRef, voiceRefFromScriptDetail, attachArollTrack, arollTrackFromScriptDetail, attachServerAroll } from '../copywritingMontageVoiceRefLogic'
+import { arollProductUrl, arollLocalFileName } from '../arollProductRefLogic'
 import { uploadTabVoiceWav, restoreTabVoiceFromLibrary, refreshTabNamesFromServer as refreshTabNamesFromServerImpl } from './useCopywritingMontageVoiceSync'
-import { createArollPerShotSync } from './useCopywritingMontageArollPerShotSync'
 // 分镜 tab 生命周期与多稿装载（2026-11-05 迁出以控本文件行数，铁律 10；宿主只留接缝）
 import {
   COPY_STORYBOARD_MAX, createStoryboardTabs, productBriefOf,
@@ -211,6 +211,12 @@ function clearVoiceProgressListener(): void {
   // 2026-11-05 用户裁定：克隆要有按文案个数的整体进度+进行到哪个——转响应式供面板绑定
   const voiceTotal = ref(0)
   const voiceDone = ref(0)
+  /** 全部产物 wav 已落盘而批次调用未返回（主进程在做字幕对齐等后处理，2026-11-29 用户
+   *  报障「声音克隆已经完成了，但按钮还在处理」）——轮询判定全部落盘时置位、批次收尾复位 */
+  const clonePostProcessing = ref(false)
+  /** 面板状态行（合成中 / 对齐中两态文案；纯逻辑 cloneStatusLineOf 在 Step3VoiceLogic） */
+  const cloneStatusLine = computed(() =>
+    cloneStatusLineOf(cloneQueueNames.value, voiceDone.value, voiceTotal.value, voiceProgress.value, clonePostProcessing.value))
   function nextVoiceChannel(): string {
     const ch = `voice:progress:${(crypto?.randomUUID?.() || `${Date.now()}_${Math.floor(Math.random() * 1e8)}`).replace(/-/g, '')}`
     offVoiceProgress?.(); offVoiceProgress = null
@@ -820,13 +826,18 @@ function clearVoiceProgressListener(): void {
     }
   }
 
-  /** A-roll per_shot 预置（2026-11-26 用户转述服务端契约）：实现抽出独立模块，此处只留接缝。 */
-  const syncScriptsWithArollPerShot = createArollPerShotSync({
-    storyboards,
-    sharedProductInfo: sharedProductInfo as unknown as Ref<Record<string, unknown>>,
-    post: (path, body, headers, timeout) => window.tintin.server.post(path, body, headers, timeout),
-    onError: (e) => clientError('copywriting-montage', 'A-roll per_shot 预置失败', errText(e)), attachClipGroups,
-  })
+  /** 保存前取回服务端脚本现存的 A-Roll 块/口播引用随载荷带回（2026-11-28 探针实证：脚本保存
+   *  =整份覆盖，载荷缺 aroll / voice_audio_id 即被清空——「拆分声音」产出的 aroll.segments
+   *  会被客户端任意一次同步冲掉，逐段提交随即失败「须先跑过一次切分派发」）。查询失败/无脚本
+   *  id=不附加（旧行为）；同步属后台辅助，不因查询失败中断。 */
+  async function attachServerArollBlock(payload: Record<string, unknown>, tab: StoryboardTab): Promise<void> {
+    const sid = String(tab.scriptId || '').trim()
+    if (!sid) return
+    try {
+      const detail = await window.tintin.server.get(`/api/storyboard/scripts/${encodeURIComponent(sid)}`, {})
+      if (detail && typeof detail === 'object' && !('error' in (detail as Record<string, unknown>))) attachServerAroll(payload, detail)
+    } catch { /* 查询通道抖动：按旧口径不带 aroll 块继续保存 */ }
+  }
 
   async function syncStoryboardsToServer(): Promise<void> {
     if (!storyboards.value.length) return
@@ -847,17 +858,17 @@ function clearVoiceProgressListener(): void {
           })
           attachClipGroups(payload, tab)
           attachVoiceRef(payload, tab)
+          attachArollTrack(payload, tab) // A-Roll 整体轨素材引用随脚本透传（1128 停顿段制）
+          await attachServerArollBlock(payload, tab) // 服务端现存 aroll 块带回（防整份覆盖清空，1128 实测）
           // 轨道产物随脚本透传（2026-11-26 四源四轨裁决：复选标记/slots 不入 toServerShot
           // 白名单，按 clip_groups 同款 attach——服务端原样透传已实证）
           const payShots = (payload.shots ?? []) as Array<Record<string, unknown>>
           tab.shots.forEach((s, i) => {
             const row = payShots[i]
             if (!row) return
-            // mark_aroll 恒写（默认 true）——显式 false 也要落，取消勾选才能跨恢复还原
-            row.mark_aroll = s.markARoll === true
             if (s.markMaterial) row.mark_material = true; if (s.markAI) row.mark_ai = true
-            if (s.slots && (s.slots.stock || s.slots.gen || s.slots.aroll)) row.slots = s.slots
-            if (s.splitAudioId) row.split_audio_id = s.splitAudioId
+            // 2026-11-28 A-Roll 退役按镜制：mark_aroll/slots.aroll/split_audio_id 不再持久化
+            if (s.slots && (s.slots.stock || s.slots.gen)) row.slots = s.slots
           })
           // 与 saveStoryboard 同接口同忙场景（分割/合成排队时实测 68s 才返回）：2026-09-21
           // 用户裁决同步一并放宽 120s。2026-11-05 用户报障「老是提示分镜同步失败 Request
@@ -886,6 +897,46 @@ function clearVoiceProgressListener(): void {
       scriptSyncing.value = false
     }
   }
+  /** A-Roll rhythm 预置（2026-11-28 服务端契约实证：脚本根级 aroll 块先经 POST 配置——
+   *  worker 校验 aroll.source ∈ digital_human|material，缺失即拒【探针任务 2045 实败
+   *  \"aroll.source 非法\"】）。payload 构造与 syncStoryboardsToServer 单 tab 同源，另挂
+   *  aroll 块（mode=rhythm+source=digital_human+audio_id=克隆口播 id）；人物图走
+   *  params.aroll_image（任务参数通道，探针 2042/2047 实证仍收）。失败上抛=中断生成。 */
+  async function syncArollRhythmPreset(tab: StoryboardTab, imagePath: string): Promise<void> {
+    if (!tab.topic) tab.topic = defaultStoryboardTopic()
+    const info = sharedProductInfo.value
+    const payload = buildScriptPayload({
+      topic: tab.topic,
+      ratio: 'vertical',
+      shots: tab.shots,
+      product: { brand: info.brand || '', model: info.model || '', category: info.product || '', name: '' },
+    })
+    attachClipGroups(payload, tab)
+    attachVoiceRef(payload, tab)
+    attachArollTrack(payload, tab)
+    const payShots = (payload.shots ?? []) as Array<Record<string, unknown>>
+    tab.shots.forEach((s, i) => {
+      const row = payShots[i]
+      if (!row) return
+      if (s.markMaterial) row.mark_material = true; if (s.markAI) row.mark_ai = true
+      if (s.slots && (s.slots.stock || s.slots.gen)) row.slots = s.slots
+    })
+    payload.aroll = {
+      mode: 'rhythm',
+      source: 'digital_human',
+      audio_id: String(tab.voiceAudioId ?? '').trim(),
+      image: imagePath,
+    }
+    const postScript = (): Promise<unknown> =>
+      window.tintin.server.post('/api/storyboard/scripts', payload, undefined, 300000)
+    let res: unknown
+    try { res = await postScript() } catch { res = await postScript().catch(() => null) }
+    if (res === null || res === undefined) throw new Error('A-Roll 预置失败（脚本回写两次超时/不可达）')
+    if (res && typeof res === 'object' && 'error' in res) throw new Error(String((res as { error: unknown }).error || 'A-Roll 预置失败'))
+    const sid = (res as { id?: unknown } | null)?.id
+    if (sid && !tab.scriptId) tab.scriptId = String(sid)
+  }
+
   // 2026-09-29 用户裁决：绑定随脚本同步的触发=三个里程碑动作——①第二步批量克隆
   // 完成（cloneAllTabVoices 内已有）②第三步生成剪辑方案成功（onConfirmCompose 内
   // 已有，0923 裁决）③第四步导出剪映草稿（Step4Panel 导出完成后调用，见该文件）。
@@ -982,6 +1033,8 @@ function clearVoiceProgressListener(): void {
       })
       attachClipGroups(payload, tab)
       attachVoiceRef(payload, tab)
+      attachArollTrack(payload, tab) // A-Roll 整体轨素材引用随脚本透传（1128 停顿段制）
+      await attachServerArollBlock(payload, tab) // 同 sync：服务端现存 aroll 块带回（防整份覆盖清空）
       // 2026-09-21 用户报障「保存失败 Request timeout」：保存 POST 走通用通道默认 30s 超时，
       //   服务端正忙（如跑语音合成排队）时会被掐——保存放宽到 120s（仅本调用，通道向后兼容）
       const res = await window.tintin.server.post('/api/storyboard/scripts', payload, undefined, 120000)
@@ -1065,13 +1118,11 @@ function clearVoiceProgressListener(): void {
             // 轨道产物/标记回填（2026-11-26 四源四轨：clip_groups 同款——normalizeShot
             // 白名单不带，从原始 shots 提取 gen_mode/slots）
             const raw = (s ?? {}) as Record<string, unknown>
-            // mark_aroll/mark_material：新存档恒有值=精确还原（含显式 false）；
-            // 旧存档无字段=按裁决默认选中（A-Roll/素材均默认勾选）
-            n.markARoll = raw.mark_aroll !== undefined ? !!raw.mark_aroll : true
+            // mark_material：新存档恒有值=精确还原（含显式 false）；旧存档无字段=默认选中。
+            // 2026-11-28 A-Roll 退役按镜制：mark_aroll/slots.aroll/split_audio_id 不再回填
             n.markMaterial = raw.mark_material !== undefined ? !!raw.mark_material : true
             if (raw.mark_ai) n.markAI = true
             if (raw.slots && typeof raw.slots === 'object') n.slots = raw.slots as StoryboardShot['slots']
-            if (raw.split_audio_id) n.splitAudioId = String(raw.split_audio_id)
             return n
           }),
           // 2026-09-29 跨机绑定恢复：从原始 shots 提取 clip_groups（normalizeShot 白名单不带它）
@@ -1122,6 +1173,30 @@ function clearVoiceProgressListener(): void {
       getServerUrl: () => serverUrl.value,
       findTab: (id) => storyboards.value.find((t) => t.id === id),
     })
+    // 2026-11-28 A-Roll 整体轨恢复：脚本带整条产物引用 → 下载回填 tab.arollTrack（异步不阻塞
+    // tab 创建；产物已不在服务端时重新提交生成即可重建）。2026-11-29 服务端契约：生成的 A-roll
+    // 不入素材库，引用=aroll.material_path 相对路径（走 /aroll/file 取文件接口）；旧已入库仍按
+    // material_id 走 /material/serve
+    {
+      const at = arollTrackFromScriptDetail(detail)
+      const atUrl = arollProductUrl(at)
+      if (atUrl && !tab.arollTrack?.local) {
+        void (async () => {
+          try {
+            const dir = joinPath(await readCacheDir(), 'montage_cache', 'session', 'aroll_track')
+            const local = joinPath(dir, arollLocalFileName(at, 'aroll_', `aroll_${at.materialId}.mp4`))
+            const dl = await window.tintin.server.downloadResult(atUrl, local)
+            if (dl === null) throw new Error('产物下载通道不可达')
+            const dlErr = (dl as { error?: unknown }).error
+            if (dlErr !== null && dlErr !== undefined && dlErr !== '') throw new Error(String(dlErr || '下载失败'))
+            const live = storyboards.value.find((t) => t.id === tab.id) ?? tab
+            live.arollTrack = { local, taskId: at.taskId, materialId: at.materialId, ...(at.materialPath ? { materialPath: at.materialPath } : {}) }
+          } catch (e) {
+            clientError('copywriting-montage', 'A-Roll 整体轨恢复失败', errText(e))
+          }
+        })()
+      }
+    }
     scriptPickDlg.value.show = false
     statusText.value = `完成： 已应用脚本「${detail.topic || id}」（${detail.shots.length} 镜）`
     if (!quiet) notify('已应用脚本', `分镜与旁白已回填（${detail.shots.length} 镜），可在分镜卡上继续调整。`)
@@ -1173,6 +1248,7 @@ function clearVoiceProgressListener(): void {
     }
     voiceBusy.value = true
     voiceTotal.value = tasks.length; voiceDone.value = 0; voiceProgress.value = 0
+    clonePostProcessing.value = false
     // 2026-11-05 用户裁定：进度提示进行到哪个——队列名随任务序号映射（顺序执行，
     // 进行中下标=已完成数 voiceDone）
     cloneQueueNames.value = tabs.map((t) => t.name)
@@ -1197,7 +1273,11 @@ function clearVoiceProgressListener(): void {
           if (k > voiceDone.value) voiceDone.value = k
           // 显示值带时间爬升（cloneDisplayProgress）：首条合成期间进度条不再空置
           voiceProgress.value = cloneDisplayProgress(voiceProgress.value, k, tasks.length)
-          if (k >= tasks.length) stopClonePoll()
+          if (k >= tasks.length) {
+            // 全部产物已落盘而批次调用未返回=主进程在做字幕对齐（文案见 cloneStatusLineOf）
+            clonePostProcessing.value = true
+            stopClonePoll()
+          }
         } catch { /* 轮询失败静默，下一轮再试 */ }
       })()
     }, 2000)
@@ -1232,16 +1312,18 @@ function clearVoiceProgressListener(): void {
         // 编排实现在 useCopywritingMontageVoiceSync.ts），id 记 tab.voiceAudioId 随下方
         // 里程碑脚本同步跨机携带；单 tab 失败仅打点不阻断。必须先于
         // syncStoryboardsToServer 完成才能同轮携带。
-        for (const tk of tasks) {
-          const tab = storyboards.value.find((s) => s.id === tk.tabId)
-          if (tab?.voiceWav) await uploadTabVoiceWav(tab)
-        }
         // 2026-11-05 用户裁定：克隆后的「镜标已按旁白放大」欠装提示整体移除——
         // 该提示属第三步（视频素材/智能匹配）语义，第二步只管声音；补片仍在
         // 生成剪辑方案时自动进行（2026-09-30 裁决 B 不变）
         // 2026-09-22 用户裁决：声音克隆完成后自动触发服务端同步——让脚本库及时
         // 感知声音状态（120s 超时、best-effort 不阻断）
-        void syncStoryboardsToServer()
+        // 2026-11-29 用户报障「声音克隆已经完成了，但按钮还在处理」：上传+同步改后台
+        // 串行（uploadClonedVoicesThenSync），批次返回即释放 voiceBusy——此前上传在
+        // 忙态内串行 await，播放条已出、「批量克隆完成」已提示，按钮仍转圈到上传回包
+        void uploadClonedVoicesThenSync(tasks.flatMap((tk) => {
+          const tab = storyboards.value.find((s) => s.id === tk.tabId)
+          return tab?.voiceWav ? [{ tabId: tk.tabId, wav: tab.voiceWav }] : []
+        }))
       } else {
         notify('批量克隆失败', fails.join('\n') || '未知原因')
       }
@@ -1250,9 +1332,21 @@ function clearVoiceProgressListener(): void {
       notify('批量克隆失败', errText(e))
     } finally {
       voiceBusy.value = false
+      clonePostProcessing.value = false
       stopClonePoll()
       offVoiceProgress?.(); offVoiceProgress = null
     }
+  }
+  /** 克隆收尾后台链：产物上传音频库 → 脚本同步（不占 voiceBusy）。两项均为 best-effort
+   *  （0930 裁决 B / 0922 裁决），后台串行保持「上传先于同步完成」的既有次序（同轮携带
+   *  voiceAudioId）。wav 按批次完成时刻定格：后台上传期间用户可重新克隆，tab.voiceWav
+   *  换新后旧产物的库 id 不回写（uploadTabVoiceWav 内同值校验）。 */
+  async function uploadClonedVoicesThenSync(items: Array<{ tabId: string; wav: string }>): Promise<void> {
+    for (const it of items) {
+      const tab = storyboards.value.find((s) => s.id === it.tabId)
+      if (tab) await uploadTabVoiceWav(tab, it.wav)
+    }
+    await syncStoryboardsToServer()
   }
   /** 只重试上一轮失败的 tab（2026-11-05 用户裁定：服务端 TTS 资源性单条失败——
    *  不再重克已成功的；全成功时提示无操作对象） */
@@ -1265,7 +1359,7 @@ function clearVoiceProgressListener(): void {
   }
 
   /** 开始批量克隆人声合成（对照 _start_synthesize_voice 弹窗逐字） */
-  async function startSynthesizeVoice(): Promise<void> {
+  async function startSynthesizeVoice(opts?: { onlyTabIds?: string[] }): Promise<void> {
     if (voiceBusy.value) return
     await ensureServerUrl()
     if (!refAudioPath.value && !selectedRefSample.value?.url) {
@@ -1274,8 +1368,9 @@ function clearVoiceProgressListener(): void {
     }
     if (!voiceDirInput.value) {
       // 2026-09-21 用户裁决：文案混剪=先文案→再声音→再按文案剪辑——无视频时对
-      // 第一步文案做纯声音克隆（自由时长），不再以「路径无效」阻断
-      await cloneAllTabVoices()
+      // 第一步文案做纯声音克隆（自由时长），不再以「路径无效」阻断。
+      // 2026-11-28 用户裁决：克隆范围先经选择弹窗（仅克隆勾选脚本，缺省勾激活脚本）
+      await cloneAllTabVoices({ onlyTabIds: opts?.onlyTabIds })
       return
     }
     const idxs = voiceRows.value.map((_, i) => i).filter((i) => voiceRows.value[i].text.trim())
@@ -1610,8 +1705,8 @@ function clearVoiceProgressListener(): void {
     currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates,
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial,
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, activeNarrative, COPY_STORYBOARD_MAX,
-    loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, lastCloneFailedIds, retryFailedClones,
-    scriptSyncing, syncStoryboardsToServer, syncScriptsWithArollPerShot,
+    loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
+    scriptSyncing, syncStoryboardsToServer, syncArollRhythmPreset,
     refreshTabNamesFromServer,
     genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
     scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript,
