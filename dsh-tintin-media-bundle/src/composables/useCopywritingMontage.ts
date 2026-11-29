@@ -89,6 +89,7 @@ import { useCopywritingMontageStep2Concat } from './copywritingMontage/useCopywr
 import { useCopywritingMontageStep3Voice } from './copywritingMontage/useCopywritingMontageStep3Voice'
 import { useShotMaterialGen } from './useShotMaterialGen'
 import { productBriefOf } from './copywritingMontage/useCopywritingMontageStoryboardTabs'
+import type { StoryboardTab } from './copywritingMontage/useCopywritingMontageStoryboardTabs'
 import { useCopywritingMontageStep4Final } from './copywritingMontage/useCopywritingMontageStep4Final'
 
 export function useCopywritingMontage() {
@@ -422,7 +423,7 @@ export function useCopywritingMontage() {
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial, genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, activeNarrative, COPY_STORYBOARD_MAX,
     loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, cloneStatusLine, lastCloneFailedIds, retryFailedClones,
-    scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript, syncStoryboardsToServer, syncArollRhythmPreset,
+    scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript, syncStoryboardsToServer, syncArollRhythmPreset, ensureTabScriptRecord,
     refreshTabNamesFromServer,
     loadLuts, loadCatalogLanes, resolveKeywordHits,
     currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates, ensureTtsApiUrl,
@@ -523,6 +524,8 @@ export function useCopywritingMontage() {
     activeTab: () => activeStoryboard.value || null,
     // A-Roll rhythm 预置：脚本根级 aroll 块先落库（worker 校验 source，探针 2045 实证）
     syncArollPreset: async (imagePath: string) => { await syncArollRhythmPreset(activeStoryboard.value!, imagePath) },
+    // A-Roll 按需建档（2026-11-29 步骤重排：声音/A-Roll 在第 1 步，此时标签通常还没有分镜）
+    ensureScriptId: (tab: StoryboardTab) => ensureTabScriptRecord(tab),
   })
 
   return {
@@ -599,6 +602,7 @@ export function useCopywritingMontage() {
     // A-Roll 分段串行（主路径：客户端切分+任务列表+逐段提交+草稿拼接）
     arollSegs: shotMat.arollSegs, arollSegsMsg: shotMat.arollSegsMsg, arollSegFlow: shotMat.arollSegFlow, arollSegsBusy: shotMat.arollSegsBusy,
     arollSegClock: shotMat.arollSegClock, // 段执行计时秒针（面板显示每段执行时间，2026-11-29）
+    arollSegRunStart: shotMat.arollSegRunStart, // 整轮起点（面板显示总时长，2026-11-30）
     shotArollSplit: shotMat.splitArollVoice, shotArollGenerate: shotMat.generateArollSegments,
     shotArollStop: shotMat.stopArollSegments,
     // A-Roll 服务端 rhythm 整体路径（dormant——rhythm worker 自锁未修，探针 2047）

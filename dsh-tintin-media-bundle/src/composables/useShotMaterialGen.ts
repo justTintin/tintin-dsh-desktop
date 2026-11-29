@@ -89,6 +89,10 @@ export function useShotMaterialGen(deps: {
    *  aroll.source ∈ digital_human|material，缺失即拒——探针任务 2045 实败实证）。
    *  实现在 Step3Voice（payload 构造与脚本同步同源），失败上抛=中断生成 */
   syncArollPreset: (imagePath: string) => Promise<void>
+  /** 按需为脚本建档并回学 scriptId（2026-11-29 步骤重排）：声音克隆/A-Roll 前移到第 1 步后，
+   *  标签通常还没有分镜、也就还没在服务端建档（脚本同步会跳过零镜 tab）。A-Roll 用到 scriptId
+   *  时经此按需建档（零镜脚本，服务端 ScriptIn 仅必填 topic）；失败上抛=面板显示原文。 */
+  ensureScriptId: (tab: StoryboardTab) => Promise<string>
 }) {
   const busy = ref(false)
   const msg = ref('')
@@ -428,10 +432,14 @@ export function useShotMaterialGen(deps: {
   const arollSegsMsg = ref('')
   /** 列表计时秒针（执行中每秒跳动；面板据 startedAt / elapsedSec 显示每段执行时间——2026-11-29 用户要求） */
   const arollSegClock = ref(0)
+  /** 整轮执行起点（2026-11-30 用户裁决「红框里的是总时长」）：面板据它算总时长；
+   *  单段用时仍按各段 startedAt（与 25 分钟超时同锚） */
+  const arollSegRunStart = ref(0)
   let arollSegClockTimer: ReturnType<typeof setInterval> | null = null
   function startSegClock(): void {
     stopSegClock()
     arollSegClock.value = Date.now()
+    arollSegRunStart.value = arollSegClock.value
     arollSegClockTimer = setInterval(() => { arollSegClock.value = Date.now() }, 1000)
   }
   function stopSegClock(): void {
@@ -558,7 +566,7 @@ export function useShotMaterialGen(deps: {
     if (arollSegsBusy.value) return false
     const tab = deps.activeTab()
     const wavPath = String(tab?.voiceWav || '')
-    const scriptId = String(tab?.scriptId || '')
+    let scriptId = String(tab?.scriptId || '')
     const imagePath = String(tab?.arollImage?.localPath || '')
     const startedAt = Date.now()
     const fail = (msg: string): boolean => {
@@ -567,7 +575,11 @@ export function useShotMaterialGen(deps: {
       return false
     }
     if (!wavPath) return fail('先完成批量声音克隆，生成口播音频后才能拆分。')
-    if (!scriptId) return fail('分镜脚本尚未同步到服务端：先完成批量声音克隆（克隆完成会自动同步）。')
+    // 2026-11-29 步骤重排：声音克隆前移到第 1 步后，脚本标签通常还没分镜、也就还没在服务端建档
+    // ——A-Roll 用到 scriptId 时按需建档（零镜脚本，服务端 ScriptIn 仅必填 topic），失败原文透出
+    if (!scriptId) {
+      try { scriptId = await deps.ensureScriptId(tab!) } catch (e) { return fail(`脚本建档失败：${errMsg(e)}`) }
+    }
     arollSegsBusy.value = true
     arollStopFlag.value = false
     arollSegSetFlow({ phase: 'splitting', msg: '正在请求服务端切分预览（只切分不生成）…', error: '', curIdx: -1 })
@@ -631,7 +643,7 @@ export function useShotMaterialGen(deps: {
   async function generateArollSegments(): Promise<boolean> {
     if (arollSegsBusy.value) return false
     const tab = deps.activeTab()
-    const scriptId = String(tab?.scriptId || '')
+    let scriptId = String(tab?.scriptId || '')
     const wavPath = String(tab?.voiceWav || '')
     const imagePath = String(tab?.arollImage?.localPath || '')
     const startedAt = Date.now()
@@ -642,7 +654,11 @@ export function useShotMaterialGen(deps: {
       arollSegSetFlow({ phase: 'failed', msg, error: msg, elapsedSec: Math.round((Date.now() - startedAt) / 1000) })
       return false
     }
-    if (!scriptId) return fail('分镜脚本尚未同步到服务端：先完成批量声音克隆（克隆完成会自动同步）。')
+    // 同 splitArollVoice：第 1 步场景下脚本可能尚未建档 → 按需建档（零镜脚本）
+    if (!tab) return fail('缺少激活脚本标签。')
+    if (!scriptId) {
+      try { scriptId = await deps.ensureScriptId(tab) } catch (e) { return fail(`脚本建档失败：${errMsg(e)}`) }
+    }
 
     if (!arollSegs.value.length) return fail('先「拆分声音」生成停顿段任务列表。')
     arollSegsBusy.value = true
@@ -1109,5 +1125,5 @@ export function useShotMaterialGen(deps: {
     }
   }
 
-  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock }
+  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock, arollSegRunStart }
 }

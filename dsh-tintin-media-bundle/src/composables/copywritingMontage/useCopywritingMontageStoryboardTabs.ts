@@ -12,9 +12,10 @@
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 import { notify, errText } from './context'
-import { buildCopywritingStoryboardPrompt, STORYBOARD_LLM_MAX_TOKENS, STORYBOARD_LLM_TIMEOUT_MS } from '../copywritingMontageLogic'
+import { buildCopywritingStoryboardPrompt, fitShotDurationsToTotal, STORYBOARD_LLM_MAX_TOKENS, STORYBOARD_LLM_TIMEOUT_MS } from '../copywritingMontageLogic'
 import { parseStoryboardShots, type StoryboardShot } from '../opsStoryboardLogic'
-import { datedStoryboardName } from '../copywritingMontageStep3VoiceLogic'
+import { datedStoryboardName, storyboardVoiceGate } from '../copywritingMontageStep3VoiceLogic'
+import { storyboardShotsExpanded } from '../storyboardShotsState'
 
 /** 分镜 tab 上限（2026-09-21 用户裁决：最多 10 个分镜脚本） */
 export const COPY_STORYBOARD_MAX = 10
@@ -192,6 +193,9 @@ export function createStoryboardTabs(deps: StoryboardTabsDeps) {
    *  ratio=本次生成画幅（2026-11-27 用户裁决：生成按钮前选择）——prompt 按画幅出
    *  画面描述（横屏/竖屏字样），并写入 tab.layout 锁定（生成后脚本画幅只读） */
   async function genStoryboardsForTabs(tabs: StoryboardTab[], ratio = 'vertical'): Promise<void> {
+    // 2026-11-29 用户裁决：先生成声音克隆再生成分镜（分镜时长按声音真实时长，原分镜不准的根因）
+    const gate = storyboardVoiceGate(tabs)
+    if (gate) { deps.statusText.value = gate; notify('先生成声音克隆', gate); return }
     storyboardBusy.value = true
     const fails: string[] = []
     let done = 0
@@ -204,7 +208,9 @@ export function createStoryboardTabs(deps: StoryboardTabsDeps) {
           // 画幅先落 tab（基本信息行立即回显本次选择），prompt 按同一画幅出画面描述
           const preLive = storyboards.value.find((t) => t.id === tab.id)
           if (preLive) preLive.layout = ratio
-          const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio)
+          // 已克隆声音的实测时长（秒）——prompt 写死该总时长，解析后再等比对齐
+          const voiceDurSec = Math.max(0, Number(tab.voiceDurSec) || 0)
+          const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio, voiceDurSec)
           // 显式 max_tokens + 放宽超时（2026-11-25 长文案截断修复，参数注释见常量出处）
           const res = await window.tintin.server.post('/llm/chat/completions', {
             model: '',
@@ -223,11 +229,13 @@ export function createStoryboardTabs(deps: StoryboardTabsDeps) {
           }
           const live = storyboards.value.find((t) => t.id === tab.id)
           if (!live) continue // 生成期间被用户删除的 tab 跳过
-          live.shots = parsed.shots
-          live.clipGroups = parsed.shots.map(() => [])
+          // 镜头时长对齐已克隆声音（各镜之和=实测总时长），保证时间轴与口播一致
+          live.shots = fitShotDurationsToTotal(parsed.shots, voiceDurSec)
+          live.clipGroups = live.shots.map(() => [])
+          storyboardShotsExpanded.value = true // 2026-11-30 用户裁决：生成后自动展开分镜脚本
           done++
-          const total = parsed.shots.reduce((s, x) => s + (Number(x.duration) || 0), 0)
-          deps.statusText.value = `完成：分镜「${live.name}」已生成（${parsed.shots.length} 镜 / 约 ${Math.round(total)} 秒；${done}/${tabs.length}）`
+          const total = live.shots.reduce((s, x) => s + (Number(x.duration) || 0), 0)
+          deps.statusText.value = `完成：分镜「${live.name}」已生成（${live.shots.length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒；${done}/${tabs.length}）`
         } catch (e) {
           fails.push(`「${tab.name}」：${errText(e)}`)
         }

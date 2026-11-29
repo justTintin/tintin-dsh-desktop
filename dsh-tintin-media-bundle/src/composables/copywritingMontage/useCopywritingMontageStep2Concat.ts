@@ -34,7 +34,7 @@ import {
 } from '../copywritingMontageLogic'
 import { notify, unwrapIpc, errText, joinPath, POLL_INTERVAL_MS, type MontageSharedRuntime } from './context'
 import { pathBasename } from '../copywritingMontageCommonLogic.ts'
-import { resolveShotTrack } from '../copywritingMontageTrackLogic'
+import { resolveShotTrack, arollBaseAvailable, arollClipPieces } from '../copywritingMontageTrackLogic'
 import type { StoryboardShot } from '../opsStoryboardLogic'
 
 /** TSelect 选项最小结构（避免组件层依赖方向反转） */
@@ -186,13 +186,17 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
    *  按序进入方案，组内 useDurs 按镜标分配（末端超长裁剪）；任一分镜绑定不完整则整体拦截点名）。
    *  返回是否成功出方案（供确认合成串联） */
   async function runConcatFromAllStoryboards(
-    tabs: Array<{ id: string; name: string; narrative: string; voiceDurSec?: number; shots: StoryboardShot[]; clipGroups: number[][] }>,
+    tabs: Array<{ id: string; name: string; narrative: string; voiceDurSec?: number; shots: StoryboardShot[]; clipGroups: number[][]; arollTrack?: { local?: string; segments?: Array<{ local?: string; startSec?: number; endSec?: number }> } }>,
   ): Promise<boolean> {
     if (concatBusy.value) return false
     if (!tabs.length) { concatError.value = '尚未生成分镜脚本，无法预合成。请回第一步「AI 生成分镜」。'; return false }
-    // 每镜至少一条轨道有视频源才允许合成（2026-11-26 四源四轨裁决：素材/AI/搜索/A-Roll
-    // 至少一项——标记轨优先，无标记素材轨兜底，全空报缺）
+    // 每镜至少一条轨道有视频源才允许合成（2026-11-26 四源四轨裁决：素材/AI/搜索
+    // 至少一项——标记轨优先，无标记素材轨兜底，全空报缺）。
+    // 2026-11-29 用户裁决「已经生成 A-roll 的情况下可以生成剪辑方案」：A-Roll 自 1128 起是
+    // tab 级整体轨、不参与逐镜判定——有 A-Roll 整体轨的分镜不再因缺 B-roll 被拦，缺的镜用
+    // A-Roll 在对应时间窗内的片段补位（见下方 arollClipPieces）。
     const incomplete = tabs
+      .filter((tab) => !arollBaseAvailable(tab.arollTrack))
       .map((tab) => {
         const missing = tab.shots
           .map((s, si) => ({ s, si }))
@@ -202,7 +206,7 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
       })
       .filter(Boolean)
     if (incomplete.length) {
-      concatError.value = `以下分镜未绑定任何视频素材（素材/AI生成/在线搜索/A-Roll 至少一项），不能生成剪辑方案：${incomplete.join('、')}。`
+      concatError.value = `以下分镜未绑定任何视频素材（素材/AI生成/在线搜索 至少一项），且没有可补位的 A-Roll 整体轨，不能生成剪辑方案：${incomplete.join('、')}。`
       notify('有分镜缺视频素材', concatError.value)
       return false
     }
@@ -210,6 +214,7 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
     setClearBusy(clearAllBusy)
     statusText.value = `正在按分镜生成预合成方案（${tabs.length} 个分镜脚本）…`
     const plans: PrecomposePlan[] = []
+    const arollFilledNotes: string[] = [] // A-Roll 补位说明（出方案后随状态/提示回显）
     let failed = ''
     let syntheticSeq = 0
     await Promise.resolve().then(() => {
@@ -218,11 +223,44 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
         if (!tab.shots.length) continue
         const sceneGroups: SplitSceneRow[][] = []
         let stale = false
+        let arollFilled = 0 // 由 A-Roll 补位的镜数（结果提示用）
+        // 镜标按旁白时长等比缩放（2026-09-24 用户裁决：方案总长=旁白时长）——A-Roll 时间窗
+        // 同用该换算，保证窗口与 A-Roll 口播时间轴对齐
+        const voiceScale = (() => {
+          const vd = Number(tab.voiceDurSec) || 0
+          const sum = tab.shots.reduce((a, sh) => a + (Number(sh.duration) || 0), 0)
+          return vd > 0 && sum > 0 ? Math.max(0.2, Math.min(4, vd / sum)) : 1
+        })()
+        let cursor = 0
         for (let si = 0; si < tab.shots.length; si++) {
           const shot = tab.shots[si]!
+          const wStart = cursor
+          const wEnd = cursor + (Number(shot.duration) || 0) * voiceScale
+          cursor = wEnd
           const bound = tab.clipGroups[si] || []
           const resolved = resolveShotTrack(shot, bound.length > 0)
-          if (!resolved) continue // 预检已拦截，防御
+          if (!resolved) {
+            // 无 B-roll：有 A-Roll 整体轨 → 用该镜时间窗内的 A-Roll 片段补位（2026-11-29 用户裁决）
+            const pieces = arollClipPieces(tab.arollTrack, wStart, wEnd)
+            if (pieces.length) {
+              const rows: SplitSceneRow[] = pieces.map((pc, pi) => {
+                syntheticSeq -= 1 // 负 idx 与真实素材池隔离
+                const dur = Math.max(0.01, pc.endSec - pc.startSec)
+                return {
+                  idx: syntheticSeq, name: `A-Roll·第${si + 1}镜${pieces.length > 1 ? `-${pi + 1}` : ''}`,
+                  sourceName: `A-Roll·第${si + 1}镜`, startSec: pc.startSec, endSec: pc.endSec, duration: dur,
+                  description: '', analysis: '', clipUrl: '', serverPath: 'track:aroll', downloadState: 'ok',
+                  clipLocalPath: pc.local, checked: true, mediaType: 'video',
+                  shotType: shot.shot_type || undefined,
+                } as SplitSceneRow
+              })
+              sceneGroups.push(rows)
+              arollFilled += 1
+              continue
+            }
+            stale = true // 无 B-roll 且 A-Roll 覆盖不到：显式失败（预检已拦截，防御）
+            break
+          }
           if (resolved.track === 'material') {
             const rows = bound
               .map((idx) => scenes.value.find((s) => s.idx === idx))
@@ -245,18 +283,13 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
           }
         }
         if (stale) {
-          failed += `「${tab.name}」绑定的素材已失效；`
+          failed += `「${tab.name}」绑定的素材已失效或 A-Roll 覆盖不到该镜；`
           continue
         }
         // 每个分镜脚本一条分组方案：镜序即成片序；组内按镜标分配 useDurs（末端超长
         // 裁剪、组内硬切——2026-09-22 用户裁决：一镜多片·按时长装填）
-        // 2026-09-24 用户裁决：有声音时镜标按旁白时长等比缩放（方案总长=旁白时长，
-        // 视频轨填满整条时间线）；未克隆时维持镜标原值
-        const voiceScale = (() => {
-          const vd = Number(tab.voiceDurSec) || 0
-          const sum = tab.shots.reduce((a, sh) => a + (Number(sh.duration) || 0), 0)
-          return vd > 0 && sum > 0 ? Math.max(0.2, Math.min(4, vd / sum)) : 1
-        })()
+        // 镜标已在上方按旁白时长等比缩放（voiceScale）：方案总长=旁白时长，视频轨填满整条时间线
+        if (arollFilled) arollFilledNotes.push(`「${tab.name}」${arollFilled} 镜由 A-Roll 补位`)
         const plan = buildGroupedPrecomposePlan(
           sceneGroups,
           tab.shots.map((s) => (Number(s.duration) || 0) * voiceScale),
@@ -279,6 +312,11 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
     }
     assemblePlans.value = plans
     currentPlanIdx.value = 0
+    // A-Roll 补位回显（2026-11-29）：哪些镜没有 B-roll、由 A-Roll 覆盖——不静默
+    if (arollFilledNotes.length) {
+      statusText.value = `完成：已生成 ${plans.length} 条剪辑方案（${arollFilledNotes.join('；')}）`
+      notify('剪辑方案已生成', `${plans.length} 条方案。\n${arollFilledNotes.join('\n')}——这些镜没有 B-roll 素材，时间轴由 A-Roll 画面承载。`)
+    }
     // 素材落盘保障（2026-09-22 虚拟时间轴）：导出草稿引用本机文件——未落盘的素材库
     // 片段按 clipUrl 下载（并发 4，单失败不阻断；导出时缺失再显式报错）
     const missing: SplitSceneRow[] = []

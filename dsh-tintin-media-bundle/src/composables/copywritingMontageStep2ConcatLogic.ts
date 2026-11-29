@@ -609,12 +609,20 @@ export function assignScenesToShots(shots: StoryboardShot[], scenes: SplitSceneR
 }
 
 /** 组分镜翻译 prompt（system=文字分镜 skill 画面规则 + Viral Writer 口播节奏 + 现有
- *  分镜脚本 JSON 契约；旁白规则：audio=原文片段、按序覆盖全文、一字不改不丢） */
-export function buildCopywritingStoryboardPrompt(copyText: string, ratio = 'vertical'): {
+ *  分镜脚本 JSON 契约；旁白规则：audio=原文片段、按序覆盖全文、一字不改不丢）。
+ *  totalDurationSec（2026-11-29 用户裁决「声音定了后分镜的时间才准」）：已克隆声音的实测时长
+ *  （秒）；>0 时把该时长写进 prompt，要求各镜 duration 之和等于它——仅靠 LLM 估算会与真实口播
+ *  时长脱节（原分镜不准的根因）。调用方解析后仍以 fitShotDurationsToTotal 对齐。 */
+export function buildCopywritingStoryboardPrompt(copyText: string, ratio = 'vertical', totalDurationSec = 0): {
   systemPrompt: string
   userPrompt: string
 } {
   const orient = ratio === 'horizontal' ? '横屏（16:9）' : '竖屏（9:16）'
+  const total = Number(totalDurationSec) > 0 ? Math.round(Number(totalDurationSec) * 10) / 10 : 0
+  const durRule = total > 0
+    ? `时长规则（硬性）：本条口播已有克隆声音，实测总时长 ${total} 秒。所有镜头的 duration 之和必须等于 ${total} 秒（允许 ±0.5 秒误差）；`
+      + '按旁白语义把这段时间分配到各镜头，不要按经验另估总时长。\n'
+    : ''
   return {
     systemPrompt:
       '你是专业短视频导演兼文字分镜师。用户给出的是一条完整的口播旁白（作为口播连续存在，不是分镜）；'
@@ -627,6 +635,7 @@ export function buildCopywritingStoryboardPrompt(copyText: string, ratio = 'vert
       + '5. 画面、人物动作、声音、镜头运动、光影融合成流畅叙述，不列清单。\n'
       + '节奏规则（爆款口播结构）：开场钩子用快切镜头（1-3 秒）抓住注意力；核心卖点用中近景展示细节；'
       + '金句处给特写定格；结尾行动号召回归产品特写。单镜时长 2-5 秒为基准，跟随旁白情绪快慢交替。\n'
+      + durRule
       + '旁白切分规则：audio 必须是口播文案的原文片段，按顺序切分、一字不改不丢、完整覆盖全文；'
       + 'visual 要具体到可直接作为视频生成提示词。\n'
       + '以 JSON 数组输出，每个元素含以下字段：\n'
@@ -634,8 +643,31 @@ export function buildCopywritingStoryboardPrompt(copyText: string, ratio = 'vert
       + '"visual"(画面描述), "audio"(旁白/台词——该镜对应的文案原文片段), '
       + '"sfx"(音效建议，无则空字符串), "duration"(建议时长秒数，整型)。\n'
       + '严格只输出 JSON 数组，不要 ```json 包裹。',
-    userPrompt: `请把以下口播文案（旁白）翻译成${orient}分镜脚本：\n${String(copyText || '').trim()}`,
+    userPrompt: `请把以下口播文案（旁白）翻译成${orient}分镜脚本：\n${String(copyText || '').trim()}`
+      + (total > 0 ? `\n（本条口播声音实测总时长 ${total} 秒：各镜 duration 之和须等于该值）` : ''),
   }
+}
+
+/** 镜头时长对齐已克隆声音（2026-11-29 用户裁决）：把各镜 duration 按原比例缩放到总和=totalSec，
+ *  每镜保底 0.5 秒（过短镜无意义），舍入漂移补到末镜——分镜时间轴与真实口播时长一致。
+ *  totalSec<=0 / 空数组 → 原样返回（未克隆声音的老流程不变）。纯函数，不修改入参。 */
+export function fitShotDurationsToTotal<T extends { duration?: unknown }>(shots: T[], totalSec: number): T[] {
+  const total = Number(totalSec)
+  if (!Array.isArray(shots) || !shots.length) return shots
+  if (!Number.isFinite(total) || total <= 0) return shots
+  const raw = shots.map((s) => Math.max(0, Number(s?.duration) || 0))
+  const sum = raw.reduce((a, b) => a + b, 0)
+  const proportional = sum > 0 ? raw.map((d) => (d / sum) * total) : raw.map(() => total / raw.length)
+  const minSec = Math.min(0.5, total / raw.length) // 总时长过短时不强行保底
+  const rounded = proportional.map((d) => Math.round(Math.max(minSec, d) * 10) / 10)
+  const drift = Math.round((total - rounded.reduce((a, b) => a + b, 0)) * 10) / 10
+  if (drift !== 0) {
+    for (let i = rounded.length - 1; i >= 0; i--) {
+      const next = Math.round((rounded[i]! + drift) * 10) / 10
+      if (next >= minSec) { rounded[i] = next; break }
+    }
+  }
+  return shots.map((s, i) => ({ ...s, duration: rounded[i]! }))
 }
 
 /** 分镜生成 LLM 调用参数（2026-11-25 长文案截断修复，探针实锤）：服务端

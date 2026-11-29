@@ -25,31 +25,43 @@ import StepPreviewPane, { type StepPreviewItem, type StepPreviewKeyword } from '
 import VdStepBar from '../VdStepBar.vue'
 import CopywritingStep4Panel from './CopywritingStep4Panel.vue'
 import CopywritingStep2Panel from './CopywritingStep2Panel.vue'
-import CopywritingStep3Panel from './CopywritingStep3Panel.vue'
+import CopywritingStoryboardPanel from './CopywritingStoryboardPanel.vue'
 import CopywritingStep1Panel from './CopywritingStep1Panel.vue'
 import { copywritingMontageShellKey } from './copywritingMontageUiContext'
 import { markdownListLines, stripProductCodeFromModel, parseProductKeywords } from '@/composables/opsProductLibraryLogic'
 import { hasAnySplitShots } from '@/composables/copywritingMontageTrackLogic'
+import { storyboardVoiceGate } from '@/composables/copywritingMontageStep3VoiceLogic'
 import { copyPreviewText, subtitlePresetTileStyle, fancyPreviewStyleOf } from '@/composables/copywritingMontageLogic'
 import type { PickerItem } from '@/composables/useWorkbenchPickers'
 
 // 2026-09-17 用户裁决：步骤序定案 1.文案编写 → 2.口播配音 → 3.镜头重组 → 4.特效包装
 // 2026-09-21 用户裁决：第③步展示名「镜头重组」→「视频素材」（仅步骤条展示名，
 // 页面内「镜头重组」执行按钮不动）；2026-11-26 用户裁决：第④步展示名「特效包装」→「包装交付」
-const STEPS = ['1. 文案编写', '2. 口播配音', '3. 视频素材', '4. 包装交付']
+// 2026-11-29 用户裁决步骤重排：①文案口播（文案+脚本标签+克隆声音/A-Roll）②分镜脚本
+// （画幅+生成+分镜卡）③视频素材 ④包装交付——分镜时长按已克隆声音真实时长生成，
+// 所以克隆必须先于生成分镜（旧序「先分镜后克隆」是分镜不准的根因）
+const STEPS = ['1. 文案口播', '2. 分镜脚本', '3. 视频素材', '4. 包装交付']
 /** 步骤展示名（去序号前缀，悬浮导航按钮文案用） */
 const stepName = (i: number) => (STEPS[i] ?? '').replace(/^\d+\.\s*/, '')
-/** 第①步进入第②步门控（与 Step1Panel 原面板内导航同口径）：至少一个 tab 生成了分镜 */
+/** 第①步→第②步门控：已有文案脚本标签，且每份待生成文案都已克隆声音 */
+const copyVoiceReady = computed(() => {
+  const tabs = s.storyboards.value.filter((t) => t.narrative.trim())
+  return tabs.length > 0 && !storyboardVoiceGate(tabs)
+})
+/** 第②步→第③步门控：至少一个 tab 生成了分镜 */
 const hasSplitStoryboards = computed(() => hasAnySplitShots(s.storyboards.value))
 
 const step = ref(0)
 function go(i: number) {
   step.value = Math.max(0, Math.min(STEPS.length - 1, i))
-  // 第②步（口播配音，2026-09-17 换序）：自动带视频
-  // （_on_enter_step_3 L636-656 口径：取确认产物目录→清理旧产物→扫描）
-  if (i === 1) void enterStepVoice()
-  // 第④步：待混音数量 stage 提示（_go_to_step index==3 L388-395 同口径）
-  if (i === 3) void enterStep4()
+  // 2026-11-29 步骤重排：原「进入口播配音步预先扫配音目录」的触发（i===1）随声音组迁入第①步而移除——
+  // voiceRows 由 enterStep4 的 ensureVoiceRows() 自愈；字体/字幕样式预载在下方 i===3 一并补上
+  // 第④步：待混音数量 stage 提示（_go_to_step index==3 L388-395 同口径）+ 字幕字体/样式预载
+  if (i === 3) {
+    void refreshFonts()
+    void refreshSubtitleStyles()
+    void enterStep4()
+  }
 }
 
 const s = useCopywritingMontage()
@@ -83,7 +95,8 @@ const {
   fancyTemplateId, fancyTemplates, fancyPreviews,
   loadFancyTemplates,
   FANCY_STYLE_OPTIONS, FANCY_POSITION_OPTIONS, SUBTITLE_BG_OPTIONS,
-  enterStepVoice,
+  // 2026-11-29 步骤重排：字体/字幕样式预载随旧第②步入口移除，改在第④步进入时补拉
+  refreshFonts, refreshSubtitleStyles,
   // Step4 特效包装（对照 step4_final_view.py 逐控件）
   // 2026-09-18：逐视频 BGM 指派（行名/指派/清除/本地选择）+ 弹窗下载助手
   enterStep4,
@@ -197,7 +210,7 @@ onMounted(() => { void loadRefSamples() })
 onMounted(() => { resetScriptPageOnEnter() })
 onActivated(() => { resetScriptPageOnEnter() })
 // 2026-09-21 修复：换序后口播配音=index 1，进入时重新拉取声音样本（原条件 v===2 为旧序）
-watch(step, (v) => { if (v === 1) void loadRefSamples() })
+watch(step, (v) => { if (v === 0) void loadRefSamples() })
 
 /** 输出画幅下拉（原版 layout_combo 3 项；首项动态附分割片段画幅——
  *  2026-09-15 用户裁决：「与原视频一致」基准=分割片段，非原素材（4K 素材分割产物
@@ -266,11 +279,12 @@ function scoreClass(score: number | undefined): string {
 
     <!-- 共享任务状态条移至页尾（原版底部 stage_label + progress_bar 同位置） -->
 
-    <!-- Step 1: 镜头智能分割（布局对照原版 gui/montage/step1_split_view.py L27-181） -->
-    <!-- 2026-09-17 用户裁决换序：1.文案编写(CopywritingStep1Panel 历史名=分割页) →
-         2.口播配音(CopywritingStep3Panel 历史名) → 3.镜头重组(CopywritingStep2Panel 历史名) -->
+    <!-- 2026-11-29 用户裁决步骤重排（覆盖 09-17 换序注释）：
+         ①文案口播=CopywritingStep1Panel（文案 + 脚本标签 + CopywritingVoicePanel 克隆/A-Roll）
+         ②分镜脚本=CopywritingStoryboardPanel（画幅+生成+分镜卡） ③视频素材=CopywritingStep2Panel
+         ④包装交付=CopywritingStep4Panel。旧「口播配音」面板 CopywritingStep3Panel 已并入第①步并删除 -->
     <CopywritingStep1Panel v-if="step === 0" />
-    <CopywritingStep3Panel v-else-if="step === 1" />
+    <CopywritingStoryboardPanel v-else-if="step === 1" />
     <CopywritingStep2Panel v-else-if="step === 2" />
 
     <!-- Step 3: 口播配音（对照 gui/montage/step3_voice_view.py L27-298 逐控件一比一）；
@@ -371,14 +385,18 @@ function scoreClass(score: number | undefined): string {
   </div>
 
     <!-- 悬浮导航底栏（2026-11-26 用户裁决：四步上一步/下一步常驻半透明悬浮底部，
-         长脚本页面免滚动到底才能翻步；门控保留：第①步未生成分镜脚本时下一步禁用，
-         与原面板内导航同口径；面板内导航行已全部移除由本栏统一接管。
-         2026-11-26 用户再裁：只剩一个钮时居中——第二步两钮左右分列不变） -->
+         长脚本页面免滚动到底才能翻步。2026-11-29 步骤重排后的门控：
+         ①→② 需已有脚本标签且每份文案都已克隆声音（分镜时长按声音真实时长生成）
+         ②→③ 需至少一个分镜已生成；③④ 不设门控） -->
     <div class="step-float-nav" :class="{ 'step-float-nav--single': step === 0 || step === STEPS.length - 1 }">
       <TButton v-if="step > 0" :label="`上一步：${stepName(step - 1)}`" plain @click="go(step - 1)" />
       <TButton v-if="step < STEPS.length - 1" :label="`下一步：${stepName(step + 1)}`" icon="right"
-        :disabled="step === 0 && !hasSplitStoryboards"
-        :title="step === 0 && !hasSplitStoryboards ? '尚未生成分镜脚本：点击「✨ AI 生成分镜脚本」生成后再进入下一步' : ''"
+        :disabled="(step === 0 && !copyVoiceReady) || (step === 1 && !hasSplitStoryboards)"
+        :title="step === 0 && !copyVoiceReady
+          ? '先写文案（每份一个脚本标签）并为它克隆声音：分镜时长按克隆声音的真实时长生成'
+          : step === 1 && !hasSplitStoryboards
+            ? '尚未生成分镜脚本：点击「✨ AI 生成分镜脚本」生成后再进入下一步'
+            : ''"
         @click="go(step + 1)" />
     </div>
 

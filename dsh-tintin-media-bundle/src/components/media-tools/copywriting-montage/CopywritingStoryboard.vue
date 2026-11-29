@@ -24,6 +24,7 @@ import { copywritingMontageShellKey } from './copywritingMontageUiContext'
 import OnlineStockPanel from './OnlineStockPanel.vue'
 import TrackTile from './TrackTile.vue'
 import TrackBatchBar from './TrackBatchBar.vue'
+import { storyboardVoiceGate } from '@/composables/copywritingMontageStep3VoiceLogic'
 
 const props = defineProps<{
   mode: 'edit' | 'voice' | 'material' | 'fx'
@@ -32,11 +33,17 @@ const props = defineProps<{
   /** 第三步左右分栏态（2026-11-26 用户裁决）：左=脚本内容，右=文案声音/A-Roll/
    *  素材库/AI生成四组（后两组由上层 #side 注入）；分割线可拖，默认 6:4 */
   sidePanel?: boolean
+  /** 只渲染标签条/基本信息/文案与克隆声音（2026-11-29 用户裁决：第 1 步「文案口播」只
+   *  负责文案+声音，分镜卡与生成按钮归属第 2 步「分镜脚本」） */
+  tabsOnly?: boolean
 }>()
 const emit = defineEmits<{ (e: 'sfx-regen', shot: StoryboardShot): void; (e: 'sfx-remove', shot: StoryboardShot): void; (e: 'unbind-all'): void }>()
-// 2026-11-28 用户裁决：第二步（voice 态）进入即默认展开分镜卡（其余步骤维持收起默认；
-// 共享展开态会跨步留存——用户手动收起后离开再进 voice 仍展开，属预期默认口径）
-watch(() => props.mode, (m) => { if (m === 'voice') storyboardShotsExpanded.value = true }, { immediate: true })
+// 2026-11-28 用户裁决：第二步（voice 态）进入即默认展开分镜卡
+// 2026-11-30 用户裁决：第②步「分镜脚本」（edit 全量态、非 tabsOnly）同样默认展开——生成/查看都在本步；
+// tabsOnly（第①步）没有分镜卡，不参与。setup 时立即生效，用户手动收起后不再强制。
+watch([() => props.mode, () => props.tabsOnly], ([m, tabsOnly]) => {
+  if (m === 'voice' || (m === 'edit' && !tabsOnly)) storyboardShotsExpanded.value = true
+}, { immediate: true })
 
 const isDark = useHostDark() // 弹窗 teleport 到 body（App 根外），暗色类需显式绑定（2026-11-05 白弹窗同款）
 const shell = inject(copywritingMontageShellKey)!
@@ -152,11 +159,45 @@ const genAspect = ref<(typeof GEN_ASPECT_OPTIONS)[number]>('9:16')
 /** 激活分镜 tab（脚本基本信息来源：topic/scriptId 均为服务端原值字段，2026-09-22
  *  用户裁决：显示与服务端返回字段定义对齐，不做截断/改名加工） */
 const activeMeta = computed(() => storyboards.value.find((t) => t.id === activeStoryboardId.value) || null)
+/** 第②步口播文案折叠态（2026-11-30 用户裁决：文案已绑定脚本、由第①步确认，第②步默认折叠） */
+const copyExpanded = ref(false)
 /** 分镜预计总时长（各镜 duration 求和） */
 const shotsTotalSec = computed(() => copyShots.value.reduce((s, x) => s + (Number(x.duration) || 0), 0))
 /** 多稿装载待补全数（2026-11-05 用户裁决：仅文案 tab，shots 为空，待 AI 生成分镜批量补全） */
 const pendingCopyCount = computed(() =>
   storyboards.value.filter((t) => t.narrative.trim() && !t.shots.length).length)
+/** 可生成分镜的候选（有旁白的脚本）——2026-11-30 用户裁决：上一步可能有多个脚本，
+ *  生成前必须选择生成哪个/哪些 */
+const copyTabs = computed(() => storyboards.value.filter((t) => t.narrative.trim()))
+/** 声音门控（2026-11-29）：生成分镜前必须已克隆声音。按钮只在「没有任何脚本已克隆声音」时禁用；
+ *  具体某一脚本缺声音由确认后的批量生成点名拦截（可取消勾选） */
+const noVoicedScript = computed(() =>
+  copyTabs.value.length > 0 && !copyTabs.value.some((t) => String(t.voiceWav || '').trim() && Number(t.voiceDurSec) > 0))
+const voiceGateMsg = computed(() => (noVoicedScript.value ? storyboardVoiceGate(copyTabs.value) : ''))
+
+// ── 生成脚本选择弹窗（2026-11-30 用户裁决：生成分镜前先选脚本，缺省勾当前脚本）──
+const genPickDlg = ref<{ show: boolean; checked: Record<string, boolean> }>({ show: false, checked: {} })
+const genCheckedIds = computed(() => copyTabs.value.filter((t) => genPickDlg.value.checked[t.id]).map((t) => t.id))
+function openGenPick(): void {
+  if (!copyTabs.value.length) {
+    // 没有任何脚本：走原生成入口统一报「文案为空」
+    void genStoryboard(GEN_RATIO_LAYOUT[genAspect.value])
+    return
+  }
+  const checked: Record<string, boolean> = {}
+  for (const t of copyTabs.value) checked[t.id] = t.id === activeStoryboardId.value
+  // 没有当前标签时缺省勾第一份，避免打开即「一个都没选」
+  if (!copyTabs.value.some((t) => checked[t.id])) {
+    const first = copyTabs.value[0]
+    if (first) checked[first.id] = true
+  }
+  genPickDlg.value = { show: true, checked }
+}
+function confirmGenPick(): void {
+  const ids = genCheckedIds.value
+  genPickDlg.value.show = false
+  void genStoryboard(GEN_RATIO_LAYOUT[genAspect.value], { tabIds: ids })
+}
 
 // ── 分镜 tab 管理（多分镜：每 tab 一个脚本对应一个视频；上限 10；双击重命名；
 //    删除=2026-09-22 用户裁决改弹窗确认——原「确认」挤在 × 图标上重叠）──
@@ -226,10 +267,12 @@ const MODE_STATUS: Record<string, string> = {
 }
 const EMPTY_HINT: Record<string, string> = {
   edit: '还没有分镜：点击「✨ AI 生成分镜」，AI 会把旁白按时间轴拆解成镜头，并补充镜别/画面描述/音效建议',
-  voice: '尚未生成分镜：请回到「1. 文案编写」点击「✨ AI 生成分镜」',
-  material: '尚未生成分镜：请回到「1. 文案编写」点击「✨ AI 生成分镜」，生成后此处按分镜自动分配素材',
-  fx: '尚未生成分镜：请回到「1. 文案编写」点击「✨ AI 生成分镜」',
+  voice: '尚未生成分镜：请回到「2. 分镜脚本」点击「✨ AI 生成分镜」',
+  material: '尚未生成分镜：请回到「2. 分镜脚本」点击「✨ AI 生成分镜」，生成后此处按分镜自动分配素材',
+  fx: '尚未生成分镜：请回到「2. 分镜脚本」点击「✨ AI 生成分镜」',
 }
+/** 第 1 步（tabsOnly）空态：这里不再有生成按钮，指引去写文案（2026-11-29 步骤重排） */
+const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文案（每份文案一个脚本标签），再为它克隆声音'
 </script>
 
 <template>
@@ -240,7 +283,7 @@ const EMPTY_HINT: Record<string, string> = {
     <!-- 2026-11-05 用户裁定：视频文案在分镜脚本顶部显示（有激活脚本才显示；进默认
          无脚本不显示）；文案与激活脚本一一对应——编辑即改该脚本旁白，克隆声音以此为准。
          文案框不受收起控制（收起/展开只控制下方分镜卡） -->
-    <div v-if="mode === 'edit' && activeMeta" class="sb-copy-edit">
+    <div v-if="mode === 'edit' && activeMeta && tabsOnly" class="sb-copy-edit">
       <label class="sb-copy-lbl">
         口播文案（可选）
         <span class="sb-copy-tip" title="该脚本绑定的口播文案（=激活分镜的旁白，克隆声音以此为准）；由方案一/二生成后随标签装载，也可就地编辑">ⓘ</span>
@@ -248,30 +291,34 @@ const EMPTY_HINT: Record<string, string> = {
       <textarea v-model="activeNarrative" class="input carry-textarea sb-copy-ta" rows="8"
         placeholder="该脚本的口播文案（由方案一/二生成后随标签装载，可就地编辑）"></textarea>
     </div>
-    <!-- 2026-11-05 用户裁定：voice 态不再显示本行——口播文案框（面板移到 tab 上方）即为
-         文案展示，避免重复；material/fx 态保留只读行 -->
-    <div v-else-if="mode !== 'edit' && mode !== 'voice' && activeMeta?.narrative" class="sb-copy" :title="activeMeta.narrative">文案：{{ activeMeta.narrative }}</div>
-
-    <!-- 克隆声音（2026-11-05 用户裁定：口播配音批量克隆完成的声音显示在每个 tab 的
-         视频文案下面，随标签切换；与文案框同层不受收起控制） -->
-    <div v-if="activeMeta?.voiceWav" class="sb-voice-row">
-      <span class="sb-voice-lbl">克隆声音</span>
-      <audio
-        :key="activeMeta.voiceWav"
-        class="sb-voice-audio"
-        controls
-        preload="auto"
-        :src="toFileUrl(activeMeta.voiceWav)"
-        :title="`分镜「${activeMeta.name}」克隆声音（${activeMeta.voiceDurSec > 0 ? fmtDur(activeMeta.voiceDurSec) : '时长未知'}）`"
-      />
-      <span class="sb-voice-dur" :class="{ none: !activeMeta.voiceDurSec }">{{ activeMeta.voiceDurSec > 0 ? fmtDur(activeMeta.voiceDurSec) : '--:--' }}</span>
-    </div>
+    <!-- 2026-11-30 用户裁决：fx（第④步）文案同样移到基本信息下面并默认折叠（原顶部只读行删除）；
+         material 分栏态仍由右栏「口播文案及声音」组承担 -->
+    <!-- 克隆声音播放条 2026-11-30 用户裁决：移到脚本基本信息行下面（声音是脚本级数据，
+         与「分镜脚本: 共 N 镜…」同块更直观）；原位置在 tab 条上方 -->
     </template><!-- /非 sidePanel 顶置文案声音 -->
 
     <!-- 左右分栏容器（仅 sidePanel 生效）：左=脚本内容（tab 条+分镜卡），右=文案声音/
          A-Roll/上层注入组；分割线夹中可拖 -->
     <div :class="{ 'sb-cols': sidePanel }">
       <div class="sb-col-main" :style="sidePanel ? sbLeftStyle : undefined">
+
+    <!-- 生成分镜行（2026-11-30 用户裁决：移到脚本标签行上面一行——先选画幅再生成，动作在脚本之上；
+         原位置在脚本内容最底部） -->
+    <div v-if="mode === 'edit' && !tabsOnly" class="row sb-actions">
+      <label class="sb-gen-aspect" title="本次 AI 生成分镜脚本的画幅比例：画面描述按此生成，写入脚本后贯穿各步（基本信息行只读回显）">
+        <span class="sb-gen-aspect-lbl">画幅比例:</span>
+        <select v-model="genAspect" class="input w150" :disabled="storyboardBusy">
+          <option v-for="r in GEN_ASPECT_OPTIONS" :key="r" :value="r">{{ r }}（{{ ratioToOrient(r) }}）</option>
+        </select>
+      </label>
+      <TButton class="sb-gen-btn" label="✨ AI 生成分镜脚本" :loading="storyboardBusy"
+        :disabled="!!voiceGateMsg"
+        :title="voiceGateMsg || '选择要生成分镜的脚本（缺省当前脚本），按已克隆声音的真实时长生成：各镜时长之和＝口播实测时长'"
+        @click="openGenPick" />
+    </div>
+    <!-- 声音门控提示（2026-11-29 用户裁决）：缺克隆声音时说明为什么必须先克隆。
+         第①步（tabsOnly）没有生成按钮，提示改由第①步的拷贝/克隆区承担 → 此处不渲染 -->
+    <div v-if="mode === 'edit' && !tabsOnly && voiceGateMsg" class="sb-voice-gate">{{ voiceGateMsg }}</div>
 
     <!-- 分镜 tab 条（多分镜：每 tab 一个脚本对应一个视频；双击重命名，删除二次确认，上限 10。
          2026-11-05 用户裁定：行尾收起/展开钮（控制分镜卡显示，不控制视频文案）——加长样式。
@@ -293,8 +340,8 @@ const EMPTY_HINT: Record<string, string> = {
       <!-- singleScript（仿视频=一个视频脚本）：多分镜添加提示/删除入口不适用 -->
       <!-- 2026-11-26 用户裁决：余量提示居中显示（绝对定位水平居中于标签行），
            不再跟在末尾标签后顶左——与标签数无关恒居中 -->
-      <span v-if="!singleScript && storyboards.length < COPY_STORYBOARD_MAX" class="sb-info sb-add-hint" title="生成新的分镜：点击「✨ AI 生成分镜脚本」">{{ storyboards.length ? '' : '' }}可再添加 {{ COPY_STORYBOARD_MAX - storyboards.length }} 个分镜</span>
-      <span v-else-if="!singleScript" class="sb-info sb-add-hint">已达分镜数量上限（{{ COPY_STORYBOARD_MAX }}）</span>
+      <span v-if="!singleScript && !tabsOnly && storyboards.length < COPY_STORYBOARD_MAX" class="sb-info sb-add-hint" title="生成新的分镜：点击「✨ AI 生成分镜脚本」">{{ storyboards.length ? '' : '' }}可再添加 {{ COPY_STORYBOARD_MAX - storyboards.length }} 个分镜</span>
+      <span v-else-if="!singleScript && !tabsOnly" class="sb-info sb-add-hint">已达分镜数量上限（{{ COPY_STORYBOARD_MAX }}）</span>
       <span class="sb-flex"></span>
     </div>
 
@@ -310,12 +357,41 @@ const EMPTY_HINT: Record<string, string> = {
       <template v-if="activeMeta"> ｜ 输出画幅：{{ layoutFull(activeMeta.layout) }}</template>
         <span v-if="copyShotsStale" class="sb-stale">⚠ 分镜基于旧版文案（文案已修改），克隆将使用当前旁白全文；请重新生成分镜</span>
       </span>
-      <!-- 2026-11-28 用户裁决：收起/展开钮钉在基本信息行右端；口播状态独立成行 -->
-      <SbCollapseToggle v-if="storyboards.length" />
+      <!-- 2026-11-28 用户裁决：收起/展开钮钉在基本信息行右端；口播状态独立成行。
+           2026-11-29 步骤重排：第 1 步（tabsOnly）没有分镜卡，收起钮无意义 → 不渲染 -->
+      <SbCollapseToggle v-if="storyboards.length && !tabsOnly" />
+    </div>
+    <!-- 口播文案（2026-11-30 用户裁决：文案在第①步确认后已绑定到脚本 → 显示在脚本基本信息下面、
+         克隆声音上面；默认折叠，展开后可就地编辑） -->
+    <div v-if="!sidePanel && activeMeta?.narrative && ((mode === 'edit' && !tabsOnly) || (mode !== 'edit' && mode !== 'voice'))" class="sb-copy-fold">
+      <div class="row between sb-copy-fold-head">
+        <span class="sb-copy-lbl">
+          {{ mode === 'edit' ? '口播文案（可选）' : '口播文案' }}
+          <span class="sb-copy-tip" :title="mode === 'edit' ? '该脚本绑定的口播文案（=激活分镜的旁白，克隆声音以此为准）；由第①步「文案口播」确认后随标签带入，展开可就地编辑' : '该脚本绑定的口播文案（=激活分镜的旁白）；展开查看全文'">ⓘ</span>
+        </span>
+        <TButton :label="copyExpanded ? '收起文案' : '展开文案'" variant="secondary" size="small" @click="copyExpanded = !copyExpanded" />
+      </div>
+      <textarea v-if="copyExpanded && mode === 'edit'" v-model="activeNarrative" class="input carry-textarea sb-copy-ta" rows="8"
+        placeholder="该脚本的口播文案（由第①步确认后随标签带入，可就地编辑）"></textarea>
+      <div v-else-if="copyExpanded" class="sb-copy-full">{{ activeMeta.narrative }}</div>
+    </div>
+    <!-- 克隆声音播放条（2026-11-30 用户裁决：声音是脚本级数据，紧贴脚本基本信息行；
+         随标签切换；与基本信息同层，不受分镜卡收起控制） -->
+    <div v-if="!sidePanel && activeMeta?.voiceWav" class="sb-voice-row">
+      <span class="sb-voice-lbl">克隆声音</span>
+      <audio
+        :key="activeMeta.voiceWav"
+        class="sb-voice-audio"
+        controls
+        preload="auto"
+        :src="toFileUrl(activeMeta.voiceWav)"
+        :title="`分镜「${activeMeta.name}」克隆声音（${activeMeta.voiceDurSec > 0 ? fmtDur(activeMeta.voiceDurSec) : '时长未知'}）`"
+      />
+      <span class="sb-voice-dur" :class="{ none: !activeMeta.voiceDurSec }">{{ activeMeta.voiceDurSec > 0 ? fmtDur(activeMeta.voiceDurSec) : '--:--' }}</span>
     </div>
     <div v-if="mode !== 'edit' && MODE_STATUS[mode]" class="sb-info sb-status-line">{{ MODE_STATUS[mode] }}</div>
     <div v-if="shotMatMsg" class="sb-info" :class="shotGenAnyActive ? '' : 'sb-stale'">{{ shotGenAnyActive ? '生成中… ' : '' }}{{ shotMatMsg }}</div>
-    <template v-if="!storyboards.length || storyboardShotsExpanded">
+    <template v-if="!tabsOnly && (!storyboards.length || storyboardShotsExpanded)">
     <template v-if="copyShots.length">
       <!-- 2026-11-26 用户裁决：分镜卡列表默认显示约 6 个分镜，更多的列表内滚动——
            页面不再被整条拉长（来回刷新要移动的太多了）。「＋ 添加镜头」在列表外仍常驻 -->
@@ -457,24 +533,11 @@ const EMPTY_HINT: Record<string, string> = {
       <!-- 2026-11-05 用户裁决：进入模块不激活任何分镜（文案框默认空）——有分镜未激活时提示点标签 -->
       <template v-if="storyboards.length && !activeStoryboardId">已加载 {{ storyboards.length }} 个分镜脚本，点击上方标签查看或编辑</template>
       <!-- 2026-11-05 用户裁决：多稿装载态（仅文案 tab）提示批量补全入口 -->
-      <template v-else-if="editable && pendingCopyCount">已装载 {{ pendingCopyCount }} 份文案（每份一个标签）：点击「✨ AI 生成分镜脚本」将为每份文案各生成一套分镜</template>
-      <template v-else>{{ EMPTY_HINT[mode] }}</template>
+      <template v-else-if="editable && pendingCopyCount && !tabsOnly">已装载 {{ pendingCopyCount }} 份文案（每份一个标签）：点击「✨ AI 生成分镜脚本」将为每份文案各生成一套分镜</template>
+      <template v-else>{{ tabsOnly ? TABS_ONLY_EMPTY_HINT : EMPTY_HINT[mode] }}</template>
     </div>
     </template><!-- /分镜脚本卡（收起/展开） -->
 
-    <!-- 2026-11-05 用户裁定：AI 生成分镜脚本按钮移到分镜区底部（红框位），全宽；
-         2026-11-27 用户裁决：按钮前加画幅比例选择（用比例不用分辨率，口径同运营
-         分镜 RATIO_OPTIONS）——画面描述与后续素材生成都按此画幅，生成时写入脚本
-         layout 锁定（基本信息行只读回显） -->
-    <div v-if="mode === 'edit'" class="row sb-actions">
-      <label class="sb-gen-aspect" title="本次 AI 生成分镜脚本的画幅比例：画面描述按此生成，写入脚本后贯穿各步（基本信息行只读回显）">
-        <span class="sb-gen-aspect-lbl">画幅比例:</span>
-        <select v-model="genAspect" class="input w150" :disabled="storyboardBusy">
-          <option v-for="r in GEN_ASPECT_OPTIONS" :key="r" :value="r">{{ r }}（{{ ratioToOrient(r) }}）</option>
-        </select>
-      </label>
-      <TButton class="sb-gen-btn" label="✨ AI 生成分镜脚本" :loading="storyboardBusy" @click="genStoryboard(GEN_RATIO_LAYOUT[genAspect])" />
-    </div>
       </div><!-- /sb-col-main 脚本内容 -->
 
       <!-- 右栏（2026-11-26 用户裁决）：口播文案及声音 / 视频素材：A-Roll 两组组件内
@@ -533,6 +596,29 @@ const EMPTY_HINT: Record<string, string> = {
         </div>
       </div>
     </div></teleport>
+
+    <!-- 生成脚本选择弹窗（2026-11-30 用户裁决：生成分镜前先选脚本——上一步可能有多个脚本；
+         缺省勾当前脚本，可多选=每份各生成一套分镜） -->
+    <div v-if="genPickDlg.show" class="modal-mask" @click.self="genPickDlg.show = false">
+      <div class="modal gen-pick-modal">
+        <span class="modal-title">选择要生成分镜的脚本</span>
+        <span class="hint">勾选要生成分镜的脚本（缺省勾选当前脚本）；每份脚本按自己的已克隆声音时长各生成一套分镜，已有分镜的脚本会就地重新生成。</span>
+        <div class="gen-pick-list">
+          <label v-for="t in copyTabs" :key="t.id" class="gen-pick-row">
+            <input v-model="genPickDlg.checked[t.id]" type="checkbox" />
+            <span class="gen-pick-name" :title="t.name">{{ t.name }}</span>
+            <span class="gen-pick-info">{{ t.narrative.length }} 字<template v-if="t.shots.length"> · 已有分镜</template><template v-if="t.id === activeStoryboardId"> · 当前</template><template v-if="!String(t.voiceWav || '').trim() || !(Number(t.voiceDurSec) > 0)"> · <span class="gen-pick-warn">缺声音</span></template></span>
+          </label>
+        </div>
+        <div class="row between gen-pick-actions">
+          <span class="muted">已选 {{ genCheckedIds.length }}/{{ copyTabs.length }} 个脚本</span>
+          <div class="row">
+            <TButton label="取消" plain @click="genPickDlg.show = false" />
+            <TButton label="开始生成" :loading="storyboardBusy" :disabled="!genCheckedIds.length" @click="confirmGenPick" />
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 <style scoped>
@@ -549,6 +635,29 @@ const EMPTY_HINT: Record<string, string> = {
 .sb-side-title { font-size: 13px; font-weight: 600; color: var(--foreground); }
 .sb-info { font-size: 12px; color: var(--muted-foreground); }
 .sb-actions { display: flex; align-items: center; gap: var(--space-3, 12px); }
+/* 声音门控提示（2026-11-29 用户裁决：先生成声音克隆再生成分镜） */
+.sb-voice-gate { font-size: 11px; color: var(--warning, #d97706); line-height: 1.5; }
+/* 第②④步折叠文案块（2026-11-30） */
+.sb-copy-full { white-space: pre-wrap; font-size: 12px; line-height: 1.6; color: var(--foreground); max-height: 260px; overflow-y: auto; padding: 6px 8px; background: var(--surface-container); border-radius: var(--radius-md, 6px); }
+.sb-copy-fold { display: flex; flex-direction: column; gap: 6px; }
+.sb-copy-fold-head { gap: var(--space-3, 12px); }
+/* 生成脚本选择弹窗（2026-11-30） */
+.modal-mask { position: fixed; inset: 0; z-index: 1002; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.7); }
+.modal { display: flex; flex-direction: column; gap: 12px; width: 440px; max-width: 90vw; max-height: 80vh; padding: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.modal-title { font-size: 15px; font-weight: 600; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.hint { color: var(--muted-foreground); font-size: 12px; }
+.muted { color: var(--muted-foreground); font-size: 12px; }
+.row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.row.between { justify-content: space-between; }
+.gen-pick-modal { width: 480px; }
+.gen-pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; padding: 6px 8px; background: var(--surface-container); border-radius: var(--radius-md, 6px); }
+.gen-pick-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--foreground); cursor: pointer; min-width: 0; padding: 4px; border-radius: 4px; }
+.gen-pick-row:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.gen-pick-name { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.gen-pick-info { flex: 1 1 auto; min-width: 0; text-align: right; color: var(--muted-foreground); font-size: 11px; }
+.gen-pick-warn { color: var(--warning, #d97706); }
+.gen-pick-actions { margin-top: 4px; }
 /* 画幅比例在 AI 生成按钮前（2026-11-27 用户裁决）；按钮仍占余宽 */
 .sb-gen-aspect { display: flex; align-items: center; gap: 6px; flex: none; }
 .sb-gen-aspect-lbl { font-size: 12px; color: var(--foreground); white-space: nowrap; }

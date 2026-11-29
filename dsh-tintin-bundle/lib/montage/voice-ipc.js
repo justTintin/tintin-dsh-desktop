@@ -370,8 +370,10 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const res = await httpRequest('POST', apiUrl, { body: payload, timeout: 180000 })
-        // httpRequest 非 2xx 会 reject（err.status/err.response），2xx 返回 {data,status,raw}
-        return res.raw || Buffer.from(JSON.stringify(res.data ?? ''))
+        // httpRequest 非 2xx 会 reject（err.status/err.response），2xx 返回 {data,status,raw,headers}
+        // 2026-11-29 服务端 script_id 绑定：二进制响应把 audio_id 放在 X-Audio-Id 头里
+        // → 这里把 headers 一并带回，由调用方取 audioId/绑定失败原因
+        return { buf: res.raw || Buffer.from(JSON.stringify(res.data ?? '')), headers: res.headers || {} }
       } catch (err) {
         const status = err && err.status
         // 瞬态口径扩展（2026-11-29）：连接类错误（含响应体未收全的 Request timeout）一律重试；
@@ -451,7 +453,20 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
     emit?.({ stage: '正在合成语音...' })
     let content
     let segTiming = null
-    if ((extra && (extra.engine === 'qwen3' || extra.engine === 'voxcpm')) && segs.length > 1 && mergedText.length > 120) {
+    /** script_id 绑定回执（2026-11-29）：audio_id 取自 X-Audio-Id 头；绑定失败带 audio_bind_error */
+    let audioId = 0
+    let audioBindError = ''
+    const readBind = (headers) => {
+      const h = headers || {}
+      const id = Number(h['x-audio-id'] ?? h['X-Audio-Id']) || 0
+      if (id > 0) audioId = id
+      const be = h['x-audio-bind-error'] ?? h['X-Audio-Bind-Error']
+      if (be) audioBindError = String(be)
+    }
+    // 带 script_id 时不走客户端分句拼接：服务端已能按预算切分并返回整条音频，
+    // 客户端逐句请求会各自入库/绑定脚本（脚本 voice_audio_id 只会被最后一段覆盖）
+    const scriptBound = !!(extra && String(extra.script_id || '').trim())
+    if (!scriptBound && (extra && (extra.engine === 'qwen3' || extra.engine === 'voxcpm')) && segs.length > 1 && mergedText.length > 120) {
       // 2026-09-21 文案混剪长文案（用户裁决「先文案→再声音→再按文案剪辑」）：qwen3 整段
       //   单次请求有输入长度上限 → 按句拆成多次请求、帧级拼接（句间静音=「句间停顿」设置；
       //   分段实测时长攒 timing）。target_duration 不随分句下发（长文案以声音自然时长为准，
@@ -462,7 +477,9 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
       let cursor = 0
       for (let i = 0; i < segs.length; i++) {
         emit?.({ stage: `正在合成语音（第 ${i + 1}/${segs.length} 句）...` })
-        const buf = L.repairWavBytes(await postTts(apiUrl, segs[i], refAudioB64, extra, 0))
+        const r = await postTts(apiUrl, segs[i], refAudioB64, extra, 0)
+        const buf = L.repairWavBytes(r.buf)
+        readBind(r.headers)
         const d = L.wavBytesDuration(buf)
         segTiming.push({ text: segs[i], start: Math.round(cursor * 1000) / 1000, end: Math.round((cursor + d) * 1000) / 1000 })
         cursor += d + gapSec
@@ -470,7 +487,9 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
       }
       content = L.concatWavBuffers(bufs, gapSec)
     } else {
-      content = L.repairWavBytes(await postTts(apiUrl, mergedText, refAudioB64, extra, targetDuration))
+      const r = await postTts(apiUrl, mergedText, refAudioB64, extra, targetDuration)
+      readBind(r.headers)
+      content = L.repairWavBytes(r.buf)
     }
     fs.writeFileSync(outWavPath, content)
     try {
@@ -505,6 +524,8 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
         if (aligned) writeTimingSidecar(outWavPath, aligned)
       } catch (_) { /* 对齐失败保留估算 timing */ }
     } catch (_) { /* 写时间轴失败不阻断（原版 OSError 兜底） */ }
+    // 2026-11-29 script_id 绑定回执：audio_id（服务端入库 id）/ 绑定失败原文，供渲染层回写与提示
+    return { audioId, audioBindError }
   }
 
   /** whisperx 字级对齐（2026-09-19 用户方案；2026-09-20 用户裁决：调用点=克隆完成
@@ -641,6 +662,10 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
 
       const results = {}
       const durations = {} // videoPath → 克隆音频时长（原版 voice_audio_durations 口径）
+      // 2026-11-29 script_id 绑定回执：audioIds=服务端入库音频库 id（脚本已回写 voice_audio_id）；
+      // bindErrors=入库/绑定失败原文（服务端约定：声音照常返回，失败可见不静默）
+      const audioIds = {}
+      const bindErrors = {}
       const failures = []
       const total = tasks.length
       let stopped = false
@@ -660,7 +685,14 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
           emitRow(t.rowIdx, 50)
           // 2026-09-20 用户裁决：目标时长=各行视频时长（以声音对齐），随 TTS 请求下发
           const rowVideoDur = t.videoPath && fs.existsSync(t.videoPath) ? getMediaDuration(t.videoPath) : 0
-          await synthesizeItem(text, refAudioB64, t.outWavPath, apiUrl, (msg) => emitRow(t.rowIdx, 50, msg.stage), ttsExtra, pauseMs, rowVideoDur > 0 ? rowVideoDur : 0)
+          // 2026-11-29 用户裁决：脚本标签克隆时随请求携带 script_id——服务端据它把音频入库并回写
+          // 脚本 voice_audio_id/voice_dur_sec（不再需要客户端 /audio/library/upload 手工绑定）。
+          // 逐条取脚本 id（同一批次可能克隆多个脚本）；空=不绑定，保持旧行为
+          const taskScriptId = String(t.scriptId || '').trim()
+          const taskExtra = taskScriptId ? { ...ttsExtra, script_id: taskScriptId } : ttsExtra
+          const bind = await synthesizeItem(text, refAudioB64, t.outWavPath, apiUrl, (msg) => emitRow(t.rowIdx, 50, msg.stage), taskExtra, pauseMs, rowVideoDur > 0 ? rowVideoDur : 0)
+          if (bind && Number(bind.audioId) > 0) audioIds[t.videoPath] = Number(bind.audioId)
+          if (bind && bind.audioBindError) bindErrors[t.videoPath] = String(bind.audioBindError)
           emitRow(t.rowIdx, 90)
 
           // 2026-09-20 用户裁决：取得声音后不做变速/补静音——配音原样落盘，
@@ -678,7 +710,7 @@ function createMontageVoiceApi({ httpRequest, isExpectedOfflineError, getServerU
         }
         await sleep(300)
       }
-      return { results, durations, failures }
+      return { results, durations, failures, audioIds, bindErrors }
     } catch (err) {
       return { error: err.message }
     }

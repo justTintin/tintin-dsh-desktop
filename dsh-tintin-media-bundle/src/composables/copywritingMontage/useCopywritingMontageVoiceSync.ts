@@ -22,28 +22,9 @@ export interface VoiceSyncTab {
   voiceAudioId: string
 }
 
-/** 上传单个 tab 的克隆产物到服务端音频库，成功回写 tab.voiceAudioId。
- *  best-effort：失败仅打点不抛出——脚本仍同步，只是该 tab 无口播引用，
- *  重新批量克隆即可重建（旧库条目自然遗留，tags 带 scriptId 可溯源）。
- *  wavPath（2026-11-29）：按调用方定格的产物路径上传（缺省=tab 当前口播）；回写前同值
- *  校验——克隆收尾上传已转后台（useCopywritingMontageStep3Voice.uploadClonedVoicesThenSync），
- *  上传期间 tab 可能已重新克隆换产物，旧产物的库 id 不得挂到新口播上。 */
-export async function uploadTabVoiceWav(tab: VoiceSyncTab, wavPath: string = tab.voiceWav): Promise<void> {
-  if (!wavPath) return
-  try {
-    const up = unwrapIpc<Record<string, unknown>>(
-      await window.tintin.server.audioLibraryUpload({
-        filePath: wavPath,
-        category: '口播',
-        tags: tab.scriptId ? `文案智剪 script_${tab.scriptId}` : '文案智剪',
-      }),
-      '口播音频上传')
-    const id = Number(up.id)
-    if (Number.isInteger(id) && id > 0 && tab.voiceWav === wavPath) tab.voiceAudioId = String(id)
-  } catch (e) {
-    clientError('copywriting-montage', '口播音频上传失败', errText(e))
-  }
-}
+// 2026-11-29 用户裁决（服务端 TTS 新增 script_id 绑定）：克隆时随 /indextts/tts 传 script_id，
+// 服务端自动入库并回写脚本 voice_audio_id —— 客户端不再需要 POST /audio/library/upload 手工绑定，
+// 原 uploadTabVoiceWav 随之删除（audio_id 取自响应 X-Audio-Id 头，见 Step3Voice 克隆收尾）。
 
 export interface VoiceRestoreDeps {
   ensureServerUrl: () => Promise<string>

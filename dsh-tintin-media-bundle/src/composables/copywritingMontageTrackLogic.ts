@@ -47,3 +47,47 @@ export function markedShotIdxs(shots: Array<Pick<StoryboardShot, 'markAI' | 'slo
     .filter(({ s }) => s.markAI && !slotOf(s, 'gen'))
     .map(({ i }) => i)
 }
+
+// ── A-Roll 整体轨补位（2026-11-29 用户裁决「已经生成 A-roll 的情况下可以生成剪辑方案」）──
+// A-Roll 自 2026-11-28 起是 tab 级整体轨（停顿段制），不参与逐镜 resolveShotTrack；
+// 因此「每镜至少一条轨道」的预检会在 A-Roll 已生成时仍拦下缺 B-roll 的分镜。
+// 口径：有 A-Roll 整体轨 → 允许出方案，缺 B-roll 的镜用 A-Roll 在该镜时间窗内的片段补位。
+
+/** A-Roll 整体轨是否可用（整条 local 或任一段有本地产物） */
+export function arollBaseAvailable(track: { local?: unknown; segments?: unknown } | null | undefined): boolean {
+  if (String(track?.local ?? '').trim()) return true
+  const segs = Array.isArray(track?.segments) ? track!.segments! : []
+  return segs.some((s) => String((s as { local?: unknown })?.local ?? '').trim())
+}
+
+/** A-Roll 片段（源裁剪口径） */
+export interface ArollPiece { local: string; startSec: number; endSec: number }
+
+/** 取 A-Roll 在 [startSec,endSec]（口播时间轴，秒）内的片段：
+ *  · 有分段产物 → 逐段求交集，返回每段文件内的裁剪区间（一段可能被切到多镜，故按交集）
+ *  · 只有整条产物 → 单个片段，裁剪区间即该时间窗
+ *  无可用产物/窗口非法 → 空数组（调用方据此显式报缺）。纯函数。 */
+export function arollClipPieces(
+  track: { local?: unknown; segments?: unknown } | null | undefined,
+  startSec: number,
+  endSec: number,
+): ArollPiece[] {
+  const from = Math.max(0, Number(startSec) || 0)
+  const to = Math.max(from, Number(endSec) || 0)
+  if (to - from <= 0) return []
+  const segs = (Array.isArray(track?.segments) ? track!.segments! : []) as Array<{ local?: unknown; startSec?: unknown; endSec?: unknown }>
+  const valid = segs.filter((s) => String(s?.local ?? '').trim() && Number(s?.endSec) > Number(s?.startSec))
+  if (valid.length) {
+    const out: ArollPiece[] = []
+    for (const s of valid) {
+      const segStart = Number(s.startSec) || 0
+      const segEnd = Number(s.endSec) || 0
+      const a = Math.max(from, segStart)
+      const b = Math.min(to, segEnd)
+      if (b - a > 0.01) out.push({ local: String(s.local), startSec: Math.round((a - segStart) * 1000) / 1000, endSec: Math.round((b - segStart) * 1000) / 1000 })
+    }
+    if (out.length) return out
+  }
+  const whole = String(track?.local ?? '').trim()
+  return whole ? [{ local: whole, startSec: Math.round(from * 1000) / 1000, endSec: Math.round(to * 1000) / 1000 }] : []
+}
