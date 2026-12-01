@@ -174,7 +174,9 @@ export function useServerTask(opts: UseServerTaskOptions) {
         // 旧代码只读后者致真实原因被「处理失败」吞掉，如「模型资源不可用: vsr」）
         failWith(data.error_message || data.error || '处理失败')
         return
-      } else if (st === 'cancelled') {
+      } else if (data.status === 'cancelled') {
+        // 原始 status 比对：TaskStatus 映射类型不含 cancelled（mapTaskStatus 归入 failed），
+        // 旧比较恒假会把已取消任务当 queued/processing 无限续轮（2026-12-01 类型门暴露）
         failWith('已被用户终止。')
         return
       }

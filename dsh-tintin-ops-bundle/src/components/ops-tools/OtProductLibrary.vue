@@ -10,7 +10,7 @@
 // opsProductLibraryLogic（纯函数，有单测）；本组件只绘制 + 事件转发。
 // ═══════════════════════════════════════════════════════════════
 
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   BASIC_FIELDS,
   PRODUCT_FIELDS,
@@ -20,6 +20,7 @@ import {
 } from '@/composables/opsProductLibraryLogic'
 import { useOpsProductLibrary } from '@/composables/useOpsProductLibrary'
 import { TOOL_TAB_CTX, NOOP_TOOL_TAB_CTX, useToolTabBusy } from '@/composables/useToolTabs'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 import { loadTabSession, saveTabSession } from '@/composables/tabSessionState'
 import OtCopywritingPanel from './OtCopywritingPanel.vue'
 import OtPickMaterialDialog from './OtPickMaterialDialog.vue'
@@ -177,6 +178,13 @@ useToolTabBusy(() => {
   return false
 })
 
+/** 服务端基址（六视图 URL/槽位绑定/模板下载用）；服务设置保存后重新取回（2026-12-01） */
+function refreshServerUrl(): void {
+  void (window as unknown as { tintin?: { env?: { serverPing?: () => Promise<{ url?: unknown }> } } })
+    .tintin?.env?.serverPing?.().then((p) => { serverUrl.value = String(p?.url || '') }).catch(() => { serverUrl.value = '' })
+}
+onBeforeUnmount(onServerBaseInvalidated(refreshServerUrl))
+
 onMounted(() => {
   // LRU discard 重建恢复：先回放快照（关键字→loadTree 用它，搜索结果与丢失前
   // 一致；表单=本地未保存修改优先于服务端详情），六视图再从服务端回读。
@@ -190,8 +198,7 @@ onMounted(() => {
     if (saved.editingId) void P.loadSixViews(saved.editingId)
   }
   void P.loadTree()
-  void (window as unknown as { tintin?: { env?: { serverPing?: () => Promise<{ url?: unknown }> } } })
-    .tintin?.env?.serverPing?.().then((p) => { serverUrl.value = String(p?.url || '') }).catch(() => { serverUrl.value = '' })
+  refreshServerUrl()
 })
 
 /** 删除确认（对齐原 QMessageBox.question 默认 No） */

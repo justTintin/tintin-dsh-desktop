@@ -12,7 +12,8 @@
 // 非空=固定用配置地址（kb 挪端口/部署其它机器场景），空=回落上述自动推导。
 // 分层（IRON-06）：本组件只编排取址 + 绘制 iframe，无业务逻辑。
 // ═══════════════════════════════════════════════════════════════
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 
 const loading = ref(true)
 const error = ref('')
@@ -65,6 +66,8 @@ async function loadKbUrl(): Promise<void> {
 }
 
 onMounted(() => { void loadKbUrl() })
+// 服务设置/问答地址保存后广播失效（2026-12-01）：已挂载页签按新地址重载
+onBeforeUnmount(onServerBaseInvalidated(() => { void loadKbUrl() }))
 </script>
 
 <template>

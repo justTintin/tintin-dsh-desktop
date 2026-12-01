@@ -3,10 +3,13 @@
      <surface>.serverUrl（window.tintin.config，经本包构建期分面重写自动携带本面调用面），
      空=清空、回落全局 server.url；仅改本面。
      2026-11-25 封面制作整体删除：原「获取 MCP 服务」 discovers 复用封面插件路由
-     /tintin/ipc/cover/*，随封面下线一并移除；MCP 仍在会话创建时按地址自动挂载。 -->
+     /tintin/ipc/cover/*，随封面下线一并移除；MCP 仍在会话创建时按地址自动挂载。
+     2026-12-01 保存成功后 invalidateServerBase 广播：页面内按面缓存的基址立即失效，
+     预览/下载等绝对 URL 下次使用即用新地址（无需重载页面）。 -->
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { globalServerUrl, normalizeServerUrl, surfaceServerUrl } from './serverSettingsLogic'
+import { invalidateServerBase } from '../../utils/serverBaseRefresh'
 
 const props = defineProps<{ visible: boolean; surface: string }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -69,6 +72,8 @@ const save = (): void => {
       }
       url.value = normalized
       messageOk.value = true
+      // 广播：本面各页面缓存的服务端基址立即失效，下次使用重新分面取址（2026-12-01）
+      invalidateServerBase()
       message.value = normalized
         ? '已保存。本面之后的服务端调用即用新地址，正在运行中的任务不变。'
         : '已清空：本面回落全局服务端地址。'

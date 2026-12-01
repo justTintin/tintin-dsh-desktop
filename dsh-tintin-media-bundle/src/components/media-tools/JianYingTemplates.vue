@@ -179,8 +179,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onActivated } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount } from 'vue'
 import { notify } from '@/composables/copywritingMontage/context'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 
 interface Lane {
   lane: string
@@ -407,6 +408,9 @@ async function reload() {
     reloadInFlight = false
   }
 }
+// 服务设置保存地址后广播失效（2026-12-01）：重拉清单（响应随带服务端地址，
+// 模板预览/字体 URL 立即改用新基址）
+onBeforeUnmount(onServerBaseInvalidated(() => { void reload() }))
 // 音频试听（单例 audio，切播即停）
 let audioEl: HTMLAudioElement | null = null
 const playingId = ref('')

@@ -6,20 +6,26 @@
 // url/thumbnail 为相对路径，拼 env serverPing 地址）；纯展示——生成/删除入口
 // 在「产品资料」页六视图卡。
 // ═══════════════════════════════════════════════════════════════
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   productSixViewSlots,
   normalizeProductSixViews,
   productViewLabel,
 } from '@/composables/opsProductLibraryLogic'
 import { clientError } from '@/utils/clientLog'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 import type { PickerItem } from '@/composables/useWorkbenchPickers'
 
 const props = defineProps<{ item: PickerItem | null }>()
 
 const serverUrl = ref('')
-void (window as unknown as { tintin?: { env?: { serverPing?: () => Promise<{ url?: unknown }> } } })
-  .tintin?.env?.serverPing?.().then((p) => { serverUrl.value = String(p?.url || '') }).catch(() => { serverUrl.value = '' })
+function refreshServerUrl(): void {
+  void (window as unknown as { tintin?: { env?: { serverPing?: () => Promise<{ url?: unknown }> } } })
+    .tintin?.env?.serverPing?.().then((p) => { serverUrl.value = String(p?.url || '') }).catch(() => { serverUrl.value = '' })
+}
+refreshServerUrl()
+// 服务设置保存地址后广播失效（2026-12-01）：六视图 url 基址随即按新地址取回
+onBeforeUnmount(onServerBaseInvalidated(refreshServerUrl))
 
 const loading = ref(false)
 const error = ref('')

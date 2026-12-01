@@ -7,9 +7,10 @@
 // 数据面复用 fetchMaterialGrid（useWorkbenchPickers）/materialGridKey
 // （materialLibraryLogic）；缩略图=GET /material/thumbnail?material_id=。
 // ═══════════════════════════════════════════════════════════════
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import TButton from '@/components/common/TButton.vue'
 import { useHostDark } from '@/composables/hostTheme'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 
 // 弹窗 teleport 到 body（App 根外），暗色类必须显式绑定（2026-11-05 白弹窗同款裁决）
 const isDark = useHostDark()
@@ -35,6 +36,8 @@ const emit = defineEmits<{
 
 /** 服务端地址（同 MaterialLibrary 口径：env serverPing 单一来源；预览环境为空串） */
 const serverUrl = ref('')
+// 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 resolveServerUrl 重新分面取址
+onBeforeUnmount(onServerBaseInvalidated(() => { serverUrl.value = '' }))
 async function resolveServerUrl(): Promise<void> {
   if (serverUrl.value) return
   try {

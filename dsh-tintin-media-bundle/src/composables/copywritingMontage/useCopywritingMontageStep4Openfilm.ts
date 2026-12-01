@@ -28,7 +28,8 @@ export interface OfPluginState {
 
 export interface CopywritingStep4OpenfilmDeps {
   assemblePlans: Ref<PrecomposePlan[]>
-  getTabById: (id: string) => { voiceWav?: string; narrative?: string } | undefined
+  /** 方案页签查询；Tab 不含该 id 时返回 null/undefined（调用方按 falsy 跳过） */
+  getTabById: (id: string) => { voiceWav?: string; narrative?: string } | null | undefined
   toAbsolute: (url: string) => string
   readCacheDir: () => Promise<string>
   joinPath: (...parts: string[]) => string

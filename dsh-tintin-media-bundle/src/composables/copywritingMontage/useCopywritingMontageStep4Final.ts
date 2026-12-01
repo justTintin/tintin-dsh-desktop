@@ -1291,7 +1291,7 @@ async function exportAllToJianyingDraft(): Promise<void> {
   }
 
   const { ofBusy, ofStage, ofProject, ofProgress, ofChecks, exportToEditingProject, openEditingProject, filmPlugin, ofRendered, ofRendering, renderExportedProject } =
-    useCopywritingMontageStep4Openfilm({ assemblePlans, getTabById, toAbsolute, readCacheDir, bgmPath, bgmVolume, exportDoneMsg, getVoiceSrt: ensureProcessedSrt })
+    useCopywritingMontageStep4Openfilm({ assemblePlans, getTabById, toAbsolute, readCacheDir, joinPath, pathBasename, notify, bgmPath, bgmVolume, exportDoneMsg, getVoiceSrt: ensureProcessedSrt })
   return {
     ofBusy, ofStage, ofProject, ofProgress, ofChecks, exportToEditingProject, openEditingProject, filmPlugin, ofRendered, ofRendering, renderExportedProject,
     bgmPath, bgmName, bgmVolume, rowBgm, finalMode, exportBusy, exportProgress, exportStage,

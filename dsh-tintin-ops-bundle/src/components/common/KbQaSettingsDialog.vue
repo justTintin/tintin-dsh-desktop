@@ -5,11 +5,13 @@ KbQaSettingsDialog — 智能问答系统地址设置弹窗（2026-11-15 用户�
 ops.serverUrl 同库同法）；空=清空、回落自动推导（主服务 /system/kb/status 的
 port+主机拼页，见 OtKbQaPanel）；非空必须 http(s)://… 整体 URL（normalizeServerUrl
 同款校验）。弹窗形态=TDialog 复用（OtPickMaterialDialog 同款 80vw 骨架的最小变体）。
+2026-12-01 保存成功后 invalidateServerBase 广播：已挂载的智能问答页签立即按新地址重载。
 -->
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import TDialog from './TDialog.vue'
 import { normalizeServerUrl } from './serverSettingsLogic'
+import { invalidateServerBase } from '../../utils/serverBaseRefresh'
 
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -51,6 +53,8 @@ const save = (): void => {
     ?.merge?.({ ops: { kbQaUrl: cleaned } })
     .then(() => {
       messageOk.value = true
+      // 广播：已挂载的智能问答页签（OtKbQaPanel）按新地址重载（2026-12-01）
+      invalidateServerBase()
       message.value = cleaned
         ? '已保存。下次打开「智能问答系统」即用此地址（已打开的页签重开生效）。'
         : '已清空。下次打开将回落自动推导（主服务 /system/kb/status）。'

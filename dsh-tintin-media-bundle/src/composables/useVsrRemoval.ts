@@ -11,11 +11,12 @@
 // 组件层只做绘制与事件转发（IRON-06 分层）。
 // ═══════════════════════════════════════════════════════════════
 
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onScopeDispose } from 'vue'
 import { useServerTask } from './useServerTask'
 import { readCacheDir } from './useSettingsConfig'
 import { joinDefaultPath } from './settingsIntegrationLogic'
 import { clientError } from '../utils/clientLog'
+import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
 
 function notify(title: string, body: string): void {
   try { window.tintin?.shell?.showNotification?.(title, body) } catch (_) {}
@@ -77,6 +78,8 @@ export function useVsrRemoval() {
 
   // ── 服务端地址（结果相对路径拼绝对 URL 供展示/下载/复制；对齐 useAudioGen 口径）──
   const serverUrl = ref('')
+  // 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureServerUrl 重新分面取址
+  onScopeDispose(onServerBaseInvalidated(() => { serverUrl.value = '' }), true)
   async function ensureServerUrl(): Promise<string> {
     if (serverUrl.value) return serverUrl.value
     try {

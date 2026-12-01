@@ -221,7 +221,7 @@ watch(() => String(imitateMeta.value.reference_mode ?? ''), (mode) => {
 })
 const productImages = computed<string[]>(() => { const a = imitateMeta.value.product_images; return Array.isArray(a) ? a.map(String).filter(Boolean) : [] })
 /** 换物左栏参考=原片（meta.imitate.source_material_id；片段化由子组件按 gen 源窗 #t= 截取） */
-const sourceClipVideoUrl = computed(() => { const mid = imitateMeta.value.source_material_id; return mid ? buildMediaServeUrl(ivServerUrl.value, mid) : '' })
+const sourceClipVideoUrl = computed(() => { const mid = imitateMeta.value.source_material_id; return mid ? buildMediaServeUrl(ivServerUrl.value, String(mid)) : '' })
 const productImageIds = computed<string[]>(() => { const a = imitateMeta.value.product_image_ids; return Array.isArray(a) ? a.map(String).filter(Boolean) : [] })
 /** 产品六视图→产品图（槽位化=产品资料同款；顶部视图必填；直传 meta 随脚本保存） */
 async function populateFromProductSixViews(itemId: string): Promise<void> {
@@ -537,7 +537,7 @@ async function generateVoiceAudio(): Promise<void> {
     const res = await window.tintin.server.voiceCloneBatch({
       tasks: [{ rowIdx: 0, text, videoPath: key, outWavPath }],
       refAudioPath: '',
-      apiUrl: toAbsolute(API_PATHS.tts),
+      // 不传 apiUrl（2026-12-01）：宿主按 x-tintin-scope 分面解析 TTS 地址
       speedMin: 0.9,
       speedMax: 1.2,
       sampleId: Number(selectedSampleKey.value) || 0,

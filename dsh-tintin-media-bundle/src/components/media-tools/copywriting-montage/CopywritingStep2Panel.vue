@@ -18,6 +18,7 @@ import { parseScriptDetail } from '@/composables/opsStoryboardLogic'
 import { resolveShotTrack } from '@/composables/copywritingMontageTrackLogic'
 import { copyPreviewText, SHOT_TYPE_COLORS, SHOT_TYPE_LABELS, buildAssignPool } from '@/composables/copywritingMontageLogic'
 import { buildAssignCandidateSet, buildAssignMatchPrompt, parseAssignMatchResponse, mergeTabAssignment, planShotGroup, prefilterShotCandidates, topUpClipGroups } from '@/composables/copywritingMontageAssignLogic'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 import { fetchMaterialGrid, fetchMaterialDistinct, type PickerItem } from '@/composables/useWorkbenchPickers'
 import { storyboardShotsExpanded } from '@/composables/storyboardShotsState'
 
@@ -77,6 +78,8 @@ const sourceTab = ref('本地上传')
 //  clipUrl=/material/serve（预览/按需下载）──
 const LIB_PAGE_SIZE = 30
 const libServerUrl = ref('')
+// 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureLibServerUrl 重新分面取址
+onUnmounted(onServerBaseInvalidated(() => { libServerUrl.value = '' }))
 async function ensureLibServerUrl(): Promise<void> {
   if (libServerUrl.value) return
   try { libServerUrl.value = String((await (window as any).tintin?.env?.serverPing?.())?.url || '') } catch (_) {}

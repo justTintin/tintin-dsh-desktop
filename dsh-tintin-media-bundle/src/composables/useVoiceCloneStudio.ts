@@ -13,7 +13,7 @@
 // （text）、调整参数（engine/ duration_factor/emo 等）；响度治理归服务端。
 // ═══════════════════════════════════════════════════════════════
 
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, onScopeDispose } from 'vue'
 import {
   PUNCTUATION_SYSTEM_PROMPT,
   extractLlmContent,
@@ -23,6 +23,7 @@ import { useServerTask } from './useServerTask'
 import { readCacheDir } from './useSettingsConfig'
 import { clientError, clientInfo } from '../utils/clientLog'
 import { errText } from './copywritingMontage/context'
+import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
 
 /**
  * 声音克隆文件命名规范（对齐原客户端 voice_clone_page.py _get_named_filename）
@@ -245,6 +246,8 @@ export function useVoiceCloneStudio() {
   const samplePreviewUrl = ref('')
   const samplePreviewLoading = ref(false)
   const serverUrl = ref('')
+  // 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureServerUrl 重新分面取址
+  onScopeDispose(onServerBaseInvalidated(() => { serverUrl.value = '' }), true)
 
   /** 服务端地址（单一地址源 getServerUrl，经 env:serverPing 取回；useVideoMontage 同款） */
   async function ensureServerUrl(): Promise<string> {

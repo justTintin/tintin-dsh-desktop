@@ -406,7 +406,7 @@ export function useCopywritingMontage() {
   const {
     voiceDirInput, selectedVoiceFiles, voicesDir, voiceRows,
     refSamples, selectedRefSample, refAudioPath, refAudioLabel, refPreviewUrl, refText,
-    ttsApiUrl, ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
+    ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
     // Qwen3-TTS 专属（2026-09-20 用户裁决）
     qwen3Speaker, qwen3Instruct, qwen3Voices, qwen3VoicesLoading, loadQwen3Voices,
     addSubtitles, subtitleFont, fontOptions, fontsLoading,
@@ -425,7 +425,7 @@ export function useCopywritingMontage() {
     scriptPickDlg, openScriptPick, refreshScriptOptions, pickDetail, selectScriptOption, applySelectedScript, syncStoryboardsToServer, syncScriptsWithArollPerShot,
     refreshTabNamesFromServer,
     loadLuts, loadCatalogLanes, resolveKeywordHits,
-    currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates, ensureTtsApiUrl,
+    currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates,
     nextVoiceChannel, clearVoiceProgressListener, scanVoiceDir, enterStepVoice,
     loadRefSamples, selectRefAudio, pickNewSampleFile, transcribeNewSample,
     nsFilePath, nsName, nsText, nsError, nsSuccess, nsBusy, nsTranscribing,
@@ -570,7 +570,7 @@ export function useCopywritingMontage() {
     // Step3 口播配音（对照 step3_voice_view.py 逐控件）
     voiceDirInput, voicesDir, voiceRows,
     refSamples, selectedRefSample, refAudioPath, refText, selectRefAudio,
-    ttsApiUrl, ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
+    ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
     qwen3Speaker, qwen3Instruct, qwen3Voices, qwen3VoicesLoading, loadQwen3Voices,
     addSubtitles, subtitleFont, fontOptions, fontsLoading, refreshFonts,
     refreshSubtitleStyles,

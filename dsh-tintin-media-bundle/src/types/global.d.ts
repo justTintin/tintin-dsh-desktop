@@ -239,7 +239,9 @@ declare interface TintinBridgeServer {
     refAudioPath: string
     /** 服务端样本库参考声音（/voice/samples audio_url；主进程下载后转 b64 prompt_audio） */
     refAudioUrl?: string
-    apiUrl: string
+    /** 旧字段（2026-12-01 起客户端不再传）：TTS 绝对地址；缺省=宿主按 x-tintin-scope
+     *  分面解析（保存服务设置后立即生效）。保留可选以兼容旧渲染层。 */
+    apiUrl?: string
     speedMin: number
     speedMax: number
     /** 克隆参数（「设置声音克隆」弹窗配置；durationFactor/emoText/emoAlpha 主进程展开进 /indextts/tts 载荷，

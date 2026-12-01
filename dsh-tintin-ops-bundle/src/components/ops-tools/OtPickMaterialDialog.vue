@@ -20,7 +20,7 @@
 // 选中语义：图视逐项 emit('pick')（容器 addCtxMaterial 入素材池，按
 // material_id 去重）；音频 emit('pick-audio')（容器 addCtxAudio：infoOnly
 // 信息胶囊不入池）。数据获取在 useWorkbenchPickers（组件零 URL 拼装，IRON-06）。
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import TDialog from '@/components/common/TDialog.vue'
 import {
   fetchMaterialGrid,
@@ -33,6 +33,7 @@ import {
   mediaTypeLabel,
   type PickerItem,
 } from '@/composables/opsMaterialPickerData'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 
 const props = defineProps<{
   visible: boolean
@@ -69,6 +70,8 @@ const tab = ref<'image' | 'video' | 'audio'>('image')
 
 /* ── 服务端地址（预览/缩略图/播放条 URL 拼接；经 env:serverPing 取回） ── */
 const serverUrl = ref('')
+// 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureServerUrl 重新分面取址
+onBeforeUnmount(onServerBaseInvalidated(() => { serverUrl.value = '' }))
 async function ensureServerUrl(): Promise<void> {
   if (serverUrl.value) return
   try {

@@ -5,8 +5,9 @@
 // 纯搬迁约定：符号名与行为与原 useCopywritingMontage.ts 逐字一致（IRON-02）；
 // 唯一机械适配：clearBusy 闭包槽改经 setClearBusy 存取（槽语义不变）。
 // ═══════════════════════════════════════════════════════════════
-import { ref } from 'vue'
+import { ref, onScopeDispose } from 'vue'
 import { extractTaskObj, mapTaskStatus, pollPhaseText } from '../copywritingMontageCommonLogic'
+import { onServerBaseInvalidated } from '../../utils/serverBaseRefresh'
 
 export const POLL_INTERVAL_MS = 3000   // 对照原版轮询周期（_query_single_rh_task L656 同口径）
 export const POLL_TIMEOUT_MS = 600_000 // 10 分钟上限
@@ -84,6 +85,9 @@ export interface MontageSharedRuntime {
 export function createMontageSharedRuntime(): MontageSharedRuntime {
   // ── 服务端地址（结果相对路径拼绝对 URL；单一地址源 getServerUrl 经 env:serverPing 取回）──
   const serverUrl = ref('')
+  // 服务设置保存地址后广播失效（2026-12-01）：页面内缓存清零，下次 ensureServerUrl
+  // 重新分面取址（文案智剪各步与仿视频共用本运行时）
+  onScopeDispose(onServerBaseInvalidated(() => { serverUrl.value = '' }), true)
   async function ensureServerUrl(): Promise<string> {
     if (serverUrl.value) return serverUrl.value
     try {

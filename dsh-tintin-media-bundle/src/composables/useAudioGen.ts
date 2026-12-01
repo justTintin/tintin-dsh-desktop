@@ -10,13 +10,14 @@
 //   由主进程 server-proxy.js fixGenUrls 承担（_fix_output_url L159-183）
 // UI 文案铁律：按钮/标签/提示逐字对照原版 view 源码（前导空格为原版 icon 占位，不移植）
 // ═══════════════════════════════════════════════════════════════
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onScopeDispose } from 'vue'
 import type { Ref } from 'vue'
 // 搬运适配（唯一文本改动）：源项目该文件位于 desktop/renderer/src/composables/，
 // 类型在 desktop/types/（../../../types/）；本包类型统一放 src/types/，改走 @ 别名。
 import type { AudioAPI } from '@/types/server-api-audio'
 import { clientError } from '../utils/clientLog'
 import { readCacheDir } from './useSettingsConfig'
+import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
 
 function notify(title: string, body: string): void {
   try { window.tintin?.shell?.showNotification?.(title, body) } catch (_) { /* 预览环境无桥 */ }
@@ -105,6 +106,8 @@ function fmtSec(seconds: unknown): string {
 export function useAudioGen() {
   // ── 服务端地址（结果相对路径拼绝对 URL 供播放）──
   const serverUrl = ref('')
+  // 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureServerUrl 重新分面取址
+  onScopeDispose(onServerBaseInvalidated(() => { serverUrl.value = '' }), true)
   async function ensureServerUrl(): Promise<string> {
     if (serverUrl.value) return serverUrl.value
     try {

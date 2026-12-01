@@ -12,7 +12,7 @@
 // 数据获取复用 useWorkbenchPickers（组件零 URL 拼装，IRON-06）；条目字段
 // 容错/分页/下载文件名等纯逻辑下沉 materialLibraryLogic（铁律 8）。
 // ═══════════════════════════════════════════════════════════════
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AudioGen from './AudioGen.vue'
 import {
   fetchMaterialGrid,
@@ -25,6 +25,7 @@ import {
 } from '@/composables/workbenchChatContext'
 import { mediaTypeLabel } from '@/composables/contextTaskLogic'
 import { clientError } from '@/utils/clientLog'
+import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 import {
   materialGridKey,
   usageCountOf,
@@ -47,6 +48,8 @@ const mType = computed<'image' | 'video'>(() => (tab.value === 'video' ? 'video'
 
 /* ── 服务端地址（缩略图/预览/下载 URL 拼接；经 env:serverPing 取回） ── */
 const serverUrl = ref('')
+// 服务设置保存地址后广播失效（2026-12-01）：清零缓存，下次 ensureServerUrl 重新分面取址
+onBeforeUnmount(onServerBaseInvalidated(() => { serverUrl.value = '' }))
 async function ensureServerUrl(): Promise<string> {
   if (serverUrl.value) return serverUrl.value
   try {

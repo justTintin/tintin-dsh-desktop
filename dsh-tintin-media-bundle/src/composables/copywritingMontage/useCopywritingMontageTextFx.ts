@@ -5,7 +5,7 @@
 // 消费方：本文件内部（useCopywritingMontageStep3Voice）与主文件 Step4 段（startFinalMix/
 //   剪映导出经 step3 解构透传）。
 // ─────────────────────────────────────────────────═
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onScopeDispose } from 'vue'
 import type { Ref } from 'vue'
 import {
   TEXT_KEYWORD_DENSITY_MAX, pickRandomItems,
@@ -15,6 +15,7 @@ import {
 import {
   LLM_KEYWORDS_SYSTEM_PROMPT, matchKeywordHits, parseLlmKeywords,
 } from '../copywritingMontageStep4FxBgmLogic'
+import { onServerBaseInvalidated } from '../../utils/serverBaseRefresh'
 
 export interface CopywritingMontageTextFxContext {
   voiceRows: Ref<VoiceRow[]>
@@ -491,6 +492,11 @@ export function useCopywritingMontageTextFx(ctx: CopywritingMontageTextFxContext
     if (!p || p.startsWith('https://')) return p
     return srvBase.value ? srvBase.value.replace(/\/$/, '') + (p.startsWith('/') ? p : '/' + p) : p
   }
+  // 服务设置保存地址后广播失效（2026-12-01）：基址清零后立即重取，模板预览 URL 随即换基址
+  onScopeDispose(onServerBaseInvalidated(() => {
+    srvBase.value = ''
+    void ensureSrvBase()
+  }), true)
   /** 拉取服务端文字模板库（GET /text_templates/templates，2026-09-10 纠偏；进入 Step4 时调用；空库时下拉仅随机项） */
   async function loadTextTemplates(): Promise<void> {
     if (textTemplatesLoading.value) return

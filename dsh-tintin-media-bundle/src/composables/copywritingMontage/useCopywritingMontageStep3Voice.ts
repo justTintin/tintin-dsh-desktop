@@ -89,7 +89,8 @@ export function useCopywritingMontageStep3Voice(ctx: CopywritingMontageStep3Cont
     scenes } = ctx
 
   // ── Step3 口播配音（对照 step3_voice_view.py 逐控件 + VoiceCloneWorker api 模式 +
-  // VideoDubbingWorker；TTS 直连用户可改 apiUrl，初值跟随 server_url + /indextts/tts；
+  // VideoDubbingWorker；TTS 地址不再由渲染层拼绝对 URL——voice:cloneBatch 不传 apiUrl，
+  // 由宿主按 x-tintin-scope 分面解析（保存服务设置后立即生效，2026-12-01）；
   // 2026-09-05 服务端将删 /voxcpm/*，随声音克隆裁决统一切 IndexTTS）──
   const voiceDirInput = ref('')
   const selectedVoiceFiles = ref<string[]>([])
@@ -105,7 +106,6 @@ export function useCopywritingMontageStep3Voice(ctx: CopywritingMontageStep3Cont
   const refPreviewUrl = ref('')
   const refText = ref('')
   // TTS 参数（L114-175；inference_timesteps/cfg_value 存而不用，原版同口径）
-  const ttsApiUrl = ref('')
   const ttsSteps = ref(10)
   const ttsCfg = ref(2.0)
   const ttsSpeedMin = ref(0.9)
@@ -254,13 +254,6 @@ function clearVoiceProgressListener(): void {
       if (d.stage) statusText.value = d.stage
     }) || null
     return ch
-  }
-
-  /** TTS 地址初值跟随系统设置（原版 ai_config.vox_api_url 同源等价） */
-  async function ensureTtsApiUrl(): Promise<void> {
-    if (ttsApiUrl.value) return
-    const url = await ensureServerUrl()
-    if (url) ttsApiUrl.value = url.replace(/\/$/, '') + '/indextts/tts'
   }
 
   /** 选择视频（原 _select_voice_dir 本地目录选择：2026-09-08 用户裁决口播配音不需要视频输入功能，删除；
@@ -595,7 +588,8 @@ function clearVoiceProgressListener(): void {
       // ref_text，主进程不再重复下载样本音频转 b64（省带宽；0=未选样本 → Base 音色）
       sampleId: Number(selectedRefSample.value?.id || 0),
       refAudioUrl: selectedRefSample.value?.url || '',
-      apiUrl: ttsApiUrl.value,
+      // 不传 apiUrl（2026-12-01）：宿主 voice:cloneBatch 按 x-tintin-scope 分面解析
+      // TTS 地址，保存服务设置后立即生效，也不受页面内基址缓存影响
       speedMin: ttsSpeedMin.value,
       speedMax: ttsSpeedMax.value,
       // 克隆参数（「设置声音克隆」弹窗配置；主进程展开进 /indextts/tts 载荷）
@@ -1154,7 +1148,7 @@ function clearVoiceProgressListener(): void {
       notify('未选择声音样本', '请先选择或上传声音样本 (wav/mp3/m4a)！')
       return
     }
-    await ensureTtsApiUrl()
+    await ensureServerUrl()
     // 落盘：本地缓存 copy-montage/voice/（无视频目录可用；主进程 mkdirSync recursive 建目录）
     const cacheDir = await readCacheDir()
     if (!cacheDir) {
@@ -1273,7 +1267,7 @@ function clearVoiceProgressListener(): void {
   /** 开始批量克隆人声合成（对照 _start_synthesize_voice 弹窗逐字） */
   async function startSynthesizeVoice(): Promise<void> {
     if (voiceBusy.value) return
-    await ensureTtsApiUrl()
+    await ensureServerUrl()
     if (!refAudioPath.value && !selectedRefSample.value?.url) {
       notify('未选择声音样本', '请先选择或上传声音样本 (wav/mp3/m4a)！')
       return
@@ -1593,7 +1587,6 @@ function clearVoiceProgressListener(): void {
       notify('配音文案为空', '该行文案为空，无法生成克隆人声。')
       return
     }
-    await ensureTtsApiUrl()
     await runCloneBatch([index])
   }
 
@@ -1602,7 +1595,7 @@ function clearVoiceProgressListener(): void {
     // Qwen3-TTS 专属（2026-09-20 用户裁决）
     qwen3Speaker, qwen3Instruct, qwen3Voices, qwen3VoicesLoading, loadQwen3Voices,
     refSamples, selectedRefSample, refAudioPath, refAudioLabel, refPreviewUrl, refText,
-    ttsApiUrl, ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
+    ttsSteps, ttsCfg, ttsSpeedMin, ttsSpeedMax,
     addSubtitles, subtitleFont, fontOptions, fontsLoading,
     fancyEnabled, fancyStyle, subtitleStyleKey, subtitleStylePresets, subtitleAnimKey,
     subtitleFontSize, fancyPosition, subtitleBgOpacity, fancyTemplateId, fancyTemplates,
@@ -1614,7 +1607,7 @@ function clearVoiceProgressListener(): void {
     ttsEngine, ttsDurationFactor, ttsEmoText, ttsEmoAlpha, ttsPauseMs, cloneParamsDlg,
     editDlg, voiceBusy, rewriteBusy, voiceProgress,
     loadLuts, loadCatalogLanes, resolveKeywordHits,
-    currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates, ensureTtsApiUrl,
+    currentMatchTemplateIds, refreshTextFxTracks, loadTextTemplates,
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial,
     storyboards, activeStoryboardId, activeStoryboard, setActiveStoryboard, renameStoryboardTab, removeStoryboardTab, activeNarrative, COPY_STORYBOARD_MAX,
     loadCopyCandidateTabs, addStoryboardTab, voiceDone, voiceTotal, cloneProgressLabel, lastCloneFailedIds, retryFailedClones,

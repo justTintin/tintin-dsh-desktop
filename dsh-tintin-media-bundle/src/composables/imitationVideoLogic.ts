@@ -188,6 +188,9 @@ export interface GenScene {
 export interface ShotGenBlock {
   backend?: GenBackend
   name: string
+  /** 换物档 gen 源窗（脚本据原片截取参考片段；#t=start,end 片段化用，秒） */
+  source_start?: number
+  source_end?: number
   scene?: GenScene
   scene_en?: string
   end_scene_en?: string
