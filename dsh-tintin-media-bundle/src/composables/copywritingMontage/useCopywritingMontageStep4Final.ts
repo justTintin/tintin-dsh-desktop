@@ -12,6 +12,8 @@ import { ref, computed, watch } from 'vue'
 import type { Ref } from 'vue'
 import { clientError } from '../../utils/clientLog'
 import { readCacheDir } from '../useSettingsConfig'
+// §7.2/§7.3 切片/合成临时文件 TTL 清理：落盘即登记，下次进入混剪时清理超期项
+import { registerSliceTemp } from '../sliceCacheTtl'
 import {
   buildBgmGenPayload, parseBgmGenResponse, resolveOutFinalDir, collectMixCandidates,
   srcDirName,
@@ -861,6 +863,7 @@ async function exportAllToJianyingDraft(): Promise<void> {
               const local = joinPath(dir, `${s.idx}_${pathBasename(s.name)}`)
               await window.tintin.server.downloadResult(toAbsolute(s.clipUrl), local)
               s.clipLocalPath = local
+              registerSliceTemp(local)
             } catch (_) { /* 缺失片段在下方显式报错 */ }
           }
         }

@@ -16,6 +16,17 @@
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { getTintin } from './useSettingsConfig'
 import { pendingStoryboard } from './pendingStoryboard'
+import { API_PATHS } from '../types/server-api'
+import {
+  buildShotQuery,
+  mapShotHits,
+  toCandidate,
+  parseShotsStatus,
+  buildSliceBody,
+  extractSliceFile,
+  type ShotHit,
+  type ShotsStatus,
+} from './storyboardShotMatchLogic'
 import {
   buildAdjustCopyPrompt,
   buildScriptPayload,
@@ -47,6 +58,41 @@ export interface MaterialHit {
   path: string
   hash: string
   score: number
+  /** 镜头级字段（/material/search/shots 命中才有；整条素材回退时缺省） */
+  parentId?: number
+  shotId?: number | null
+  startS?: number
+  endS?: number
+  thumbRel?: string
+}
+
+/** 展示辅助：命中项 → 可用于候选列表的镜头级结构（整条素材回退项不带时间范围） */
+function shotHitToMaterialHit(h: ShotHit): MaterialHit {
+  return {
+    id: String(h.parentId),
+    name: h.filename,
+    path: `material://${h.parentId}`,
+    hash: '',
+    score: h.score,
+    parentId: h.parentId,
+    shotId: h.shotId,
+    startS: h.startS,
+    endS: h.endS,
+    thumbRel: h.thumbUrl || (h.shotId != null ? API_PATHS.material.shotThumb(h.shotId) : ''),
+  }
+}
+
+// shots/status 探测缓存（§接入前置核验④）：shots/status 属管理端点，非管理会话常
+// 返 403 → probed=false；此时不据此判定索引坏，仅缓存一次尝试避免每次搜索重复请求。
+let shotsStatusCache: ShotsStatus | null = null
+async function probeShotsStatus(server: { get: (p: string) => Promise<unknown> }): Promise<ShotsStatus> {
+  if (shotsStatusCache) return shotsStatusCache
+  try {
+    shotsStatusCache = parseShotsStatus(await server.get(API_PATHS.material.shotsStatus))
+  } catch {
+    shotsStatusCache = { enabled: false, totalShots: 0, probed: false }
+  }
+  return shotsStatusCache
 }
 
 export function useOpsStoryboard() {
@@ -174,6 +220,62 @@ export function useOpsStoryboard() {
   /** 当前正在引用素材的镜头下标（-1 = 弹层关闭） */
   const matTargetIndex = ref(-1)
 
+  /* ── 服务端地址（缩略图/预览绝对 URL；单一地址源 env:serverPing，同 montage 口径）── */
+  const serverUrl = ref('')
+  async function ensureServerUrl(): Promise<string> {
+    if (serverUrl.value) return serverUrl.value
+    try {
+      const ping = await getTintin()?.env?.serverPing?.()
+      serverUrl.value = String(ping?.url || '')
+    } catch (_) { /* 预览环境无 env 桥 → 空串，缩略图回退相对路径 */ }
+    return serverUrl.value
+  }
+  /** 相对路径 → 绝对 URL（http 原样；无 serverUrl 保持相对） */
+  function toAbsolute(url: string): string {
+    const u = String(url || '')
+    if (!u || /^https?:\/\//i.test(u)) return u
+    return serverUrl.value ? serverUrl.value.replace(/\/$/, '') + u : u
+  }
+  /** 候选缩略图绝对 URL（镜头缩略图；缺 thumb/shotId 时回退整条素材缩略图） */
+  function shotThumbAbs(hit: MaterialHit): string {
+    if (hit.thumbRel) return toAbsolute(hit.thumbRel)
+    if (hit.id) return toAbsolute(`${API_PATHS.material.thumbnail}?material_id=${encodeURIComponent(hit.id)}`)
+    return ''
+  }
+  /** 候选整条素材预览（/material/serve?material_id=parent，设计 §9.1 material_id 可直用） */
+  function serveAbsUrl(parentId: string | number): string {
+    return parentId ? toAbsolute(`${API_PATHS.material.serve}?material_id=${encodeURIComponent(String(parentId))}`) : ''
+  }
+
+  // 预览切片缓存（命中 key → 绝对 URL）；失败缓存 ''，避免同一候选重复 POST。
+  const slicePreviewCache = new Map<string, string>()
+  /**
+   * 镜头候选 → 低码率预览绝对 URL（§B-28：POST /material/slice preview 紧裁剪）。
+   * 非镜头项（无 parent/时间范围）/无 IPC/失败 → ''（调用方回退 serveAbsUrl 整条预览）。
+   */
+  async function requestSlicePreview(hit: MaterialHit): Promise<string> {
+    if (hit.parentId == null || hit.startS == null || hit.endS == null) return ''
+    const t = getTintin()
+    if (!t?.server) return ''
+    const key = `${hit.shotId ?? hit.parentId}#${hit.startS}-${hit.endS}`
+    if (slicePreviewCache.has(key)) return slicePreviewCache.get(key) ?? ''
+    const shot: ShotHit = {
+      shotId: hit.shotId ?? null, parentId: hit.parentId, materialId: null,
+      startS: hit.startS, endS: hit.endS, score: hit.score,
+      thumbUrl: hit.thumbRel || '', filename: hit.name, reason: '',
+    }
+    let url = ''
+    try {
+      const res = await t.server.post(API_PATHS.material.slice, buildSliceBody(shot, { preview: true }))
+      const file = extractSliceFile(res)
+      url = file ? toAbsolute(file) : ''
+    } catch (_) {
+      url = ''
+    }
+    slicePreviewCache.set(key, url)
+    return url
+  }
+
   /** 挂载：消费文案创作卡带来的草案（原 set_copywriting 语义）+ 加载已有脚本 */
   /** 消费文案创作卡草案（原 set_copywriting 语义）。移植适配：KeepAlive 下组件
    *  只 mount 一次，改为 watch 草案引用——产品资料卡每次「前往分镜」都能送达。 */
@@ -260,25 +362,33 @@ export function useOpsStoryboard() {
     matHits.value = []
   }
 
-  /** 语义搜索素材（query = 画面描述 + 产品上下文，对齐原检索词口径） */
+  /** 语义搜索素材（主链：镜头级 /material/search/shots；回退：整条 /material/search） */
   async function searchMaterials(): Promise<void> {
     if (matTargetIndex.value < 0) return
     const t = getTintin()
     if (!t?.server) { status.value = '预览环境：无 IPC'; return }
     const shot = shots.value[matTargetIndex.value]
-    const kw = [shot?.visual?.trim(), product.value.brand, product.value.model]
-      .filter(Boolean).join(' ').trim()
-    if (!kw) { status.value = '画面描述为空，无法检索素材。'; return }
+    const query = buildShotQuery({ visual: shot?.visual, audio: shot?.audio, name: shot?.material_name })
+    if (!query) { status.value = '画面描述为空，无法检索素材。'; return }
     matSearching.value = true
+    status.value = ''
+    void ensureServerUrl()
     try {
-      const res = await t.server.post('/material/search', { query: kw, limit: 20 })
-      if (res === null || res === undefined) throw new Error('无法连接服务端。')
-      if (typeof res === 'object' && 'error' in (res as Record<string, unknown>)) {
-        throw new Error(String((res as Record<string, unknown>).error || '检索失败'))
-      }
-      const list = Array.isArray(res)
-        ? res
-        : ((res as Record<string, unknown>).results ?? (res as Record<string, unknown>).items ?? [])
+      // 主链：镜头级检索（§6.3 硬约束：候选时长 ≥ 镜标时长；duration 取分镜字段秒）
+      const body: Record<string, unknown> = { query, top_k: 20 }
+      const dur = Number(shot?.duration) || 0
+      if (dur > 0) body.min_duration_s = dur
+      const res = await t.server.post(API_PATHS.material.searchShots, body)
+      matHits.value = mapShotHits(res).map(shotHitToMaterialHit)
+      if (matHits.value.length) return
+      // 主链空命中：先探测镜头索引状态（§接入前置核验④），据此区分「索引未就绪」与「有索引但无匹配」，
+      // 再回退整条素材旧链路（/material/search 语义不变）。
+      const st = await probeShotsStatus(t.server)
+      const indexDown = st.probed && !st.enabled
+      const legacy = await t.server.post(API_PATHS.material.search, { query, limit: 20 })
+      const list = Array.isArray(legacy)
+        ? legacy
+        : ((legacy as Record<string, unknown>)?.results ?? (legacy as Record<string, unknown>)?.items ?? [])
       matHits.value = (list as Record<string, unknown>[]).map((m) => ({
         id: String(m.id ?? m.mid ?? ''),
         name: String(m.name ?? m.title ?? ''),
@@ -286,6 +396,13 @@ export function useOpsStoryboard() {
         hash: String(m.hash ?? ''),
         score: Number(m.score ?? 0) || 0,
       }))
+      if (!matHits.value.length) {
+        status.value = indexDown
+          ? '镜头索引未就绪或为空，整条素材亦无匹配：请确认服务端 /material/index/shots 已灌入，或换描述重试。'
+          : '无匹配素材：可换描述重试，或改用即梦/在线生成。'
+      } else if (indexDown) {
+        status.value = '镜头索引未就绪，已回退整条素材检索。'
+      }
     } catch (e) {
       status.value = `素材检索失败：${(e as Error)?.message || e}`
     } finally {
@@ -293,10 +410,11 @@ export function useOpsStoryboard() {
     }
   }
 
-  /** 选中素材绑定到镜头（对齐 _bind_materials 单素材） */
+  /** 选中素材绑定到镜头：镜头级写 material_id(=parent)+material_slice+候选；整条素材 slice=null */
   function bindMaterial(hit: MaterialHit): void {
     const i = matTargetIndex.value
     if (i < 0 || !shots.value[i]) return
+    const isShot = hit.parentId != null && hit.startS != null && hit.endS != null
     shots.value[i] = {
       ...shots.value[i],
       material_path: hit.path,
@@ -304,8 +422,23 @@ export function useOpsStoryboard() {
       material_hash: hit.hash,
       material_id: Number.isFinite(Number(hit.id)) ? Math.trunc(Number(hit.id)) : 0,
       material_name: hit.name,
+      material_slice: isShot ? { start_s: hit.startS as number, end_s: hit.endS as number } : null,
+      material_candidates: isShot
+        ? [toCandidate({
+            shotId: hit.shotId ?? null,
+            parentId: hit.parentId as number,
+            materialId: null,
+            startS: hit.startS as number,
+            endS: hit.endS as number,
+            score: hit.score,
+            thumbUrl: hit.thumbRel || '',
+            filename: hit.name,
+            reason: '',
+          }, 1)]
+        : undefined,
     }
-    status.value = `镜头 ${shots.value[i].index} 已绑定素材：${hit.name || hit.path}`
+    const range = isShot ? `（${(hit.startS as number).toFixed(1)}s–${(hit.endS as number).toFixed(1)}s）` : ''
+    status.value = `镜头 ${shots.value[i].index} 已绑定素材：${hit.name || hit.path}${range}`
     closeMaterialPicker()
   }
 
@@ -315,6 +448,7 @@ export function useOpsStoryboard() {
     shots.value[index] = {
       ...shots.value[index],
       material_path: '', material_type: '', material_hash: '', material_id: 0, material_name: undefined,
+      material_slice: null, material_candidates: undefined,
     }
   }
 
@@ -363,6 +497,8 @@ export function useOpsStoryboard() {
     // 素材引用
     matSearching, matHits, matTargetIndex, openMaterialPicker, closeMaterialPicker,
     searchMaterials, bindMaterial, unbindMaterial,
+    // 镜头级预览辅助（缩略图/整条预览绝对 URL，URL 只在本数据层拼装）
+    shotThumbAbs, serveAbsUrl, requestSlicePreview,
   }
 }
 

@@ -7,6 +7,8 @@
 // 容错解析与媒体预览 URL 工具（useWorkbenchPickers / CopywritingStep2Panel）。
 // ═══════════════════════════════════════════════════════════════
 
+import { API_PATHS } from '../types/server-api'
+
 /* ── 媒体预览 URL（「选择素材」弹窗预览；无鉴权流式端点，<img>/<video>/<audio> 直接加载） ── */
 
 /** 服务端相对根拼接：去尾斜杠；serverUrl 为空（未连通）→ 空串（预览区显示占位） */
@@ -26,6 +28,13 @@ export function buildMediaThumbUrl(serverUrl: string, materialId: string | numbe
   const base = mediaBaseUrl(serverUrl)
   const mid = String(materialId ?? '').trim()
   return base && mid ? `${base}/material/thumbnail?material_id=${encodeURIComponent(mid)}` : ''
+}
+
+/** 镜头缩略图（GET /material/shot_thumb/{shot_id}，设计 §8；无 serverUrl/shotId → 空串） */
+export function buildShotThumbUrl(serverUrl: string, shotId: string | number | null | undefined): string {
+  const base = mediaBaseUrl(serverUrl)
+  if (!base || shotId == null || shotId === '') return ''
+  return `${base}${API_PATHS.material.shotThumb(shotId)}`
 }
 
 /** 音频库文件流（GET /audio/library/{audio_id}/file，底部播放条用） */
@@ -87,6 +96,37 @@ export function pickDistinctValues(data: unknown): string[] {
           : x // 数字等原始值直接转字符串
     const v = String(raw ?? '').trim()
     if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
+/**
+ * /material/visual_types 响应容错解析：{items:[{visual_type,count}]}（兼容裸数组、
+ * value/name 键、字符串条目）→ [{value,count}]；去空/去重（同名取首个 count），
+ * 保持服务端顺序（已按 count 降序）。count 非有限/负数 → 0。
+ * （2026-12-03 用户裁决：素材库图片分类下拉改动态枚举，纯解析下沉可单测）
+ */
+export function pickVisualTypes(data: unknown): Array<{ value: string; count: number }> {
+  let arr: unknown = data
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const o = data as Record<string, unknown>
+    arr = o.items ?? o.values ?? []
+  }
+  if (!Array.isArray(arr)) return []
+  const out: Array<{ value: string; count: number }> = []
+  for (const x of arr) {
+    if (x === null || x === undefined) continue
+    let raw: unknown = x
+    let count = 0
+    if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>
+      raw = o.visual_type ?? o.name ?? o.value
+      const n = Number(o.count)
+      count = Number.isFinite(n) && n >= 0 ? n : 0
+    }
+    const v = String(raw ?? '').trim()
+    if (!v || out.some((it) => it.value === v)) continue
+    out.push({ value: v, count })
   }
   return out
 }

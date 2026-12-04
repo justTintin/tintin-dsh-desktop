@@ -21,13 +21,18 @@ import {
   fetchMaterialDistinct,
   fetchAudioLibrary,
   fetchAudioCategories,
+  fetchMaterialShots,
+  resolveShotPickSlice,
   type PickerItem
 } from '@/composables/useWorkbenchPickers'
 import {
   buildMediaServeUrl,
   buildMediaThumbUrl,
   buildAudioFileUrl,
+  buildShotThumbUrl,
 } from '@/composables/workbenchChatContext'
+// 镜头级副文案纯函数（同素材库页口径）
+import { shotRangeText, shotDurationText } from '@/composables/materialLibraryLogic'
 // mediaTypeLabel 随 /agent/* 退役清理迁至 contextTaskLogic（WP-5b 复活时归位）
 import { mediaTypeLabel } from '@/composables/contextTaskLogic'
 import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
@@ -48,6 +53,15 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref<'image' | 'video' | 'audio'>('image')
+
+/* 镜头级检索开关（仅视频 tab）：开→ POST /material/search/shots 语义命中带时间范围
+ *  +镜头缩略图；选中 emit 携带 parent_id/start_s/end_s 供下游切片。关=原 /material/list */
+const shotMode = ref(false)
+
+// §C 取用走 slice（临时文件不入库）门控：默认关闭，关闭时 emit 项逐字节不变（仅携带
+// parent_id/start_s/end_s）。开启后镜头命中额外回填 slice_url（数据层解析），供下游
+// 优先取用切片。需池/服务端消费该字段后方生效，待目标环境实测确认。
+const SHOT_PICK_SLICE: boolean = false
 
 /* ── 服务端地址（预览/缩略图/播放条 URL 拼接；经 env:serverPing 取回） ── */
 const serverUrl = ref('')
@@ -140,6 +154,14 @@ async function run(p = page.value) {
   error.value = ''
   thumbFailed.value = {} // 换页/换条件后缩略图失败标记重建（按索引存）
   try {
+    // 镜头级：视频 tab + 开关→语义检索（无分页/结构化过滤）
+    if (shotMode.value && mType.value === 'video') {
+      await ensureServerUrl()
+      const entries = await fetchMaterialShots({ query: kw.value, topK: 60 })
+      items.value = entries.map(shotEntryToGridItem)
+      total.value = -1
+      return
+    }
     const r = await fetchMaterialGrid({
       search: kw.value,
       brand: brand.value,
@@ -149,6 +171,8 @@ async function run(p = page.value) {
       page: page.value,
       size: PAGE_SIZE,
       purpose: props.purpose || '',
+      // 2026-12-03 用户裁决：关键词+嵌入向量混合检索（并发两路去重合并）
+      hybrid: true,
     })
     items.value = r.items
     total.value = r.total
@@ -161,6 +185,22 @@ async function run(p = page.value) {
   }
 }
 
+/** 镜头条目 → 网格条目（material_id=父源供预览/入池；带 shot_id/start_s/end_s/is_shot） */
+function shotEntryToGridItem(e: Awaited<ReturnType<typeof fetchMaterialShots>>[number]): PickerItem {
+  return {
+    material_id: e.parentId,
+    id: e.parentId,
+    parent_id: e.parentId,
+    filename: e.filename,
+    media_type: 'video',
+    is_shot: true,
+    shot_id: e.shotId,
+    start_s: e.startS,
+    end_s: e.endS,
+    score: e.score,
+  }
+}
+
 /** 过滤条件变化 → 回第一页（搜索按钮/回车共用） */
 function runFromFirst() {
   void run(1)
@@ -169,6 +209,11 @@ function runFromFirst() {
 /** 图片/视频 tab 切换 → 按新 media_type 重查第一页（选择集跨 tab 保留） */
 watch(tab, (t) => {
   if (t !== 'audio') void run(1)
+})
+
+/** 镜头级开关切换 → 回第一页重查（仅视频 tab） */
+watch(shotMode, () => {
+  if (mType.value === 'video') void run(1)
 })
 
 function midOf(it: PickerItem): string {
@@ -196,8 +241,21 @@ function subText(it: PickerItem): string {
   return seg
 }
 function thumbUrl(it: PickerItem): string {
+  // 镜头命中优先镜头缩略图；缺失回退整条素材缩略图
+  if (it.is_shot) {
+    const s = buildShotThumbUrl(serverUrl.value, it.shot_id as string | number | null)
+    if (s) return s
+  }
   const mid = midOf(it)
   return mid ? buildMediaThumbUrl(serverUrl.value, mid) : ''
+}
+/** 镜头命中判定 + 时间范围/时长副文案 */
+function isShot(it: PickerItem): boolean { return !!it.is_shot }
+function cardRange(it: PickerItem): string {
+  return isShot(it) ? shotRangeText(Number(it.start_s), Number(it.end_s)) : ''
+}
+function cardDur(it: PickerItem): string {
+  return isShot(it) ? shotDurationText(Number(it.start_s), Number(it.end_s)) : ''
 }
 
 /** 缩略图加载失败 → 显示文字块（空库/服务端未生成缩略图时兜底） */
@@ -232,13 +290,23 @@ async function copyMetaText(t: string) {
     await navigator.clipboard.writeText(t)
   } catch (_) { /* 忽略 */ }
 }
-function confirmPick() {
+async function confirmPick() {
   const picked = [...selectedMap.value.values()]
+  const emitOne = async (it: PickerItem): Promise<void> => {
+    // 取用走 slice（门控）：镜头命中回填切片产物 URL，失败保留原项（下游回退整条）。
+    if (SHOT_PICK_SLICE && isShot(it)) {
+      try {
+        const sliced = await resolveShotPickSlice(it as unknown as Record<string, unknown>, serverUrl.value)
+        if (sliced) { emit('pick', { ...it, slice_url: sliced } as PickerItem); return }
+      } catch (_) { /* 切片不可用 → 原项入池 */ }
+    }
+    emit('pick', it)
+  }
   if (!picked.length) {
-    if (!preview.value) return // 无勾选且无预览 → 按钮本身已禁用，此处兑底
-    emit('pick', preview.value) // 兼容旧单选口径：未勾选时按当前预览选中
+    if (!preview.value) return // 无勾选且无预览 → 按钮本身已禁用，此处兜底
+    await emitOne(preview.value) // 兼容旧单选口径：未勾选时按当前预览选中
   } else {
-    for (const it of picked) emit('pick', it) // 逐项入池，容器 addCtxMaterial 按 material_id 去重
+    for (const it of picked) await emitOne(it) // 逐项入池，容器 addCtxMaterial 按 material_id 去重
   }
   emit('close')
 }
@@ -255,7 +323,7 @@ async function runAudio() {
   aLoading.value = true
   aError.value = ''
   try {
-    aItems.value = await fetchAudioLibrary({ keyword: aKw.value, category: aCat.value })
+    aItems.value = await fetchAudioLibrary({ keyword: aKw.value, category: aCat.value, hybrid: true })
   } catch (e) {
     aItems.value = []
     aError.value = (e as Error)?.message || String(e)
@@ -327,10 +395,15 @@ watch(
       <!-- ─── Tab1/Tab2 图片/视频（同域不同 media_type） ─── -->
       <div v-show="tab !== 'audio'" class="mtd-av">
         <div class="mtd-filter">
-          <input ref="kwInput" v-model="kw" class="mtd-input" placeholder="搜索文件名/关键字…" @keydown.enter="runFromFirst()" />
-          <input v-model="brand" class="mtd-input mtd-input--sm" list="mtd-brand-opts" placeholder="品牌过滤…" @keydown.enter="runFromFirst()" />
-          <input v-model="model" class="mtd-input mtd-input--sm" list="mtd-model-opts" placeholder="型号过滤…" @keydown.enter="runFromFirst()" />
-          <input v-model="category" class="mtd-input mtd-input--sm" list="mtd-category-opts" placeholder="分类过滤…" @keydown.enter="runFromFirst()" />
+          <input ref="kwInput" v-model="kw" class="mtd-input" :placeholder="shotMode && tab === 'video' ? '描述镜头画面/动作，做镜头级语义检索…' : '搜索文件名/关键字…'" @keydown.enter="runFromFirst()" />
+          <!-- 镜头级开关（仅视频 tab） -->
+          <label v-if="tab === 'video'" class="mtd-toggle" title="镜头级语义检索：按描述命中具体片段（时间范围 + 镜头缩略图）">
+            <input type="checkbox" v-model="shotMode" />
+            <span>镜头级</span>
+          </label>
+          <input v-if="!shotMode" v-model="brand" class="mtd-input mtd-input--sm" list="mtd-brand-opts" placeholder="品牌过滤…" @keydown.enter="runFromFirst()" />
+          <input v-if="!shotMode" v-model="model" class="mtd-input mtd-input--sm" list="mtd-model-opts" placeholder="型号过滤…" @keydown.enter="runFromFirst()" />
+          <input v-if="!shotMode" v-model="category" class="mtd-input mtd-input--sm" list="mtd-category-opts" placeholder="分类过滤…" @keydown.enter="runFromFirst()" />
           <datalist id="mtd-brand-opts"><option v-for="o in brandOpts" :key="o" :value="o" /></datalist>
           <datalist id="mtd-model-opts"><option v-for="o in modelOpts" :key="o" :value="o" /></datalist>
           <datalist id="mtd-category-opts"><option v-for="o in categoryOpts" :key="o" :value="o" /></datalist>
@@ -345,11 +418,11 @@ watch(
             <div v-else class="mtd-grid">
               <button
                 v-for="(it, i) in items"
-                :key="midOf(it) || i"
+                :key="(isShot(it) ? (String(it.shot_id ?? it.start_s) + ':') : '') + (midOf(it) || i)"
                 class="mtd-card"
-                :class="{ active: preview === it, checked: isSelected(it) }"
+                :class="{ active: preview === it, checked: isSelected(it), 'mtd-card--shot': isShot(it) }"
                 type="button"
-                :title="`${mediaTypeLabel(String(it?.media_type || ''))}·点击预览`"
+                :title="isShot(it) ? `镜头片段 ${cardRange(it)}（选中携带时间范围供下游切片）` : `${mediaTypeLabel(String(it?.media_type || ''))}·点击预览`"
                 @click="showPreview(it)"
               >
                 <img
@@ -361,6 +434,8 @@ watch(
                   @error="onThumbError(i)"
                 />
                 <span v-else class="mtd-thumb mtd-thumb--ph">{{ mediaTypeLabel(String(it?.media_type || '')) }}</span>
+                <!-- 镜头命中：左上角时长/时间范围徽标 -->
+                <span v-if="isShot(it)" class="mtd-shot-badge" :title="cardRange(it)">{{ cardDur(it) || cardRange(it) }}</span>
                 <!-- 右上角勾选（@click.stop 不触发预览；跨页保留选择） -->
                 <span
                   class="mtd-check"
@@ -375,7 +450,8 @@ watch(
                   </svg>
                 </span>
                 <span class="mtd-card-main">{{ mainText(it) }}</span>
-                <span v-if="subText(it)" class="mtd-card-sub" :title="subText(it)">{{ subText(it) }}</span>
+                <span v-if="isShot(it)" class="mtd-card-sub mtd-card-sub--range">{{ cardRange(it) }}</span>
+                <span v-else-if="subText(it)" class="mtd-card-sub" :title="subText(it)">{{ subText(it) }}</span>
                 <!-- 使用次数徽标（2026-09-27 服务端 usage_count/usage_count_total 字段；
                      原素材=源热度（自身+分割片段聚合），分割片段=自身；缺失/0 不显示） -->
                 <span v-if="usageOf(it) > 0" class="mtd-usage" title="该素材被草稿/成片引用的次数">已用 {{ usageOf(it) }}</span>
@@ -607,6 +683,33 @@ watch(
   color: #fff;
   pointer-events: none;
 }
+/* 镜头级命中：时长/时间范围徽标 + 卡片描边 + 副文案高亮 + 开关 */
+.mtd-shot-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  pointer-events: none;
+}
+.mtd-card--shot { border-color: var(--primary); }
+.mtd-card-sub--range { color: var(--primary); }
+.mtd-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 6px;
+}
+.mtd-toggle input { cursor: pointer; accent-color: var(--primary); }
 .mtd-check:hover { border-color: var(--primary); }
 .mtd-check.on {
   background: var(--primary);

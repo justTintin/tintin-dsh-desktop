@@ -11,6 +11,7 @@ import { readCacheDir } from './useSettingsConfig'
 import { clientError } from '../utils/clientLog'
 import { extractTaskObj, mapTaskStatus } from './copywritingMontageCommonLogic'
 import { onlineKey, onlineSafeName, type OnlineItem } from './useOnlineStock'
+import { buildMediaServeUrl } from './workbenchChatContext'
 import { markedShotIdxs } from './copywritingMontageTrackLogic'
 import { arollSegmentsFromScriptDetail, arollPreviewWindows, arollChannelError, inflightArollSegTasks, taskIdOfSubmitResponse, type ServerArollSegment } from './copywritingMontageVoiceRefLogic'
 import { arollRefOf, arollProductUrl, arollProductError, arollLocalFileName, type ArollProductRef } from './arollProductRefLogic'
@@ -62,8 +63,8 @@ export type ShotTrackKey = keyof ShotTrackSlots
 
 /** 单轨任务状态（分镜卡该轨瓦片进度卡数据源） */
 export interface ShotGenState {
-  /** submitting=提交任务 / generating=服务端生成中 / downloading=下载产物 / done=完成 / failed=失败 */
-  phase: 'submitting' | 'generating' | 'downloading' | 'done' | 'failed'
+  /** submitting=提交任务 / generating=服务端生成中 / downloading=下载产物 / searching=自动绑定镜头检索中 / done=完成 / failed=失败 */
+  phase: 'submitting' | 'generating' | 'downloading' | 'searching' | 'done' | 'failed'
   /** 0-100 服务端任务进度；-1=服务端未报进度（动画条兜底） */
   progress: number
   taskId: string
@@ -74,7 +75,7 @@ export interface ShotGenState {
 
 function errMsg(e: unknown): string { return e instanceof Error ? e.message : String(e) }
 
-const ACTIVE_PHASES: ReadonlySet<ShotGenState['phase']> = new Set(['submitting', 'generating', 'downloading'])
+const ACTIVE_PHASES: ReadonlySet<ShotGenState['phase']> = new Set(['submitting', 'generating', 'downloading', 'searching'])
 
 export function useShotMaterialGen(deps: {
   imageDuration: Ref<number>
@@ -93,6 +94,9 @@ export function useShotMaterialGen(deps: {
    *  标签通常还没有分镜、也就还没在服务端建档（脚本同步会跳过零镜 tab）。A-Roll 用到 scriptId
    *  时经此按需建档（零镜脚本，服务端 ScriptIn 仅必填 topic）；失败上抛=面板显示原文。 */
   ensureScriptId: (tab: StoryboardTab) => Promise<string>
+  /** 服务端基址（自动绑定/素材库取用写 stock 轨时经 buildMediaServeUrl 拼整条父源 URL，
+   *  数据层拼装、组件零 URL，IRON-06） */
+  ensureServerUrl: () => Promise<string>
 }) {
   const busy = ref(false)
   const msg = ref('')
@@ -154,6 +158,27 @@ export function useShotMaterialGen(deps: {
     if (data === undefined) delete slots[track]
     else (slots as Record<string, unknown>)[track] = data
     shot.slots = slots
+  }
+
+  /** 服务端镜头命中 / 素材库镜头项 → 写指定镜 stock 轨（整条父源 serve URL + 裁切范围，
+   *  不入素材库、不下载；弹窗按 [startS,endS] 播放）。直接 mutate 传入 shot（可跨 tab，
+   *  不受 activeShots 限），保留该镜其它轨既有 slots。URL 经数据层 buildMediaServeUrl（IRON-06）。
+   *  素材库整条素材无 startS/endS → 只写 parentId（整条预览，不裁切）。 */
+  async function bindStockShotSlot(shot: StoryboardShot, ref: { parentId: number; startS?: number; endS?: number }): Promise<void> {
+    const serverUrl = await deps.ensureServerUrl()
+    const url = buildMediaServeUrl(serverUrl, ref.parentId)
+    const slots: ShotTrackSlots = { ...(shot.slots || {}) }
+    slots.stock = { url, local: '', parentId: ref.parentId, startS: ref.startS, endS: ref.endS }
+    shot.slots = slots
+  }
+
+  /** 自动绑定逐镜进度（§B）：将激活 tab 内第 idx 镜的 stock 轨置为「匹配中」（searching）
+   *  或清除（clear，绑定命中/无命中后回落到瓦片视频或占位）。仅对激活 tab 有意义（状态
+   *  表 key=`${idx}:stock` 以激活 tab 内序号为键）；跨 tab 镜不入瓦片进度。 */
+  function markStockSearch(idx: number, phase: 'searching' | 'clear'): void {
+    const k = keyOf(idx, 'stock')
+    if (phase === 'clear') { if (states.value[k]?.phase === 'searching') delete states.value[k]; return }
+    setState(k, { phase: 'searching', progress: -1, msg: '匹配中…' })
   }
 
   /** 批量进度汇总（组进度行数据源）：total=标记数，done=已有轨产物或终态 done；
@@ -1133,5 +1158,5 @@ export function useShotMaterialGen(deps: {
     }
   }
 
-  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock, arollSegRunStart }
+  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock, arollSegRunStart, bindStockShotSlot, markStockSearch }
 }

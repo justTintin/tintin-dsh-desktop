@@ -18,6 +18,7 @@ import type { AudioAPI } from '@/types/server-api-audio'
 import { clientError } from '../utils/clientLog'
 import { readCacheDir } from './useSettingsConfig'
 import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
+import { mergeHybridById } from './hybridSearchLogic'
 
 function notify(title: string, body: string): void {
   try { window.tintin?.shell?.showNotification?.(title, body) } catch (_) { /* 预览环境无桥 */ }
@@ -83,6 +84,8 @@ export interface AudioListItem {
   durStr: string
   sizeStr: string
   scene: string
+  /** 服务端分析标签合集（tags + emotion + styles + genre + scene_tags + themes 去重） */
+  tagList: string[]
 }
 
 const KIND_TEXT: Record<string, string> = { sfx: '音效', voice: '配音', music: '音乐', other: '其它', ui: 'UI' }
@@ -493,6 +496,50 @@ export function useAudioGen() {
   const listOffset = ref(0)
   const listTotal = ref(0)
 
+  /* ── 音频多选 + 批量删除（2026-12-03 用户裁决：与图视一致，多选后底部删除） ── */
+  const selectedRows = ref(new Map<string, AudioListItem>())
+  const selectedCount = computed(() => selectedRows.value.size)
+  function toggleSelectRow(item: AudioListItem): void {
+    if (selectedRows.value.has(item.mid)) selectedRows.value.delete(item.mid)
+    else selectedRows.value.set(item.mid, item)
+  }
+  function isSelectedRow(item: AudioListItem): boolean {
+    return selectedRows.value.has(item.mid)
+  }
+  function selectPageAllRows(): void {
+    for (const it of listRows.value) selectedRows.value.set(it.mid, it)
+  }
+  function clearRowSelection(): void {
+    selectedRows.value.clear()
+  }
+  /** 批量删除所选音频：逐个 DELETE /audio/library/{id}?delete_file=true（服务端无批量
+   *  端点）；一次确认；单条失败不阻断其余，结束汇总提示并刷新列表、清空选择 */
+  async function deleteSelectedRows(): Promise<void> {
+    const picked = [...selectedRows.value.values()]
+    if (!picked.length) return
+    if (!window.confirm(`确定删除选中的 ${picked.length} 条音频吗？\n将同时删除 NAS 源文件，不可恢复。`)) return
+    let ok = 0
+    const fails: string[] = []
+    for (const it of picked) {
+      const midNum = Number(it.mid)
+      if (!it.mid || !Number.isInteger(midNum)) { fails.push(it.filename); continue }
+      try {
+        const data = await (window as any).tintin?.server?.delete?.(`/audio/library/${midNum}`, { delete_file: true })
+        if (data === null || data === undefined) throw new Error('无法连接服务端')
+        if (typeof data === 'object' && 'error' in (data as Record<string, unknown>)) throw new Error(String((data as Record<string, unknown>).error))
+        ok++
+        if (kindOverrides.value[it.mid]) delete kindOverrides.value[it.mid]
+      } catch (e) {
+        fails.push(it.filename)
+        clientError('audio-gen', '批量删除-单条失败', e)
+      }
+    }
+    try { localStorage.setItem(KIND_OVERRIDE_KEY, JSON.stringify(kindOverrides.value)) } catch (_) { /* 静默 */ }
+    clearRowSelection()
+    doSearch()
+    notify(fails.length ? '部分删除失败' : '完成', `成功删除 ${ok} 条${fails.length ? `，失败 ${fails.length} 条（${fails.slice(0, 3).join('、')}${fails.length > 3 ? '…' : ''}）` : ''}`)
+  }
+
   /** 页码标签（原 _update_page_label L961-967 同口径） */
   const pageLabel = computed(() => {
     if (listTotal.value <= 0) return '第 0 / 0 页'
@@ -518,7 +565,9 @@ export function useAudioGen() {
   }
 
   /** 填充列表（2026-09-05 切 audio_library：kind = 分类覆盖 > category 映射；
-   *  tooltip 描述行改带 tags；kind 过滤仍在本地——服务端无 kind 参数） */
+   *  tooltip 描述行改带 tags；kind 过滤仍在本地——服务端无 kind 参数）
+   *  2026-12-03：提取服务端分析标签（tags/emotion/styles/genre/scene_tags/themes）
+   *  合并去重为 tagList 数组供 UI 徽章展示 */
   function fillList(rows: Record<string, unknown>[]): void {
     const kind = listKind.value
     const out: AudioListItem[] = []
@@ -529,6 +578,14 @@ export function useAudioGen() {
       const fsize = Number(item.file_size || 0)
       const dur = item.duration_s
       const tags = Array.isArray(item.tags) ? (item.tags as unknown[]).map(String).join(' ') : ''
+      // 整合服务端分析产出的所有标签字段，去重后作为可视化徽章
+      const tagSet = new Set<string>()
+      if (Array.isArray(item.tags)) for (const t of item.tags) { const s = String(t || '').trim(); if (s) tagSet.add(s) }
+      if (item.emotion) { const s = String(item.emotion).trim(); if (s) tagSet.add(s) }
+      if (Array.isArray(item.styles)) for (const t of item.styles) { const s = String(t || '').trim(); if (s) tagSet.add(s) }
+      if (item.genre) { const s = String(item.genre).trim(); if (s) tagSet.add(s) }
+      if (Array.isArray(item.scene_tags)) for (const t of item.scene_tags) { const s = String(t || '').trim(); if (s) tagSet.add(s) }
+      if (Array.isArray(item.themes)) for (const t of item.themes) { const s = String(t || '').trim(); if (s) tagSet.add(s) }
       out.push({
         mid,
         filename: String(item.filename ?? '') || '未命名',
@@ -537,6 +594,7 @@ export function useAudioGen() {
         durStr: dur ? fmtSec(dur) : '—',
         sizeStr: fsize ? `${(fsize / 1048576).toFixed(1)}MB` : '—',
         scene: tags,
+        tagList: [...tagSet],
       })
     }
     listRows.value = out
@@ -579,7 +637,7 @@ export function useAudioGen() {
   }
 
   /** 检索（2026-09-05 服务端音频分流至独立 audio_library 表——/material/list 不再返回
-   *  新入库音频，列表/检索统一切 GET /audio/library：page/size 分页 + query 语义检索
+   *  新入库音频，列表/检索统一切 GET /audio/library：page/size 分页 + keyword 关键字检索
    *  + tag 筛选（实测 200：{items,total,page,size}）；分类过滤仍在本地做（kind 覆盖优先） */
   async function runList(): Promise<void> {
     listLoading.value = true
@@ -593,7 +651,7 @@ export function useAudioGen() {
       const tag = listTag.value.trim()
       const query = listQuery.value.trim()
       if (tag) params.tag = tag
-      if (query) params.query = query
+      if (query) params.keyword = query  // 服务端 /audio/library 认 keyword，不认 query
       // 2026-09-24 用户裁决：分类过滤下沉到服务端（实测 category=music→音乐
       // 51 / category=sfx→音效 299；服务端无 kind 参数）。此前仅本地过滤——
       // 库被其它类灌大后，每页 20 条里命中的音乐只剩个位数，看似"字典不对"。
@@ -602,7 +660,20 @@ export function useAudioGen() {
       const rows = (data.items || []) as Record<string, unknown>[]
       const total = Number(data.total ?? rows.length)
       listTotal.value = total
-      fillList(rows)
+      // 2026-12-03 用户裁决：关键词+嵌入向量混合检索——query 非空时并发语义
+      // GET /audio/library/search?q=（CLAP 向量），两路按 id 去重合并（关键词在前）；
+      // 语义路失败静默不阻断关键词结果（分页仍以关键词路 total 为准）
+      let merged = rows
+      if (query) {
+        try {
+          const sparams: Record<string, unknown> = { q: query, limit: listPageSize.value }
+          if (listKind.value) sparams.category = listKind.value
+          const sdata = await serverGet('/audio/library/search', sparams)
+          const srows = (sdata.items || []) as Record<string, unknown>[]
+          merged = mergeHybridById(rows, srows)
+        } catch (_) { /* 语义补充失败不阻断 */ }
+      }
+      fillList(merged)
     } catch (e) {
       listError.value = errText(e)
       listRows.value = []
@@ -652,5 +723,7 @@ export function useAudioGen() {
     playingMid, playingName, listAudioEl, playListRow,
     downloadRow, deleteRow,
     kindOverrides, setRowKind,
+    // 2026-12-03 多选 + 批量删除
+    selectedRows, selectedCount, toggleSelectRow, isSelectedRow, selectPageAllRows, clearRowSelection, deleteSelectedRows,
   }
 }

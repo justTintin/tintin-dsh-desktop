@@ -17,11 +17,16 @@ import AudioGen from './AudioGen.vue'
 import {
   fetchMaterialGrid,
   fetchMaterialDistinct,
+  fetchMaterialVisualTypes,
+  fetchMaterialShots,
+  deleteMaterials,
+  resolveShotPickSlice,
   type PickerItem,
 } from '@/composables/useWorkbenchPickers'
 import {
   buildMediaServeUrl,
   buildMediaThumbUrl,
+  buildShotThumbUrl,
 } from '@/composables/workbenchChatContext'
 import { mediaTypeLabel } from '@/composables/contextTaskLogic'
 import { clientError } from '@/utils/clientLog'
@@ -38,9 +43,18 @@ import {
   pagerVisible,
   downloadFileNameOf,
   joinDownloadPath,
+  shotRangeText,
+  shotDurationText,
+  groupVisualTypes,
+  collectMaterialIds,
 } from '@/composables/materialLibraryLogic'
 
 const TAG = 'material-library'
+
+// §C 取用走 slice（临时文件不入库）门控：默认关闭，关闭时 downloadOne 对镜头命中仍
+// 下载整条父源（行为逐字节不变）。待目标环境（见记忆）实测 /material/slice 响应
+// 口径确认后改为 true → 镜头项取用/下载改落切片产物。
+const SHOT_PICK_SLICE: boolean = false
 
 const tab = ref<'video' | 'image' | 'audio' | 'online'>('video')
 /** 视频/图片 tab 对应 media_type（audio tab 不走图视域） */
@@ -68,25 +82,34 @@ function notify(title: string, body: string): void {
 
 /* ── 图视域：过滤条件（品牌/型号/分类候选来自 /material/distinct，失败静默） ── */
 const kw = ref('')
+/** 镜头级检索开关（仅视频 tab）：开启后按语义描述走 POST /material/search/shots，
+ *  命中带时间范围 + 镜头缩略图；关闭=原 /material/list 结构化检索（设计 §6.3/§9） */
+const shotMode = ref(false)
 const brand = ref('')
 const model = ref('')
 const category = ref('')
 const brandOpts = ref<string[]>([])
 const modelOpts = ref<string[]>([])
 const categoryOpts = ref<string[]>([])
-/** 图片 tab 出图口径（2026-10-10 用户裁决）：product=服务端产品图模式（purpose=product：
- *  底型白名单 white/solid/transparent+强制 media_type=image+形态闸 0.4~2.6+白底优先），
- *  默认；all=全库图片（不带 purpose，行为不变）。仅图片 tab 生效 */
-const imgPurpose = ref<'product' | 'all'>('product')
+/** 图片 tab 视觉分类过滤（2026-12-03 用户裁决：下拉由硬编码「产品图/全部」改为
+ *  GET /material/visual_types 动态枚举，选中回 /material/list?visual_type=）；
+ *  '' = 全部（不带 visual_type）。仅图片 tab 生效 */
+const imgVisualType = ref('')
+const visualTypeOpts = ref<Array<{ value: string; count: number }>>([])
+/** 2026-12-03 用户裁决方案 2：将 raw 枚举按场景大类（可用/电商/需重处理/杂图/其他）
+ *  聚合后分组展示；选中仍回具体 visual_type（optgroup 仅视觉分组，不影响筛选值） */
+const visualTypeGroups = computed(() => groupVisualTypes(visualTypeOpts.value))
 async function loadDistinctOpts(): Promise<void> {
-  const [b, m, c] = await Promise.all([
+  const [b, m, c, vt] = await Promise.all([
     fetchMaterialDistinct('brand'),
     fetchMaterialDistinct('model'),
     fetchMaterialDistinct('category'),
+    fetchMaterialVisualTypes(),
   ])
   brandOpts.value = b
   modelOpts.value = m
   categoryOpts.value = c
+  visualTypeOpts.value = vt
 }
 
 /* ── 列表 + 分页（/material/list page/size；total 缺失(-1) → 单页不分页） ── */
@@ -111,6 +134,14 @@ async function run(p = page.value): Promise<void> {
   error.value = ''
   thumbFailed.value = {} // 换页/换条件后缩略图失败标记重建（按索引存）
   try {
+    // 镜头级：语义检索 /material/search/shots（无分页/结构化过滤，命中即 top_k 列表）
+    if (shotMode.value && tab.value === 'video') {
+      await ensureServerUrl()
+      const entries = await fetchMaterialShots({ query: kw.value, topK: 60 })
+      items.value = entries.map(shotEntryToGridItem)
+      total.value = -1 // 镜头命中不参与 /material/list 分页
+      return
+    }
     const r = await fetchMaterialGrid({
       search: kw.value,
       brand: brand.value,
@@ -119,7 +150,11 @@ async function run(p = page.value): Promise<void> {
       mediaType: mType.value,
       page: page.value,
       size: PAGE_SIZE,
-      purpose: mType.value === 'image' && imgPurpose.value === 'product' ? 'product' : '',
+      purpose: '',
+      // 2026-12-03 用户裁决：图片视觉分类动态筛选（仅图片 tab；''=全部）
+      visualType: mType.value === 'image' ? imgVisualType.value : '',
+      // 2026-12-03 用户裁决：关键词+嵌入向量混合检索（并发两路去重合并）
+      hybrid: true,
     })
     items.value = r.items
     total.value = r.total
@@ -129,6 +164,22 @@ async function run(p = page.value): Promise<void> {
     error.value = (e as Error)?.message || String(e)
   } finally {
     loading.value = false
+  }
+}
+
+/** 镜头条目 → 卡片网格条目（material_id=父源 id 供预览/下载；带 shot_id/start_s/end_s/
+ *  is_shot 供缩略图与时间范围副文案） */
+function shotEntryToGridItem(e: Awaited<ReturnType<typeof fetchMaterialShots>>[number]): PickerItem {
+  return {
+    material_id: e.parentId,
+    id: e.parentId,
+    filename: e.filename,
+    media_type: 'video',
+    is_shot: true,
+    shot_id: e.shotId,
+    start_s: e.startS,
+    end_s: e.endS,
+    score: e.score,
   }
 }
 
@@ -142,9 +193,14 @@ watch(tab, (t) => {
   if (t !== 'audio') void run(1)
 })
 
-/** 出图口径切换（全部/产品图）→ 回第一页重查 */
-watch(imgPurpose, () => {
+/** 图片视觉分类切换（全部/具体分类）→ 回第一页重查 */
+watch(imgVisualType, () => {
   if (tab.value === 'image') void runFromFirst()
+})
+
+/** 镜头级开关切换 → 回第一页重查（仅视频 tab） */
+watch(shotMode, () => {
+  if (tab.value === 'video') void runFromFirst()
 })
 
 /* ── 多选（卡片右上角勾选 + 底部全选/取消全选；跨页/跨 tab 保留） ── */
@@ -169,6 +225,28 @@ function clearSelection(): void {
   selectedMap.value.clear()
 }
 
+/* ── 批量删除所选（2026-12-03 用户裁决：POST /material/delete ids + delete_file，
+   连 NAS 源文件一并删；服务端 exists→delete→exists 三段安全校验） ── */
+const delBusy = ref(false)
+async function deleteSelected(): Promise<void> {
+  if (delBusy.value || !selectedCount.value) return
+  const ids = collectMaterialIds([...selectedMap.value.values()])
+  if (!ids.length) { notify('无法删除', '所选条目缺少有效素材 ID（镜头级结果请先关掉镜头级再删）。'); return }
+  if (!window.confirm(`确定删除选中的 ${ids.length} 项素材吗？\n将同时删除 NAS 源文件，不可恢复。`)) return
+  delBusy.value = true
+  try {
+    const deleted = await deleteMaterials(ids, true)
+    clearSelection()
+    void run(1)
+    notify('完成', `已删除 ${deleted} 项素材`)
+  } catch (e) {
+    clientError(TAG, '批量删除失败', e)
+    notify('失败', `删除失败：${(e as Error)?.message || String(e)}`)
+  } finally {
+    delBusy.value = false
+  }
+}
+
 /* ── 卡片/预览展示字段（容错下沉 materialLibraryLogic） ── */
 function keyOf(it: PickerItem): string {
   return materialGridKey(it)
@@ -183,8 +261,25 @@ function subText(it: PickerItem): string {
   return materialSubText(it)
 }
 function thumbUrl(it: PickerItem): string {
+  // 镜头命中优先用镜头缩略图（/material/shot_thumb）；缺失回退整条素材缩略图
+  if (it.is_shot) {
+    const s = buildShotThumbUrl(serverUrl.value, it.shot_id as string | number | null)
+    if (s) return s
+  }
   const mid = keyOf(it)
   return mid ? buildMediaThumbUrl(serverUrl.value, mid) : ''
+}
+/** 卡片是否为镜头命中 */
+function isShot(it: PickerItem): boolean {
+  return !!it.is_shot
+}
+/** 镜头时间范围副文案（整条素材 → ''） */
+function cardRange(it: PickerItem): string {
+  return isShot(it) ? shotRangeText(Number(it.start_s), Number(it.end_s)) : ''
+}
+/** 镜头时长徽标文案 */
+function cardDur(it: PickerItem): string {
+  return isShot(it) ? shotDurationText(Number(it.start_s), Number(it.end_s)) : ''
 }
 
 /** 缩略图加载失败 → 显示文字块（空库/服务端未生成缩略图时兜底） */
@@ -217,7 +312,14 @@ const dlNote = ref('')
 /** 单条下载落盘；返回 '' 成功，否则失败原因（downloadResult 契约：离线 null，
  *  失败 {error}，成功返回落盘路径——对象形态类型声明未覆盖，运行时防御） */
 async function downloadOne(it: PickerItem, savePath: string): Promise<string> {
-  const url = buildMediaServeUrl(serverUrl.value, keyOf(it))
+  let url = buildMediaServeUrl(serverUrl.value, keyOf(it))
+  // §C 取用走 slice：镜头命中优先落切片产物（临时文件，不入库）；关闭/失败回退整条父源。
+  if (SHOT_PICK_SLICE && isShot(it)) {
+    try {
+      const sliced = await resolveShotPickSlice(it as unknown as Record<string, unknown>, serverUrl.value)
+      if (sliced) url = sliced
+    } catch (_) { /* 切片不可用 → 保留整条父源 url */ }
+  }
   if (!url) return '素材 ID 缺失'
   const res = await window.tintin.server.downloadResult(url, savePath)
   if (res === null) return '服务端不可达'
@@ -487,21 +589,31 @@ function oRunAction(): void {
     <!-- ─── 视频/图片（同域不同 media_type） ─── -->
     <div v-show="tab === 'video' || tab === 'image'" class="mlib-av">
       <div class="mlib-filter">
-        <input v-model="kw" class="mlib-input" placeholder="搜索文件名/关键字…" @keydown.enter="runFromFirst()" />
-        <!-- 出图口径（仅图片 tab；2026-10-10 用户裁决：默认产品图=服务端 purpose=product 模式） -->
+        <input v-model="kw" class="mlib-input" :placeholder="shotMode && tab === 'video' ? '描述镜头画面/动作，做镜头级语义检索…' : '搜索文件名/关键字…'" @keydown.enter="runFromFirst()" />
+        <!-- 镜头级开关（仅视频 tab）：开→ /material/search/shots 语义命中带时间范围；关→ /material/list 结构化 -->
+        <label v-if="tab === 'video'" class="mlib-toggle" :title="'镜头级语义检索：按描述命中具体片段（时间范围 + 镜头缩略图）'">
+          <input type="checkbox" v-model="shotMode" />
+          <span>镜头级</span>
+        </label>
+        <!-- 图片视觉分类（仅图片 tab；2026-12-03 用户裁决：动态枚举 /material/visual_types，
+             选项带服务端 count；''=全部。选中回 /material/list?visual_type=） -->
         <select
           v-if="tab === 'image'"
-          v-model="imgPurpose"
+          v-model="imgVisualType"
           class="mlib-input mlib-input--sm"
-          title="产品图=服务端产品图模式（白底/纯色/透明底+形态闸过滤+白底优先）；全部=全库图片"
+          title="按 AI 分析 + 路径特征的视觉分类筛选图片；全部=不做分类过滤"
           @change="runFromFirst()"
         >
-          <option value="product">产品图</option>
-          <option value="all">全部</option>
+          <option value="">全部</option>
+          <optgroup v-for="g in visualTypeGroups" :key="g.key" :label="`${g.label}（共 ${g.total}）`">
+            <option v-for="o in g.items" :key="o.value" :value="o.value">
+              {{ o.value }}{{ o.count ? ` (${o.count})` : '' }}
+            </option>
+          </optgroup>
         </select>
-        <input v-model="brand" class="mlib-input mlib-input--sm" list="mlib-brand-opts" placeholder="品牌过滤…" @keydown.enter="runFromFirst()" />
-        <input v-model="model" class="mlib-input mlib-input--sm" list="mlib-model-opts" placeholder="型号过滤…" @keydown.enter="runFromFirst()" />
-        <input v-model="category" class="mlib-input mlib-input--sm" list="mlib-category-opts" placeholder="分类过滤…" @keydown.enter="runFromFirst()" />
+        <input v-if="!shotMode" v-model="brand" class="mlib-input mlib-input--sm" list="mlib-brand-opts" placeholder="品牌过滤…" @keydown.enter="runFromFirst()" />
+        <input v-if="!shotMode" v-model="model" class="mlib-input mlib-input--sm" list="mlib-model-opts" placeholder="型号过滤…" @keydown.enter="runFromFirst()" />
+        <input v-if="!shotMode" v-model="category" class="mlib-input mlib-input--sm" list="mlib-category-opts" placeholder="分类过滤…" @keydown.enter="runFromFirst()" />
         <datalist id="mlib-brand-opts"><option v-for="o in brandOpts" :key="o" :value="o" /></datalist>
         <datalist id="mlib-model-opts"><option v-for="o in modelOpts" :key="o" :value="o" /></datalist>
         <datalist id="mlib-category-opts"><option v-for="o in categoryOpts" :key="o" :value="o" /></datalist>
@@ -516,11 +628,11 @@ function oRunAction(): void {
           <div v-else class="mlib-grid">
             <button
               v-for="(it, i) in items"
-              :key="keyOf(it) || i"
+              :key="(isShot(it) ? (String(it.shot_id ?? it.start_s) + ':') : '') + (keyOf(it) || i)"
               class="mlib-card"
-              :class="{ active: preview === it, checked: isSelected(it) }"
+              :class="{ active: preview === it, checked: isSelected(it), 'mlib-card--shot': isShot(it) }"
               type="button"
-              :title="`${mediaTypeLabel(String(it?.media_type || ''))}·点击预览`"
+              :title="isShot(it) ? `镜头片段 ${cardRange(it)}（${SHOT_PICK_SLICE ? '取用落切片临时文件' : '取用下载整条父源'}）` : `${mediaTypeLabel(String(it?.media_type || ''))}·点击预览`"
               @click="showPreview(it)"
             >
               <img
@@ -532,6 +644,8 @@ function oRunAction(): void {
                 @error="onThumbError(i)"
               />
               <span v-else class="mlib-thumb mlib-thumb--ph">{{ mediaTypeLabel(String(it?.media_type || '')) }}</span>
+              <!-- 镜头命中：左上角时长/时间范围徽标 -->
+              <span v-if="isShot(it)" class="mlib-shot-badge" :title="cardRange(it)">{{ cardDur(it) || cardRange(it) }}</span>
               <!-- 右上角勾选（@click.stop 不触发预览；跨页保留选择） -->
               <span
                 class="mlib-check"
@@ -546,7 +660,8 @@ function oRunAction(): void {
                 </svg>
               </span>
               <span class="mlib-card-main">{{ mainText(it) }}</span>
-              <span v-if="subText(it)" class="mlib-card-sub" :title="subText(it)">{{ subText(it) }}</span>
+              <span v-if="isShot(it)" class="mlib-card-sub mlib-card-sub--range">{{ cardRange(it) }}</span>
+              <span v-else-if="subText(it)" class="mlib-card-sub" :title="subText(it)">{{ subText(it) }}</span>
               <!-- 使用次数徽标（原素材=源热度：自身+分割片段聚合；分割片段=自身；缺失/0 不显示） -->
               <span v-if="usageOf(it) > 0" class="mlib-usage" title="该素材被草稿/成片引用的次数">已用 {{ usageOf(it) }}</span>
             </button>
@@ -588,6 +703,7 @@ function oRunAction(): void {
         <div class="mlib-pager-side">
           <button class="mlib-btn mlib-btn--ghost" :disabled="!items.length" @click="selectPageAll()">全选本页</button>
           <button class="mlib-btn mlib-btn--ghost" :disabled="!selectedCount" @click="clearSelection()">取消全选</button>
+          <button class="mlib-btn mlib-btn--danger" :disabled="!selectedCount || delBusy" :title="'删除勾选的全部素材（同时删 NAS 源文件，不可恢复）'" @click="deleteSelected()">{{ delBusy ? '删除中…' : `删除所选${selectedCount ? `（${selectedCount}）` : ''}` }}</button>
           <span class="mlib-pager-info">已选 {{ selectedCount }} 项（跨页保留）</span>
         </div>
         <div v-if="hasPager" class="mlib-pager-side">
@@ -763,6 +879,13 @@ function oRunAction(): void {
   font-size: 12px;
 }
 .mlib-btn--ghost:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); filter: none; }
+.mlib-btn--danger {
+  background: transparent;
+  color: var(--destructive, #e5484d);
+  border: 1px solid color-mix(in srgb, var(--destructive, #e5484d) 45%, transparent);
+  font-size: 12px;
+}
+.mlib-btn--danger:hover:not(:disabled) { background: var(--destructive, #e5484d); color: #fff; border-color: var(--destructive, #e5484d); filter: none; }
 
 .mlib-av { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 /* 在线搜索 tab（2026-11-13）：同 mlib-av 的填充语义 */
@@ -831,6 +954,36 @@ function oRunAction(): void {
   color: #fff;
   pointer-events: none;
 }
+
+/* 镜头级命中：左上角时长/时间范围徽标 + 卡片描边 + 副文案高亮 */
+.mlib-shot-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  pointer-events: none;
+}
+.mlib-card--shot { border-color: var(--primary); }
+.mlib-card-sub--range { color: var(--primary); }
+
+/* 镜头级开关（过滤条内） */
+.mlib-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 6px;
+}
+.mlib-toggle input { cursor: pointer; accent-color: var(--primary); }
 .mlib-thumb {
   width: 100%;
   aspect-ratio: 16 / 10;

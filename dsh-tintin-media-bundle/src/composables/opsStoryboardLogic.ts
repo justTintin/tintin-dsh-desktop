@@ -11,6 +11,10 @@
 // 服务端 Schema（API-GUIDE 已核实）：ScriptIn/Shot/ProductRef。
 // ═══════════════════════════════════════════════════════════════
 
+// 候选契约类型（仅类型引用，编译期擦除，无运行时依赖/循环；
+// storyboardShotMatchLogic 不反向 import 本文件）
+import type { StoryboardMaterialCandidate } from './storyboardShotMatchLogic'
+
 /* ── 画幅 ───────────────────────────────────────────────────── */
 
 export const RATIO_OPTIONS = ['9:16', '16:9', '1:1'] as const
@@ -71,6 +75,11 @@ export interface StoryboardShot {
   material_id: number
   /** 展示辅助（不上传）：素材名 */
   material_name?: string
+  /** 镜头级选中时间范围（设计 §9.1；整条素材为 null）。顶层字段，选中回写；
+   *  服务端 Shot 无此 schema，靠 extra=allow 透传往返（保存→读取需保留） */
+  material_slice?: { start_s: number; end_s: number } | null
+  /** 镜头级候选（设计 §9.1：现有契约扩展 start_s/end_s；整条素材候选可缺省时间范围） */
+  material_candidates?: StoryboardMaterialCandidate[]
   /** AI 生成的音效（2026-09-22 用户裁决「音效包装」：按该镜音效提示词生成的音频地址
    *  与时长；客户端态字段——toServerShot 不上传，服务端 Shot 契约无此字段） */
   sfxWavUrl?: string
@@ -87,9 +96,12 @@ export interface StoryboardShot {
   markAI?: boolean
 }
 
-/** 逐轨产物（local=本地落盘路径，合成/预览直接吃；url=远端地址） */
+/** 逐轨产物（local=本地落盘路径，合成/预览直接吃；url=远端地址）。
+ *  stock 轨扩展（客户端镜头级素材检索接入·自动绑定）：服务端镜头命中/素材库镜头项
+ *  写该轨时携带 parentId/startS/endS（整条父源 serve + 裁切时间范围，弹窗按范围播放）；
+ *  在线免版权（Pexels/Pixabay）产物不带这三字段，行为不变。 */
 export interface ShotTrackSlots {
-  stock?: { url: string; local: string; taskId?: string }
+  stock?: { url: string; local: string; taskId?: string; parentId?: number; startS?: number; endS?: number }
   gen?: { local: string; taskId?: string }
 }
 
@@ -111,6 +123,10 @@ export function normalizeShot(raw: unknown, fallbackIndex: number): StoryboardSh
     material_type: String(s.material_type ?? ''),
     material_hash: String(s.material_hash ?? ''),
     material_id: toMaterialId(s.material_id),
+    material_slice: normalizeMaterialSlice(s.material_slice),
+    material_candidates: Array.isArray(s.material_candidates)
+      ? (s.material_candidates as StoryboardMaterialCandidate[])
+      : undefined,
     /** 默认勾选素材（1126 续批：素材复选默认全选）——复选互不影响多选；
      *  恢复路径在其后按原始 shots 覆写。2026-11-28 A-Roll 退役按镜制：无 markARoll */
     markMaterial: true,
@@ -120,6 +136,17 @@ export function normalizeShot(raw: unknown, fallbackIndex: number): StoryboardSh
 function toMaterialId(v: unknown): number {
   const n = Number(v)
   return Number.isFinite(n) ? Math.trunc(n) : 0
+}
+
+/** material_slice 归一：合法对象 → {start_s,end_s}（number）；其余（含缺失/整条素材）→ null */
+function normalizeMaterialSlice(v: unknown): { start_s: number; end_s: number } | null {
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>
+    const start = Number(o.start_s)
+    const end = Number(o.end_s)
+    if (Number.isFinite(start) && Number.isFinite(end)) return { start_s: start, end_s: end }
+  }
+  return null
 }
 
 export interface ParseStoryboardResult {
@@ -299,6 +326,11 @@ export function toServerShot(s: StoryboardShot): Record<string, unknown> {
     material_type: s.material_type,
     material_hash: s.material_hash,
     material_id: toMaterialId(s.material_id),
+    // 镜头级：选中时间范围恒带（整条素材=null）；候选仅非空时带（服务端 extra=allow 透传）
+    material_slice: s.material_slice ?? null,
+    ...(s.material_candidates && s.material_candidates.length
+      ? { material_candidates: s.material_candidates }
+      : {}),
   }
 }
 

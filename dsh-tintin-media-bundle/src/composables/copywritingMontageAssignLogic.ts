@@ -8,8 +8,10 @@
 // 校验解析 → mergeTabAssignment 命中写回+缺口循环兜底 → planShotGroup 装填写 tab.clipGroups。
 // ═══════════════════════════════════════════════════════════════
 import { SHOT_TYPE_LABELS } from './copywritingMontageStep1SplitLogic'
+import type { SplitSceneRow } from './copywritingMontageStep1SplitLogic'
 import type { StoryboardShot } from './opsStoryboardLogic'
 import type { AssignPoolItem } from './copywritingMontageStep2ConcatLogic'
+import type { ShotHit } from './storyboardShotMatchLogic'
 
 /** 单脚本进 prompt 的候选素材总量帽（控制 token；超出按逐镜轮转保序截断） */
 export const ASSIGN_MATCH_CANDIDATE_CAP = 40
@@ -62,13 +64,17 @@ export function prefilterShotCandidates(
 }
 
 /** 单脚本候选集：逐镜预筛结果按名次轮转并集去重（保证每镜的前几名都进候选），
- *  超 cap 截断。返回保持轮转插入序（prompt 内按此序编 C 号） */
+ *  超 cap 截断。返回保持轮转插入序（prompt 内按此序编 C 号）。
+ *  serverPool（§D 服务端镜头池通道）：非空时与本地分割池 mergeAssignPools 并存，
+ *  复用同一「景别桶 + 时长窗 + 评分」预筛排序；不传时行为与旧版逐字节一致。 */
 export function buildAssignCandidateSet(
   shots: StoryboardShot[],
   pool: AssignPoolItem[],
   cap = ASSIGN_MATCH_CANDIDATE_CAP,
+  serverPool?: AssignPoolItem[],
 ): AssignPoolItem[] {
-  const lists = (shots || []).map((sh) => prefilterShotCandidates(sh, pool))
+  const effective = serverPool && serverPool.length ? mergeAssignPools(pool, serverPool) : pool
+  const lists = (shots || []).map((sh) => prefilterShotCandidates(sh, effective))
   const maxLen = lists.reduce((m, l) => Math.max(m, l.length), 0)
   const seen = new Set<string>()
   const out: AssignPoolItem[] = []
@@ -83,6 +89,114 @@ export function buildAssignCandidateSet(
     }
   }
   return out
+}
+
+// ── 服务端镜头池通道（客户端镜头级素材检索接入计划 §D）─────────────
+// POST /material/search/shots/batch 命中的镜头候选 → 分配池条目，与本地 /montage/split
+// 分割池并存。scene 复用 SplitSceneRow 形状（prefilter/planShotGroup 按 shotType/
+// duration/score/idx 排序原样可用）；额外携带 parentId/shotId/startS/endS 供
+// D-landing 走 /material/slice/task 裁临时文件入轨（不入库）。
+
+/** 服务端镜头池条目：AssignPoolItem 扩展切片定位字段（scene.idx 全局唯一递增） */
+export interface ServerShotPoolItem extends AssignPoolItem {
+  /** 父源视频 id（material_shots.parent_id） */
+  parentId: number
+  /** material_shots.id（slice/task 首选；缺失 → null） */
+  shotId: number | null
+  /** 命中时间范围（秒；slice 层转毫秒） */
+  startS: number
+  endS: number
+}
+
+/**
+ * 镜头命中 → 分配池条目（纯映射，无副作用）。scene.sourceName=`material://{parent}`
+ * 与本地分割行天然不撞 key；key=`material://{parent}#{start}-{end}` 供 mergeAssignPools 去重。
+ * startIdx 起递增保证 scene.idx 全局唯一（clipGroups 存 idx，须与本地池不冲突）。
+ * 命中缺省/非法（null、end≤start）仍产出条目（时长兜底 0，排序自然降级）。
+ */
+export function mapServerShotsToPool(hits: ReadonlyArray<ShotHit | null | undefined>, startIdx = 1): ServerShotPoolItem[] {
+  const out: ServerShotPoolItem[] = []
+  let idx = Math.max(1, Math.floor(Number(startIdx) || 1))
+  for (const h of hits || []) {
+    if (!h) continue
+    const startS = Math.max(0, Number(h.startS) || 0)
+    const endS = Math.max(startS, Number(h.endS) || 0)
+    const duration = Math.max(0, endS - startS)
+    const sourceName = `material://${h.parentId}`
+    const scene = {
+      idx,
+      name: h.filename || `${h.parentId}_${startS}-${endS}`,
+      sourceName,
+      startSec: startS,
+      endSec: endS,
+      duration,
+      description: h.reason || '',
+      analysis: h.reason || '',
+      score: Number(h.score) || 0,
+      clipUrl: '',
+      serverPath: sourceName,
+      downloadState: 'ok',
+      checked: true,
+      mediaType: 'video',
+    } as unknown as SplitSceneRow
+    out.push({ key: `${sourceName}#${Math.round(startS * 1000)}-${Math.round(endS * 1000)}`, scene, parentId: h.parentId, shotId: h.shotId ?? null, startS, endS })
+    idx++
+  }
+  return out
+}
+
+/** 池合并：base（本地分割池）优先，extra（服务端镜头池）补入，按 key 去重保序。
+ *  两侧同 key（同源同起止）时保留 base 版本，空/含 null 安全。 */
+export function mergeAssignPools(base: ReadonlyArray<AssignPoolItem | null | undefined>, extra: ReadonlyArray<AssignPoolItem | null | undefined>): AssignPoolItem[] {
+  const seen = new Set<string>()
+  const out: AssignPoolItem[] = []
+  for (const it of [...(base || []), ...(extra || [])]) {
+    if (!it || typeof it.key !== 'string') continue
+    if (seen.has(it.key)) continue
+    seen.add(it.key)
+    out.push(it)
+  }
+  return out
+}
+
+/**
+ * 服务端镜头条目 → 注入 scenes 选择池行（D-landing，对齐 useOnlineStockPicker.addOnlineToPool）。
+ * idx 取现有 scenes max 之后递增（与本地分割行不撞）；serverPath=`material://{parent}#{startMs}-{endMs}`
+ * 稳定唯一作去重键；clipUrl 由 opts.clipUrlOf 回填（解析后的切片产物 URL，GET 可下载），
+ * 未回填=空串（调用方先 requestShotSlice 取件再回填）。返回 {added,skipped,byIdx} 供上层
+ * 建立 scenes.idx → 服务端条目映射（回填/重试时定位）。纯函数仅 mutate scenes，无 IPC。
+ */
+export function addShotPoolToScenes(
+  items: ReadonlyArray<ServerShotPoolItem | null | undefined>,
+  scenes: SplitSceneRow[],
+  opts?: { clipUrlOf?: (item: ServerShotPoolItem) => string },
+): { added: number; skipped: number; byIdx: Map<number, ServerShotPoolItem> } {
+  const existing = new Set(scenes.map((s) => String(s?.serverPath ?? '')).filter(Boolean))
+  let nextIdx = scenes.reduce((m, s) => Math.max(m, Number(s?.idx) || 0), 0)
+  const byIdx = new Map<number, ServerShotPoolItem>()
+  let added = 0
+  let skipped = 0
+  for (const it of items || []) {
+    if (!it || !Number(it.parentId)) { skipped++; continue }
+    const sp = `material://${it.parentId}#${Math.round((Number(it.startS) || 0) * 1000)}-${Math.round((Number(it.endS) || 0) * 1000)}`
+    if (existing.has(sp)) { skipped++; continue }
+    nextIdx += 1
+    const src = it.scene || ({} as SplitSceneRow)
+    scenes.push({
+      ...src,
+      idx: nextIdx,
+      sourceName: sp,
+      serverPath: sp,
+      clipUrl: opts?.clipUrlOf?.(it) || '',
+      downloadState: 'pending',
+      checked: true,
+      mediaType: 'video',
+    })
+    existing.add(sp)
+    byIdx.set(nextIdx, it)
+    added += 1
+  }
+  return { added, skipped, byIdx }
 }
 
 /** 组智能匹配 prompt（单脚本一次 llm:chat）：候选按本地序编 C 号（LLM 只见 C 号，

@@ -38,6 +38,8 @@ const {
   playingMid, listAudioEl, playListRow,
   downloadRow, deleteRow,
   kindOverrides, setRowKind,
+  // 2026-12-03 用户裁决：多选 + 底部批量删除
+  selectedCount, toggleSelectRow, isSelectedRow, selectPageAllRows, clearRowSelection, deleteSelectedRows,
 } = s
 
 // ── 行内分类下拉（本地覆盖，见 useAudioGen 铁律注释）──
@@ -107,10 +109,29 @@ onMounted(() => {
           class="list-row"
           :class="{ active: playingMid === it.mid }"
           type="button"
-          :title="`${it.filename}\n分类: ${it.kindName}\n时长: ${it.durStr}\n大小: ${it.sizeStr}${it.scene ? `\n描述: ${it.scene}` : ''}`"
+          :title="`${it.filename}\n分类: ${it.kindName}\n时长: ${it.durStr}\n大小: ${it.sizeStr}${it.tagList.length ? `\n标签: ${it.tagList.join(' / ')}` : ''}`"
           @dblclick="playListRow(it)"
         >
+          <!-- 2026-12-03 用户裁决：行首多选勾选框（外层行是 button，用 span[role=checkbox] 避免嵌套交互元素） -->
+          <span
+            class="row-check"
+            :class="{ 'row-check--on': isSelectedRow(it) }"
+            role="checkbox"
+            tabindex="-1"
+            :aria-checked="isSelectedRow(it)"
+            title="选择"
+            @click.stop="toggleSelectRow(it)"
+            @dblclick.stop
+            @keydown.enter.stop="toggleSelectRow(it)"
+          >
+            <svg v-if="isSelectedRow(it)" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+          </span>
           <span class="row-name" :title="it.filename">{{ it.filename }}</span>
+          <!-- 2026-12-03：服务端分析标签徽章 -->
+          <span v-if="it.tagList.length" class="row-tags">
+            <span v-for="tag in it.tagList.slice(0, 4)" :key="tag" class="tag-badge">{{ tag }}</span>
+            <span v-if="it.tagList.length > 4" class="tag-badge tag-badge--more">+{{ it.tagList.length - 4 }}</span>
+          </span>
           <select
             :class="['row-kind', 'kind-edit', 'kind--' + (kindValueOf(it) || 'none')]"
             :value="kindValueOf(it)"
@@ -164,6 +185,15 @@ onMounted(() => {
             @change="doSearch()"
           />
         </div>
+      </div>
+
+      <!-- 2026-12-03 用户裁决：多选底部操作条（全选本页/取消/删除所选，与图视一致） -->
+      <div class="list-select">
+        <button class="sel-btn" type="button" :disabled="!listRows.length" @click="selectPageAllRows()">全选本页</button>
+        <button class="sel-btn" type="button" :disabled="!selectedCount" @click="clearRowSelection()">取消全选</button>
+        <span class="sel-info">已选 {{ selectedCount }} 项</span>
+        <span class="flex-spacer" />
+        <button class="sel-btn sel-btn--danger" type="button" :disabled="!selectedCount" title="删除选中的音频（同时删 NAS 源文件，不可恢复）" @click="deleteSelectedRows()">删除所选{{ selectedCount ? `（${selectedCount}）` : '' }}</button>
       </div>
     </aside>
 
@@ -262,7 +292,7 @@ onMounted(() => {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(360px, 6fr) 4fr; /* 2026-09-05 用户裁决：左右 6:4 */
+  grid-template-columns: minmax(360px, 7fr) 3fr; /* 2026-12-03 用户裁决：左右 7:3（原 6:4） */
   gap: var(--space-4);
   align-items: stretch;
 }
@@ -332,6 +362,42 @@ onMounted(() => {
   background: color-mix(in srgb, var(--primary) 10%, transparent);
   box-shadow: inset 3px 0 0 var(--primary);
 }
+/* 2026-12-03 用户裁决：行首多选勾选框 */
+.row-check {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: #fff;
+  cursor: pointer;
+}
+.row-check--on { background: var(--primary); border-color: var(--primary); }
+/* 2026-12-03 用户裁决：多选底部操作条 */
+.list-select {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+.sel-btn {
+  height: 26px;
+  padding: 0 var(--space-3);
+  background: var(--surface-container);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sel-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.sel-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.sel-btn--danger { color: var(--destructive, #e5484d); border-color: color-mix(in srgb, var(--destructive, #e5484d) 45%, transparent); }
+.sel-btn--danger:hover:not(:disabled) { background: var(--destructive, #e5484d); color: #fff; border-color: var(--destructive, #e5484d); }
+.sel-info { font-size: 12px; color: var(--muted-foreground); }
 .row-name {
   flex: 1 1 auto;
   overflow: hidden;
@@ -371,6 +437,30 @@ select.row-kind.kind--none { background: var(--surface-container); color: var(--
 select.row-kind.kind--music:hover, select.row-kind.kind--sfx:hover,
 select.row-kind.kind--voice:hover, select.row-kind.kind--none:hover { border-color: var(--primary); }
 .row-meta { flex: 0 0 auto; width: 48px; text-align: right; color: var(--muted-foreground); }
+
+/* 2026-12-03：服务端分析标签徽章行 */
+.row-tags {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+  min-width: 0;
+}
+.tag-badge {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 3px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+.tag-badge--more {
+  background: var(--surface-container);
+  color: var(--muted-foreground);
+}
 
 /* 行内 播放/下载/删除 图标按钮（2026-09-05 用户裁决：去边框去底色的 ghost 样式，
    32px 热区不变，图标本体加大到 18px——之前只是框大图标小） */

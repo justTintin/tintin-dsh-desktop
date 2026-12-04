@@ -371,6 +371,23 @@ describe('CopywritingStoryboard 渲染冒烟（1105 收起/展开）', () => {
     expect(gen).toContain('12s')
   })
 
+  it('stock 轨带裁切范围（自动绑定 §C）：回退父源 url 预览 + 裁切角标', async () => {
+    const { shell } = fakeShell()
+    shell.s.storyboards.value = [tab('t1', '痛点式', [shot({
+      slots: { stock: { url: 'http://srv/material/serve?id=5', local: '', parentId: 5, startS: 12, endS: 16.5 } },
+    })])]
+    shell.s.activeStoryboardId.value = 't1'
+    shell.s.copyShots.value = shell.s.storyboards.value[0]!.shots
+    storyboardShotsExpanded.value = true
+    const html = await renderWithShell(CopywritingStoryboard, shell, { mode: 'material' })
+    // local 空→回退整条父源 serve url（track-media 渲染）+ 裁切角标
+    expect(html).toContain('track-media')
+    expect(html).toContain('track-range-badge')
+    expect(html).toContain('裁切 12.0s–16.5s')
+    // 未点击（clipPlayIdx<0）：裁切播放弹窗不渲染
+    expect(html).not.toContain('clip-play-video')
+  })
+
   it('克隆声音显示在每个 tab 的视频文案下面（2026-11-05 用户裁定，随标签/收起不控制）', async () => {
     const { shell } = fakeShell()
     shell.s.storyboards.value = [tab('t1', '痛点式', [shot()], { voiceWav: 'D:/x/a.wav', voiceDurSec: 30.2 })]
@@ -559,6 +576,43 @@ describe('分镜卡展开契约（进面板自动展开）', () => {
   })
   it('第四步（包装交付）面板挂载即置 storyboardShotsExpanded=true（既有先例钉住）', () => {
     expect(step4PanelSrc).toContain("onMounted(() => { storyboardShotsExpanded.value = true })")
+  })
+})
+
+// ── 源码契约（客户端镜头级素材检索接入·自动绑定 §B/§C/§D）：门控放开 + 自动绑定
+//    编排 + 裁切播放弹窗 + 单镜素材库 tab（弹窗/tab 藏在内部状态后，SSR 不渲染，读源码钉死）──
+const storyboardSrc = readFileSync(new URL('../src/components/media-tools/copywriting-montage/CopywritingStoryboard.vue', import.meta.url), 'utf8')
+const trackTileSrc = readFileSync(new URL('../src/components/media-tools/copywriting-montage/TrackTile.vue', import.meta.url), 'utf8')
+describe('分镜自动绑定在线搜索轨契约（§B/§C/§D）', () => {
+  it('第三步面板：放开 SERVER_SHOT_POOL + clipGroups 不受影响的子门控', () => {
+    expect(step2PanelSrc).toContain('const SERVER_SHOT_POOL: boolean = true')
+    expect(step2PanelSrc).toContain('const MERGE_SERVER_POOL_TO_CLIPGROUPS: boolean = false')
+    // 并入 clipGroups 的分支受子门控约束（放开主门控不改手动智能匹配结果）
+    expect(step2PanelSrc).toContain('if (SERVER_SHOT_POOL && MERGE_SERVER_POOL_TO_CLIPGROUPS)')
+  })
+  it('第三步面板：自动绑定逐镜编排 + watch 首次有镜脚本触发（修挂载时机）+ 全局进度', () => {
+    expect(step2PanelSrc).toContain('async function runAutoBindOnlineTrack()')
+    expect(step2PanelSrc).toContain('void runAutoBindOnlineTrack()')
+    // 触发改为 watch 首次就绪 + 立即尝试（不用 immediate watch，避免回调命中 unwatch TDZ）
+    expect(step2PanelSrc).toContain('function maybeStartAutoBind()')
+    expect(step2PanelSrc).toContain('autoBindUnwatch = watch(')
+    expect(step2PanelSrc).toContain('maybeStartAutoBind()')
+    expect(step2PanelSrc).toContain('markStockSearch')
+    expect(step2PanelSrc).toContain('autoBindBusy')
+    expect(step2PanelSrc).toContain('planAutoBind')
+    expect(step2PanelSrc).toContain('bindStockShotSlot')
+  })
+  it('分镜卡：带裁切范围 stock 瓦片点击开弹窗 + 素材库 tab', () => {
+    expect(storyboardSrc).toContain('openClipPlay')
+    expect(storyboardSrc).toContain('clampToRange')
+    expect(storyboardSrc).toContain('MaterialLibPickPanel')
+    expect(storyboardSrc).toContain('>素材库<')
+    expect(storyboardSrc).toContain('onShotLibAdd')
+  })
+  it('TrackTile：hasRange 点击 emit open + 裁切角标（无 range 保持内联播放）', () => {
+    expect(trackTileSrc).toContain("emit('open')")
+    expect(trackTileSrc).toContain('track-range-badge')
+    expect(trackTileSrc).toContain('hasRange')
   })
 })
 

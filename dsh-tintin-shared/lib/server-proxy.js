@@ -126,9 +126,15 @@ export const API_ENDPOINTS = {
   workflow: { run: '/workflow/run' },
   material: {
     list: '/material/list', search: '/material/search', serve: '/material/serve',
+    thumbnail: '/material/thumbnail',
     ocr: '/material/ocr', stockSearch: '/material/stock_search', scoreClip: '/material/score-clip',
     webDownload: '/material/web_download', webDownloadStatus: (id) => `/material/web_download/${id}`,
-    enqueueAnalysis: '/material/enqueue_analysis', scan: '/material/scan'
+    enqueueAnalysis: '/material/enqueue_analysis', scan: '/material/scan',
+    // 镜头级检索/切片（设计 §8；与 media-bundle server-api.ts / ops-bundle apiPaths.ts 同步）
+    searchShots: '/material/search/shots', searchShotsBatch: '/material/search/shots/batch',
+    slice: '/material/slice', sliceTask: '/material/slice/task',
+    shotsStatus: '/material/shots/status', indexShots: '/material/index/shots',
+    shotThumb: (id) => `/material/shot_thumb/${encodeURIComponent(String(id))}`
   },
   montage: { split: '/montage/split', concat: '/montage/concat', bgm: '/montage/bgm', auto: '/montage/auto' },
   audio: { genBgm: '/audio/gen/bgm', genSfx: '/audio/gen/sfx', bgmUpload: '/audio/bgm/upload', libraryUpload: '/audio/library/upload', sfxAnalyze: '/sfx/analyze' },

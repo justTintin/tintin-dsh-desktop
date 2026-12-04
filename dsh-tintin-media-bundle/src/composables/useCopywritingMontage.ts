@@ -526,6 +526,8 @@ export function useCopywritingMontage() {
     syncArollPreset: async (imagePath: string) => { await syncArollRhythmPreset(activeStoryboard.value!, imagePath) },
     // A-Roll 按需建档（2026-11-29 步骤重排：声音/A-Roll 在第 1 步，此时标签通常还没有分镜）
     ensureScriptId: (tab: StoryboardTab) => ensureTabScriptRecord(tab),
+    // 自动绑定/素材库取用写 stock 轨的整条父源 serve URL（数据层拼装，IRON-06）
+    ensureServerUrl,
   })
 
   return {
@@ -595,6 +597,10 @@ export function useCopywritingMontage() {
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial, genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
     shotMatBusy: shotMat.busy, shotMatMsg: shotMat.msg, shotMatMsgs: shotMat.groupMsgs, genShotMaterial: shotMat.generate, addOnlineShotMaterial: shotMat.addOnline,
     shotMatActiveGroup: shotMat.activeGroup, // 停止按钮只出现在跑批组（2026-11-27 用户裁决）
+    // 服务端镜头命中/素材库镜头项写该镜 stock 轨（自动绑定 §B/§D，数据层拼 URL）
+    bindStockShotSlot: shotMat.bindStockShotSlot,
+    // 自动绑定逐镜瓦片进度（§B）：激活 tab 内该镜 stock 轨 searching/clear
+    markStockSearch: shotMat.markStockSearch,
     // 逐镜逐轨生成状态 + 批量入口（2026-11-26 四源四轨裁决：产物写 shot.slots 各轨占位）
     shotGenStates: shotMat.states, shotGenActiveOf: shotMat.active, shotGenStateOf: shotMat.stateOf,
     shotBatchAI: shotMat.batchGenerateAI, shotBatchProgressOf: shotMat.batchProgressOf,

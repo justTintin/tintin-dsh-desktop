@@ -23,9 +23,18 @@ export const API_PATHS = {
     list:        '/material/list',
     search:      '/material/search',
     serve:       '/material/serve',
+    thumbnail:   '/material/thumbnail',
     ocr:         '/material/ocr',
     stockSearch: '/material/stock_search',
     scoreClip:   '/material/score-clip',
+    // 镜头级检索/切片（素材管理与镜头匹配设计 §8；与自媒体包 server-api.ts 同步）
+    searchShots:      '/material/search/shots',
+    searchShotsBatch: '/material/search/shots/batch',
+    slice:            '/material/slice',
+    sliceTask:        '/material/slice/task',
+    shotsStatus:      '/material/shots/status',
+    indexShots:       '/material/index/shots',
+    shotThumb:        (id: string | number) => `/material/shot_thumb/${encodeURIComponent(String(id))}`,
   },
   montage: {
     split:    '/montage/split',

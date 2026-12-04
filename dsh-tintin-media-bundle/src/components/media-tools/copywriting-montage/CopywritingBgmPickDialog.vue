@@ -132,11 +132,16 @@ defineExpose({ show: openBgmPickDlg })
               :key="it.mid"
               class="bgm-pick-row"
               :class="{ picked: bgmPickDlg.pickedMid === it.mid, playing: playingMid === it.mid }"
-              :title="`${it.filename}\n分类: ${it.kindName}\n时长: ${it.durStr}\n大小: ${it.sizeStr}`"
+              :title="`${it.filename}\n分类: ${it.kindName}\n时长: ${it.durStr}\n大小: ${it.sizeStr}${it.tagList.length ? `\n标签: ${it.tagList.join(' / ')}` : ''}`"
               @click="bgmPickDlg.pickedMid = it.mid"
               @dblclick="playListRow(it)"
             >
               <span class="bgm-pick-name" :title="it.filename">{{ it.filename }}</span>
+              <!-- 2026-12-03：服务端分析标签徽章 -->
+              <span v-if="it.tagList.length" class="bgm-tag-badges">
+                <span v-for="tag in it.tagList.slice(0, 4)" :key="tag" class="bgm-tag-badge">{{ tag }}</span>
+                <span v-if="it.tagList.length > 4" class="bgm-tag-badge bgm-tag-badge--more">+{{ it.tagList.length - 4 }}</span>
+              </span>
               <span class="vd-tag muted-tag">{{ it.kindName }}</span>
               <span class="bgm-pick-meta">{{ it.durStr }}</span>
               <span class="bgm-pick-meta">{{ it.sizeStr }}</span>
@@ -371,4 +376,28 @@ defineExpose({ show: openBgmPickDlg })
 .bgm-pick-right-audio { width: 100%; height: 36px; }
 
 .bgm-pick-right-tip { margin: 0; font-size: 11px; color: var(--muted-foreground); }
+
+/* 2026-12-03：BGM 选择弹窗行内标签徽章 */
+.bgm-tag-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+}
+.bgm-tag-badge {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 3px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+.bgm-tag-badge--more {
+  background: var(--surface-container);
+  color: var(--muted-foreground);
+}
 </style>

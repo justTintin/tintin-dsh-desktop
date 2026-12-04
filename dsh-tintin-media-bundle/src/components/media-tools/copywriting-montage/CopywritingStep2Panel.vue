@@ -7,6 +7,8 @@
 // 注：toAbsolute 在面板内以原名解构，模板沿用原别名 vdToAbsolute（与 Shell 等价）。
 // ═══════════════════════════════════════════════════════════════
 import { ref, reactive, computed, watch, inject, onMounted, onUnmounted } from 'vue'
+// §7.2/§7.3 切片/合成临时文件 TTL 清理（数据层；挂载时清理超期项）
+import { pruneExpiredSliceTemp } from '@/composables/sliceCacheTtl'
 import TButton from '@/components/common/TButton.vue'
 import TSelect from '@/components/common/TSelect.vue'
 import WbPickProductPanel from '@/components/workbench/WbPickProductPanel.vue'
@@ -17,9 +19,10 @@ import { libMid, libName, libSub, srcSummaryOf, SPLIT_MODE_OPTIONS } from '@/com
 import { parseScriptDetail } from '@/composables/opsStoryboardLogic'
 import { resolveShotTrack, arollBaseAvailable } from '@/composables/copywritingMontageTrackLogic'
 import { copyPreviewText, SHOT_TYPE_COLORS, SHOT_TYPE_LABELS, buildAssignPool } from '@/composables/copywritingMontageLogic'
-import { buildAssignCandidateSet, buildAssignMatchPrompt, parseAssignMatchResponse, mergeTabAssignment, planShotGroup, prefilterShotCandidates, topUpClipGroups } from '@/composables/copywritingMontageAssignLogic'
+import { buildAssignCandidateSet, buildAssignMatchPrompt, parseAssignMatchResponse, mergeTabAssignment, planShotGroup, prefilterShotCandidates, topUpClipGroups, mergeAssignPools, addShotPoolToScenes } from '@/composables/copywritingMontageAssignLogic'
 import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
-import { fetchMaterialGrid, fetchMaterialDistinct, type PickerItem } from '@/composables/useWorkbenchPickers'
+import { fetchMaterialGrid, fetchMaterialDistinct, fetchShotPool, requestShotSlice, type PickerItem } from '@/composables/useWorkbenchPickers'
+import { planAutoBind } from '@/composables/autoBindOnlineTrackLogic'
 import { storyboardShotsExpanded } from '@/composables/storyboardShotsState'
 
 import { buildMediaServeUrl, buildMediaThumbUrl } from '@/composables/workbenchChatContext'
@@ -35,6 +38,9 @@ const { step, go, steps } = shell
 // 视频素材步默认展开分镜卡（2026-11-27 用户裁决：进第三步直接看到脚本——全局展开
 // 态默认收起，进入本步自动展开；用户仍可手动收起。Step4Panel 同款先例）
 onMounted(() => { storyboardShotsExpanded.value = true })
+// §7.2/§7.3 进入混剪第二步：清理超过 TTL 的切片/合成临时文件（独立 onMounted，
+// 不并入上方展开契约钉死的挂载钩子；best-effort，无桥接/失败静默降级）
+onMounted(() => { void pruneExpiredSliceTemp().catch(() => { /* 清理失败不阻断主流程 */ }) })
 const isDark = useHostDark() // 弹窗 teleport 到 body（App 根外），暗色类需显式绑定（2026-11-05 白弹窗报障）
 const {
   // 参数与方案（2026-09-23 用户裁决：输出画幅/时长限制/转场动画/输出帧率改用按
@@ -63,6 +69,10 @@ const {
   copyViewDlg, viewPlanCopy, closeCopyView, planMenu, openPlanMenu, closePlanMenu,
   onDetailDragStart, onDetailDragEnd, onDetailDrop, toggleClipDeleted,
   toAbsolute: vdToAbsolute,
+  // 服务端镜头命中写该镜 stock 轨（自动绑定 §B，数据层拼 URL，IRON-06）
+  bindStockShotSlot,
+  // 自动绑定逐镜瓦片进度（§B）
+  markStockSearch,
 } = shell.s
 
 // ── 素材来源 tabs（2026-09-21 用户裁决：本地上传/素材库/在线库/AI生成/混合；
@@ -398,6 +408,18 @@ const splitTableVisible: boolean = false
  *  → LLM 候选内语义精选 → 校验解析；失败/缺槽按原循环轮转兜底（全局镜头序跨脚本连续
  *  取模，各素材使用次数均衡）。素材来源将来含在线/AI 生成时同样进 buildAssignPool 池 */
 const smartAssignBusy = ref(false)
+/** 服务端镜头池通道（客户端镜头级素材检索接入计划 §D）：放开——进入第三步自动逐镜
+ *  跑服务端镜头检索绑定到「在线搜索」轨占位（§B runAutoBindOnlineTrack）。 */
+const SERVER_SHOT_POOL: boolean = true
+/** 是否把服务端镜头池并入智能匹配的 clipGroups 素材绑定轨（自动绑定 §B 决策：不影响
+ *  手动智能匹配结果）。默认 false——放开主门控后 clipGroups 仍只用本地分割池，行为逐字节不变。 */
+const MERGE_SERVER_POOL_TO_CLIPGROUPS: boolean = false
+/** 自动绑定客户端超时保护（§B 用户裁决：默认 5 分钟，超时可配置常量）：超时静默中止、
+ *  保留手动「智能匹配 / 在线搜索」按钮。 */
+const AUTO_BIND_TIMEOUT_MS = 5 * 60_000
+/** 逐镜「匹配中」最短停留（2026-12-04 用户裁决：命中/无命中后不立即 clear，
+ *  至少让瓦片显Searching这么久再回落，避免快响应下「匹配中」一闪而不见）。 */
+const AUTO_BIND_MIN_SEARCH_DWELL_MS = 500
 /** 组标题计数（2026-11-26 用户裁决：每组标题后带该组视频素材信息，随左列复选变化——
  *  AI生成=batchProgressOf('ai') 与批量生成同一口径；素材库=markMaterial 复选镜数，
  *  完成该镜素材绑定组有货） */
@@ -490,6 +512,32 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
     return
   }
   smartAssignBusy.value = true
+  // ── 服务端镜头池通道（计划 §D）：命中片段渲染走 /material/slice[/task] 临时文件入轨
+  //    （不入素材库），与本地分割池并存。关闭时 assignPool===pool，行为逐字节不变。──
+  let assignPool = pool
+  if (SERVER_SHOT_POOL && MERGE_SERVER_POOL_TO_CLIPGROUPS) {
+    try {
+      const markedForPool = tabs.flatMap((tb) => tb.shots.filter((s) => s.markMaterial)
+        .map((s) => ({ visual: s.visual, audio: s.audio, name: s.material_name, duration: Number(s.duration) || 0 })))
+      const serverItems = await fetchShotPool(markedForPool, { topK: 8, startIdx: 100000 })
+      if (serverItems.length) {
+        // 逐条裁切片段的临时产物 URL（GET 可下载）；取件失败该条跳过入轨（回退仅本地池）
+        const clipUrlByKey = new Map<string, string>()
+        for (const it of serverItems) {
+          try {
+            const url = await requestShotSlice({ shotId: it.shotId, parentId: it.parentId, materialId: it.parentId, startS: it.startS, endS: it.endS, score: Number(it.scene.score) || 0, thumbUrl: '', filename: it.scene.name, reason: '' })
+            if (url) clipUrlByKey.set(it.key, url)
+          } catch (e) { clientError('copywriting-montage', '镜头切片取件失败（该条跳过入轨）', errText(e)) }
+        }
+        const resolvable = serverItems.filter((it) => clipUrlByKey.has(it.key))
+        const { byIdx } = addShotPoolToScenes(resolvable, scenes.value, { clipUrlOf: (it) => clipUrlByKey.get(it.key) || '' })
+        const injected = [...byIdx].map(([idx, it]) => ({ key: it.key, scene: { ...it.scene, idx } }))
+        assignPool = mergeAssignPools(pool, injected)
+      }
+    } catch (e) {
+      clientError('copywriting-montage', '服务端镜头池不可用（回落本地分割池）', errText(e))
+    }
+  }
   let cyclicK = 0
   let total = 0
   let aiHit = 0
@@ -510,7 +558,7 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
       if (!marked.length) { tab.clipGroups = tab.shots.map(() => []); continue }
       statusText.value = `智能匹配中（第 ${ti + 1}/${tabs.length} 个分镜脚本）…`
       const markedShots = marked.map((x) => x.s)
-      const candidates = buildAssignCandidateSet(markedShots, pool)
+      const candidates = buildAssignCandidateSet(markedShots, assignPool)
       let parsed: Map<number, number> | null = null
       try {
         const { systemPrompt, userPrompt } = buildAssignMatchPrompt(markedShots, candidates)
@@ -530,7 +578,7 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
         failedTabs.push(tab.name)
         parsed = null
       }
-      const { idxs, matched, nextK } = mergeTabAssignment(markedShots.length, parsed, candidates, pool, cyclicK)
+      const { idxs, matched, nextK } = mergeTabAssignment(markedShots.length, parsed, candidates, assignPool, cyclicK)
       cyclicK = nextK
       // 一镜多片装填（2026-09-22 用户裁决开工：方案C——主片按镜标×0.9 封镜，末端超长
       // 裁剪到剩余量；每镜绑定组写 tab.clipGroups，确认预合成按组渲染/拼接）
@@ -554,11 +602,11 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
         const shim = voiceScale !== 1 ? { ...shot, duration: Math.max(0.1, (Number(shot.duration) || 0) * voiceScale) } : shot
         let primaryIdx = idxs[markedIdx] ?? -1
         if (primaryIdx >= 0 && (runUsage.get(primaryIdx) ?? 0) > 0) {
-          const alt = prefilterShotCandidates(shot, pool)
+          const alt = prefilterShotCandidates(shot, assignPool)
             .find((c) => c.scene.idx !== primaryIdx && (runUsage.get(c.scene.idx) ?? 0) === 0)
           if (alt) primaryIdx = alt.scene.idx
         }
-        const fill = planShotGroup(shim, primaryIdx, pool, { usage: runUsage })
+        const fill = planShotGroup(shim, primaryIdx, assignPool, { usage: runUsage })
         fill.idxs.forEach((i2) => runUsage.set(i2, (runUsage.get(i2) ?? 0) + 1))
         groups.push(fill.idxs)
         if (fill.idxs.some((i2) => !usedSegs.has(i2))) assignedShots += 1
@@ -566,7 +614,7 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
         coveredAll += fill.coveredSec
         targetAll += Math.max(0, (Number(shot.duration) || 0) * voiceScale)
         total += 1 // 只计素材复选镜（2026-11-26 用户裁决：匹配范围=素材占位镜）
-        const first = pool.find((pc) => pc.scene.idx === (fill.idxs[0] ?? -1))
+        const first = assignPool.find((pc) => pc.scene.idx === (fill.idxs[0] ?? -1))
         if (first && shot) {
           shot.material_path = first.scene.clipUrl || first.scene.name || ''
           shot.material_type = 'video'
@@ -577,13 +625,110 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
     }
     const fallback = total - aiHit
     const failNote = failedTabs.length ? `；脚本「${failedTabs.join('」「')}」LLM 不可用已整组兜底` : ''
-    assignMsg.value = `智能匹配完成：素材复选 ${total} 镜，选择池 ${pool.length} 段已分配到 ${assignedShots} 镜（循环补位 ${fallback}）；AI 命中 ${aiHit}；装填后画面 Σ${coveredAll.toFixed(1)}s（镜标设计 Σ${targetAll.toFixed(1)}s）${failNote}`
+    assignMsg.value = `智能匹配完成：素材复选 ${total} 镜，选择池 ${assignPool.length} 段已分配到 ${assignedShots} 镜（循环补位 ${fallback}）；AI 命中 ${aiHit}；装填后画面 Σ${coveredAll.toFixed(1)}s（镜标设计 Σ${targetAll.toFixed(1)}s）${failNote}`
     // 2026-09-23 用户裁决：匹配为探索动作不再触发同步——脚本库同步点收敛到
     // 「生成剪辑方案」定稿时（onConfirmCompose await sync）
   } finally {
     smartAssignBusy.value = false
   }
 }
+
+// ── 自动绑定「在线搜索」轨（客户端镜头级素材检索接入·自动绑定 §B）──
+// 进入第三步自动逐镜（纳入所有镜，不按 markMaterial 过滤）用服务端镜头检索
+// （fetchShotPool → ServerShotPoolItem）取 top-1 命中，经 planAutoBind 选择后由
+// bindStockShotSlot 写 shot.slots.stock（整条父源 serve + 裁切范围）。不触碰 clipGroups。
+// 客户端超时保护（AUTO_BIND_TIMEOUT_MS）；超时/离线静默中止并提示，保留手动按钮。
+/** 一次性防重复挂载重跑 + 取消标志（卸载/超时置 true，逐镜循环提前退出） */
+let autoBindRan = false
+let autoBindCancelled = false
+/** 全局自动绑定进度条状态（§B 用户裁决：全局一次性 + 顶部状态条） */
+const autoBindBusy = ref(false)
+const autoBindDone = ref(0)
+const autoBindTotal = ref(0)
+onUnmounted(() => { autoBindCancelled = true })
+
+async function runAutoBindOnlineTrack(): Promise<void> {
+  if (!SERVER_SHOT_POOL || autoBindRan || autoBindCancelled) return
+  const tabs = storyboards.value
+  if (!tabs.some((tb) => tb.shots.length)) return
+  autoBindRan = true
+  autoBindBusy.value = true
+  autoBindDone.value = 0
+  autoBindTotal.value = tabs.reduce((n, tb) => n + tb.shots.length, 0)
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const doBind = async (): Promise<void> => {
+    let bound = 0
+    for (const tab of tabs) {
+      if (autoBindCancelled) break
+      const isActiveTab = tab === activeStoryboard.value
+      for (let si = 0; si < tab.shots.length; si++) {
+        if (autoBindCancelled) break
+        const shot = tab.shots[si]
+        // 逐镜瓦片进度：仅激活 tab 的镜能在瓦片上显「匹配中」（状态表按激活 tab 内序号键）
+        // 记录置 searching 时刻，finally 保证最短停留后再 clear（避免快响应下一闪而过）
+        const searchT0 = isActiveTab ? Date.now() : 0
+        if (isActiveTab) markStockSearch(si, 'searching')
+        try {
+          // 逐镜调用（batch 会扁平化丢失镜归属）；取相关度 top-3 交由 planAutoBind 选首个合法命中
+          const candidates = await fetchShotPool(
+            [{ visual: shot.visual, audio: shot.audio, name: shot.material_name, duration: Number(shot.duration) || 0 }],
+            { topK: 3, startIdx: 100000 },
+          )
+          const [action] = planAutoBind([{ shot, candidates }])
+          if (action) {
+            await bindStockShotSlot(shot, { parentId: action.parentId, startS: action.startS, endS: action.endS })
+            bound++
+          }
+        } catch (e) {
+          clientError('copywriting-montage', '自动绑定逐镜检索失败（该镜跳过）', errText(e))
+        } finally {
+          // 命中→瓦片显视频（slot.url）；无命中/失败→回落占位；clear 仅清 searching 态不误伤真实生成
+          if (isActiveTab) {
+            // 最短停留：未达 AUTO_BIND_MIN_SEARCH_DWELL_MS 且未取消则补齐再 clear（取消路径立即退出）
+            const remain = AUTO_BIND_MIN_SEARCH_DWELL_MS - (Date.now() - searchT0)
+            if (remain > 0 && !autoBindCancelled) await new Promise((r) => setTimeout(r, remain))
+            markStockSearch(si, 'clear')
+          }
+          autoBindDone.value++
+        }
+      }
+    }
+    if (!autoBindCancelled) {
+      assignMsg.value = bound > 0
+        ? `自动绑定完成：${bound}/${autoBindTotal.value} 镜已绑定在线搜索素材（点击瓦片可预览裁切范围、手动调整）。`
+        : `自动绑定已完成：${autoBindTotal.value} 镜均无服务端镜头命中（可手动点「智能匹配」或单镜「在线搜索/素材库」）。`
+    }
+  }
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { timedOut = true; autoBindCancelled = true; reject(new Error('auto-bind-timeout')) }, AUTO_BIND_TIMEOUT_MS)
+  })
+  try {
+    await Promise.race([doBind(), timeout])
+  } catch (e) {
+    clientError('copywriting-montage', '自动绑定在线搜索轨未完成', errText(e))
+    assignMsg.value = timedOut
+      ? '自动绑定超时未完成，可手动点「智能匹配」或单镜「在线搜索」。'
+      : '自动绑定未完成（服务端镜头检索不可用），可手动点「智能匹配」或单镜「在线搜索」。'
+  } finally {
+    if (timer) clearTimeout(timer)
+    autoBindBusy.value = false
+    // 超时/中断路径下清理激活 tab 残留 searching 态（clear 仅针对 searching；fake/无 shots 防御）
+    const at = activeStoryboard.value
+    if (at && Array.isArray(at.shots)) at.shots.forEach((_s, si) => markStockSearch(si, 'clear'))
+  }
+}
+// 触发时机（§B bug 修）：storyboards 可能晚于挂载异步加载完——首次出现有镜脚本即触发一次
+// （原 onMounted 只跑一次、脚本未加载会永久错过）；runAutoBindOnlineTrack 内 autoBindRan 去重。
+// 不用 immediate watch：其回调在 watch() 赋值前同步执行会命中 autoBindUnwatch TDZ（SSR 冒烟实测崩溃）。
+let autoBindUnwatch: (() => void) | null = null
+function maybeStartAutoBind(): void {
+  if (!storyboards.value.some((tb) => tb.shots.length)) return
+  void runAutoBindOnlineTrack()
+  if (autoBindUnwatch) { autoBindUnwatch(); autoBindUnwatch = null }
+}
+autoBindUnwatch = watch(() => storyboards.value.some((tb) => tb.shots.length), (ready) => { if (ready) maybeStartAutoBind() })
+maybeStartAutoBind()
 
 /** 生成剪辑方案（2026-09-22 用户裁决·架构：虚拟时间轴——出方案即就绪，不再渲染
  *  预合成 mp4；导出草稿直接按方案逐镜片段+useDurs 源裁剪组装，转场/时长进剪映可编辑）：
@@ -649,6 +794,12 @@ function scoreClass(score: number | undefined): string {
 <template>
       <VdStepBar :step="step" :steps="steps" @go="go" /><!-- 步骤条=最高布局层级（卡片框上面，同上一步/下一步层） -->
       <section class="card">
+        <!-- 自动绑定全局进度条（§B）：进入第三步服务端镜头检索自动进行时顶部常驻，
+             不随激活 tab 切换消失（逐镜瓦片进度仅当该 tab 为激活时可见） -->
+        <div v-if="autoBindBusy" class="autobind-bar">
+          <span class="autobind-spin" aria-hidden="true"></span>
+          <span class="autobind-text">正在自动绑定在线搜索素材…（已处理 {{ autoBindDone }}/{{ autoBindTotal }} 镜）</span>
+        </div>
         <!-- 分镜脚本（2026-09-21 用户裁决：上一步的分镜脚本在页面顶部显示（material 态，
              只读 + 自动分配的素材镜头列表）；素材上传/分割区移到脚本下面）。
              2026-11-26 用户裁决：第三步改左右布局——左=脚本内容（本组件+参数设置），
@@ -1293,6 +1444,13 @@ function scoreClass(score: number | undefined): string {
 .pool-empty { line-height: 1.6; }
 /* 执行卡选择池常显条（弹窗确认后在本卡展示池内容） */
 .pool-strip { display: flex; flex-direction: column; gap: 6px; }
+/* 自动绑定全局进度条（§B） */
+.autobind-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-container); }
+.autobind-text { font-size: 13px; color: var(--foreground); }
+.autobind-spin { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--border);
+  border-top-color: var(--primary); animation: autobind-spin 0.8s linear infinite; }
+@keyframes autobind-spin { to { transform: rotate(360deg); } }
 .pool-strip--empty { padding: 8px 12px; background: var(--surface-container); border-radius: var(--radius-md); }
 .pool-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
 .pool-chip {

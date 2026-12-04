@@ -16,6 +16,7 @@ import {
   previewKindOf,
   totalPagesOf,
   usageCountOf,
+  collectMaterialIds,
 } from '../src/composables/materialLibraryLogic'
 
 describe('条目字段容错（弹窗同口径）', () => {
@@ -100,5 +101,33 @@ describe('下载语义（本页新增：选择=下载到本地）', () => {
     expect(joinDownloadPath('D:\\downloads\\', 'a.mp4')).toBe('D:\\downloads\\a.mp4')
     expect(joinDownloadPath('/tmp/dl/', 'a.mp4')).toBe('/tmp/dl/a.mp4')
     expect(joinDownloadPath('', 'a.mp4')).toBe('a.mp4')
+  })
+})
+
+describe('collectMaterialIds（/material/delete ids 批量提取）', () => {
+  it('material_id 优先回落 id；字符串数字转数值；保序去重', () => {
+    expect(collectMaterialIds([{ material_id: 3 }, { material_id: '1' }, { id: 2 }])).toEqual([3, 1, 2])
+    expect(collectMaterialIds([{ material_id: 5 }, { id: 5 }])).toEqual([5])
+    expect(collectMaterialIds([{ material_id: ' 7 ' }])).toEqual([7])
+  })
+  it('非正整数/非法/缺失跳过（镜头级 parentId 非数值不入选）', () => {
+    expect(collectMaterialIds([
+      { material_id: 0 },
+      { material_id: -1 },
+      { material_id: 1.5 },
+      { material_id: 'shot_parent_abc' },
+      { id: null },
+      {},
+      { material_id: 9 },
+    ])).toEqual([9])
+  })
+  it('空/非法入参 → []，不改入参', () => {
+    expect(collectMaterialIds([])).toEqual([])
+    expect(collectMaterialIds(null)).toEqual([])
+    expect(collectMaterialIds(undefined)).toEqual([])
+    const src = [{ material_id: 1 }, { material_id: 2 }]
+    const snapshot = JSON.stringify(src)
+    collectMaterialIds(src)
+    expect(JSON.stringify(src)).toBe(snapshot)
   })
 })

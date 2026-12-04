@@ -14,10 +14,18 @@ const props = defineProps<{
   fallback?: string
   /** 瓦片媒体区宽高比（2026-11-26 用户裁决：默认随分镜脚本输出画幅，如 '9 / 16'） */
   aspect?: string
+  /** 带裁切时间范围（自动绑定/素材库镜头项写 stock 轨：parentId 就绪）——为真时
+   *  点击瓦片 emit('open') 弹出裁切播放弹窗，不再仅内联播放/暂停；无 range 项保持原内联口径 */
+  hasRange?: boolean
+  /** 裁切范围角标文案（如 '12.0s–16.5s'；空=不显角标） */
+  rangeLabel?: string
 }>()
 
+/** hasRange 瓦片点击上抛宿主开弹窗（裁切播放）；其余项走内联 togglePlay */
+const emit = defineEmits<{ (e: 'open'): void }>()
+
 const PHASE_TEXT: Record<string, string> = {
-  submitting: '提交中…', generating: '生成中…', downloading: '下载中…', done: '完成', failed: '失败',
+  submitting: '提交中…', generating: '生成中…', downloading: '下载中…', searching: '匹配中…', done: '完成', failed: '失败',
 }
 const phaseText = computed(() => (props.state ? (PHASE_TEXT[props.state.phase] || props.state.phase) : ''))
 const subLine = computed(() => {
@@ -35,6 +43,8 @@ const vid = ref<HTMLVideoElement | null>(null)
 const playing = ref(false)
 watch(() => props.videoSrc, () => { playing.value = false })
 function togglePlay(): void {
+  // 带裁切范围项：点击开弹窗（宿主接 open），不做内联播放/暂停
+  if (props.hasRange) { emit('open'); return }
   const v = vid.value
   if (!v) return
   if (v.paused) void v.play()
@@ -52,6 +62,8 @@ function togglePlay(): void {
         <svg v-if="!playing" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>
         <svg v-else viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
       </span>
+      <!-- 裁切范围角标（自动绑定 §C：点击开弹窗播放 [startS,endS] 片段） -->
+      <span v-if="hasRange && rangeLabel" class="track-range-badge">裁切 {{ rangeLabel }}</span>
     </div>
     <div v-else-if="state && state.phase !== 'done'" class="track-gen" :class="{ 'is-failed': state.phase === 'failed' }" :style="mediaStyle">
       <span class="track-gen-phase">{{ phaseText }}</span>
@@ -84,6 +96,12 @@ function togglePlay(): void {
 .track-playicon svg { width: 34px; height: 34px; filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.5)); }
 .track-playicon.is-playing { opacity: 0; transition: opacity 0.25s ease; }
 .track-media:hover .track-playicon.is-playing { opacity: 0.62; }
+/* 裁切范围角标（§C）：左上小标签，提示该项为服务端镜头命中、点击开弹窗按范围播放 */
+.track-range-badge {
+  position: absolute; left: 4px; top: 4px; z-index: 1; pointer-events: none;
+  padding: 1px 5px; border-radius: 999px; font-size: 10px; line-height: 1.4;
+  color: #fff; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.22);
+}
 /* 进行中/失败进度卡 */
 .track-gen { width: 100%; padding: 8px 4px; display: flex; flex-direction: column; gap: 4px; align-items: stretch; background: #101010; border-radius: var(--radius-sm); min-height: 58px; justify-content: center; }
 .track-gen-phase { font-size: 11px; color: var(--foreground); text-align: center; }

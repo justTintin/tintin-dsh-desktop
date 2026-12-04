@@ -16,6 +16,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { getTintin } from './useSettingsConfig'
+import { API_PATHS } from '../types/apiPaths'
 
 export type PickerItem = Record<string, unknown>
 
@@ -212,4 +213,180 @@ export async function fetchAudioCategories(): Promise<string[]> {
   } catch (_) {
     return []
   }
+}
+
+/* ── 镜头级（设计 §6.3/§8/§9）：/material/search/shots 命中条目解析/展示/取用 ── */
+
+/** 镜头缩略图绝对 URL（base + /material/shot_thumb/{id}；无 serverUrl/shotId → 空串） */
+export function buildShotThumbUrl(serverUrl: string, shotId: string | number | null | undefined): string {
+  const base = mediaBaseUrl(serverUrl)
+  if (!base || shotId == null || shotId === '') return ''
+  return `${base}${API_PATHS.material.shotThumb(shotId)}`
+}
+
+/** 条目时间范围副文案（读 start_s/end_s，秒）：12.0s–16.5s；非法/缺 end → '' */
+export function shotRangeTextOf(it: PickerItem | null | undefined): string {
+  const s = Number(it?.start_s)
+  const e = Number(it?.end_s)
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= 0 || e < s) return ''
+  return `${s.toFixed(1)}s–${e.toFixed(1)}s`
+}
+
+/**
+ * /material/search/shots 响应 → 弹窗条目（is_shot 标记，附 parent_id/shot_id/start_s/
+ * end_s/score/thumb_url；id 统一为父源 id 以下载/预览）。缺 parent_id 丢弃（无法定位源视频），
+ * 空/非法 → []（与 pickListItems 同容错口径）。
+ */
+export function mapShotsToItems(data: unknown): PickerItem[] {
+  const out: PickerItem[] = []
+  for (const it of pickListItems(data)) {
+    const parentId = Number(it.parent_id ?? it.material_id ?? it.mid)
+    if (!Number.isFinite(parentId) || parentId <= 0) continue
+    const shotIdRaw = it.shot_id ?? it.id
+    const shotId = Number.isFinite(Number(shotIdRaw)) && Number(shotIdRaw) > 0 ? Math.trunc(Number(shotIdRaw)) : null
+    const startS = Number(it.start_s ?? it.start ?? 0)
+    const sN = Number.isFinite(startS) ? startS : 0
+    const endRaw = Number(it.end_s ?? it.end ?? sN)
+    out.push({
+      ...it,
+      id: Math.trunc(parentId),
+      is_shot: true,
+      parent_id: Math.trunc(parentId),
+      shot_id: shotId,
+      start_s: sN,
+      end_s: Number.isFinite(endRaw) ? endRaw : sN,
+      score: Number(it.score ?? it.match_score ?? 0) || 0,
+      thumb_url: String(it.thumb_url ?? it.thumb ?? '') || (shotId != null ? API_PATHS.material.shotThumb(shotId) : ''),
+    })
+  }
+  return out
+}
+
+/** 镜头级语义检索：POST /material/search/shots（用户输入偏语义描述时切镜头命中）；
+ *  结构化过滤仍走 fetchMaterialGrid。空 query → []（不发请求）；离线/5xx → 抛 Error。 */
+export async function fetchMaterialShots(p: {
+  query: string
+  minDurationS?: number
+  topK?: number
+  excludeParentIds?: Array<string | number>
+  includeSources?: string[]
+}): Promise<PickerItem[]> {
+  const t = getTintin()
+  if (!t?.server?.post) throw new Error(searchErrorText(null))
+  const query = String(p.query || '').trim()
+  if (!query) return []
+  const body: Record<string, unknown> = { query, top_k: Math.max(1, Number(p.topK) || 20) }
+  const dur = Number(p.minDurationS)
+  if (Number.isFinite(dur) && dur > 0) body.min_duration_s = dur
+  const excl = (p.excludeParentIds || []).map((x) => Number(x)).filter((n) => Number.isFinite(n))
+  if (excl.length) body.exclude_parent_ids = excl
+  const srcs = (p.includeSources || []).map((x) => String(x || '').trim()).filter(Boolean)
+  if (srcs.length) body.include_sources = srcs
+  const data = await fetchJsonPayload(() => t.server.post(API_PATHS.material.searchShots, body))
+  return mapShotsToItems(data)
+}
+
+/* ── §C 取用走 slice：镜头项切片取件（media storyboardShotMatchLogic /
+      useWorkbenchPickers 同语义副本，ops 独立包各持副本；秒→毫秒，shot_id
+      优先回落 material_id=parent）。HTTP 全在本数据层（IRON-06）。 */
+
+export interface OpsShotRef {
+  shotId: number | null
+  parentId: number
+  startS: number
+  endS: number
+}
+
+/** 镜头 PickerItem → 切片引用；非镜头项/缺 parent、时间范围或 end≤start → null */
+export function shotItemToRef(it: PickerItem | null | undefined): OpsShotRef | null {
+  if (!it || !it.is_shot) return null
+  const parentId = Number(it.parent_id ?? it.material_id ?? it.id)
+  const startS = Number(it.start_s)
+  const endS = Number(it.end_s)
+  if (!Number.isFinite(parentId) || !Number.isFinite(startS) || !Number.isFinite(endS) || endS <= startS) return null
+  const rawShot = it.shot_id
+  const shotId = rawShot == null || rawShot === '' ? null : Number(rawShot)
+  return { shotId: shotId != null && Number.isFinite(shotId) ? shotId : null, parentId, startS, endS }
+}
+
+/** 切片引用 → /material/slice[/task] 请求体（秒→毫秒；shot_id 优先） */
+export function buildSliceBody(ref: OpsShotRef, opts?: { format?: string }): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  if (ref.shotId != null) body.shot_id = ref.shotId
+  else body.material_id = ref.parentId
+  body.start_ms = Math.round(ref.startS * 1000)
+  body.end_ms = Math.round(ref.endS * 1000)
+  if (opts?.format) body.format = opts.format
+  return body
+}
+
+/** 响应 → 结果文件相对 URL/路径（file_url/url/output/path/file，result/data 包裹；无 → ''） */
+export function extractSliceFile(data: unknown): string {
+  if (!data || typeof data !== 'object') return ''
+  const d = data as Record<string, unknown>
+  const scopes = [d, d.result, d.data].filter((x) => x && typeof x === 'object') as Record<string, unknown>[]
+  for (const s of scopes) {
+    for (const k of ['file_url', 'url', 'output', 'path', 'file']) {
+      const v = s[k]
+      if (typeof v === 'string' && v.trim()) return v.trim()
+    }
+  }
+  return ''
+}
+
+/** 任务提交响应 → task_id（task_id/id/job_id，允许 data 包裹；无 → 空串） */
+export function extractTaskId(data: unknown): string {
+  if (!data || typeof data !== 'object') return ''
+  const d = data as Record<string, unknown>
+  const s = (d.data && typeof d.data === 'object' ? d.data : d) as Record<string, unknown>
+  const id = s.task_id ?? s.id ?? s.job_id ?? d.task_id ?? d.id
+  return id != null && String(id).trim() ? String(id).trim() : ''
+}
+
+/** 轮询响应 → 是否已完成（status 完成态 / progress≥100 / 已带产物文件） */
+export function isTaskFinished(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false
+  const d = data as Record<string, unknown>
+  const s = (d.data && typeof d.data === 'object' ? d.data : d) as Record<string, unknown>
+  const st = String(s.status ?? s.state ?? d.status ?? '').toLowerCase()
+  if (['done', 'success', 'succeeded', 'finished', 'completed', 'ok'].includes(st)) return true
+  const prog = Number(s.progress ?? d.progress)
+  if (Number.isFinite(prog) && prog >= 100) return true
+  return !!extractSliceFile(data)
+}
+
+/** 切片取件：主链同步 /material/slice → 未直给文件时回退 /material/slice/task +
+ *  轮询 GET /tasks/{id}。返回产物相对 URL/路径；无产物/超时 → 抛错。 */
+export async function requestShotSlice(
+  ref: OpsShotRef,
+  opts?: { format?: string; pollMs?: number; timeoutMs?: number },
+): Promise<string> {
+  const t = getTintin()
+  if (!t?.server?.post) throw new Error(searchErrorText(null))
+  const sync = await fetchJsonPayload(() => t.server.post(API_PATHS.material.slice, buildSliceBody(ref, { format: opts?.format })))
+  let file = extractSliceFile(sync)
+  if (file) return file
+  const submit = await fetchJsonPayload(() => t.server.post(API_PATHS.material.sliceTask, buildSliceBody(ref, { format: opts?.format })))
+  const taskId = extractTaskId(submit)
+  if (!taskId) throw new Error(searchErrorText(null))
+  const pollMs = Math.max(500, Number(opts?.pollMs) || 2000)
+  const deadline = Date.now() + Math.max(pollMs, Number(opts?.timeoutMs) || 120_000)
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, pollMs))
+    const st = await fetchJsonPayload(() => t.server!.get(API_PATHS.tasks.item(taskId)))
+    file = extractSliceFile(st)
+    if (file) return file
+    if (isTaskFinished(st) && !file) throw new Error('切片任务已完成但未返回产物地址')
+  }
+  throw new Error('切片任务等待超时')
+}
+
+/** 镜头项 → 切片产物绝对 URL（§C 取用走 slice，临时文件不入库）；非镜头项抛错。 */
+export async function resolveShotPickSlice(it: PickerItem, serverUrl = ''): Promise<string> {
+  const ref = shotItemToRef(it)
+  if (!ref) throw new Error('非镜头命中项，无法切片取用')
+  const rel = await requestShotSlice(ref, { format: 'mp4' })
+  const u = String(rel || '')
+  if (!u || /^https?:\/\//i.test(u)) return u
+  return serverUrl ? serverUrl.replace(/\/$/, '') + u : u
 }

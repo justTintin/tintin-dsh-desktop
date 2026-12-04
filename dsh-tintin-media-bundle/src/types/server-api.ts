@@ -167,9 +167,19 @@ export const API_PATHS = {
     list:        '/material/list',
     search:      '/material/search',
     serve:       '/material/serve',
+    thumbnail:   '/material/thumbnail',
     ocr:         '/material/ocr',
     stockSearch: '/material/stock_search',
     scoreClip:   '/material/score-clip',
+    // 镜头级检索/切片（素材管理与镜头匹配设计 §8；服务端 openapi 实测已挂载，
+    // 与 server-proxy.js API_ENDPOINTS.material 成对维护，勿在此之外硬编码路径）
+    searchShots:      '/material/search/shots',
+    searchShotsBatch: '/material/search/shots/batch',
+    slice:            '/material/slice',
+    sliceTask:        '/material/slice/task',
+    shotsStatus:      '/material/shots/status',
+    indexShots:       '/material/index/shots',
+    shotThumb:        (id: string | number) => `/material/shot_thumb/${encodeURIComponent(String(id))}`,
   },
   montage: {
     split:    '/montage/split',
@@ -586,6 +596,105 @@ export namespace MaterialAPI {
   export interface OcrResponse {
     text: string
     boxes?: Array<{ x0: number; y0: number; x1: number; y1: number; text: string; confidence: number }>
+  }
+
+  // ── 镜头级检索/切片（设计 §8）：服务端 resp200 未强类型、且无法从当前环境
+  //    contract:gen 刷新 → 按实测响应在客户端手写类型（不改语义），与
+  //    storyboardShotMatchLogic.mapShotHits/mapBatchShotHits/buildSliceBody 解析口径对齐。
+  /** POST /material/search/shots 入参（query 语义描述；min_duration_s 硬约束候选时长） */
+  export interface SearchShotsRequest {
+    query: string
+    top_k?: number
+    min_duration_s?: number
+    exclude_parent_ids?: number[]
+    include_sources?: string[]
+  }
+  /** 单条镜头命中（服务端 snake_case 原样；缺 parent_id 的条目解析层丢弃） */
+  export interface ShotHitRaw {
+    shot_id?: number
+    parent_id?: number
+    material_id?: number
+    start_s?: number
+    end_s?: number
+    score?: number
+    match_score?: number
+    thumb_url?: string
+    filename?: string
+    name?: string
+    title?: string
+    reason?: string
+    engine?: string
+    note?: string
+  }
+  /** search/shots 响应（自由格式 → 容错解析 results|items|data|裸数组） */
+  export interface SearchShotsResponse {
+    results?: ShotHitRaw[]
+    items?: ShotHitRaw[]
+    data?: ShotHitRaw[]
+    engine?: string
+  }
+  /** /material/search/shots/batch 逐镜入参（shot_index 服务端按此回填） */
+  export interface BatchShotInput {
+    shot_index: number
+    visual: string
+    audio?: string
+    duration?: number
+  }
+  export interface BatchSearchShotsRequest {
+    shots: BatchShotInput[]
+    top_k?: number
+    min_duration_s?: number
+    exclude_parent_ids?: number[]
+    include_sources?: string[]
+  }
+  /** batch 响应：可逐 shot_index 分组（内层再带 results/hits/items），亦可扁平列表 */
+  export interface BatchShotsGroup {
+    shot_index?: number
+    parent_id?: number
+    material_id?: number
+    results?: ShotHitRaw[]
+    hits?: ShotHitRaw[]
+    items?: ShotHitRaw[]
+  }
+  export interface BatchSearchShotsResponse {
+    results?: BatchShotsGroup[]
+    items?: BatchShotsGroup[]
+    data?: BatchShotsGroup[]
+    engine?: string
+  }
+  /** POST /material/slice[/task] 入参（秒→毫秒；shot_id 优先，回落 material_id） */
+  export interface SliceRequest {
+    shot_id?: number
+    material_id?: number
+    start_ms: number
+    end_ms: number
+    handle_s?: number
+    format?: string
+  }
+  /** slice 产物响应（同步直给文件，或队列任务轮询回填；extractSliceFile 容错取件） */
+  export interface SliceResponse {
+    task_id?: string
+    id?: string
+    job_id?: string
+    status?: string
+    progress?: number
+    file_url?: string
+    url?: string
+    output?: string
+    path?: string
+    file?: string
+    result?: { url?: string; path?: string; file?: string }
+    data?: Record<string, unknown>
+  }
+  /** GET /material/shots/status（require_lan_admin，非管理端常 403 → 客户端容错降级） */
+  export interface ShotsStatusResponse {
+    enabled?: boolean
+    total_shots?: number
+    indexed?: number
+    pending?: number
+    engine?: string
+    detail?: string
+    error?: string
   }
 }
 

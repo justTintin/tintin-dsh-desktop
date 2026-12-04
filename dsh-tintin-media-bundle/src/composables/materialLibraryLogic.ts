@@ -5,7 +5,13 @@
 // 图视域条目字段容错与「选择素材」弹窗（WbPickMaterialDialog）同口径——
 // 两处消费同一 /material/list 自由格式响应；弹窗保持不动（选择语义=入会话池），
 // 本模块先服务素材库页（选择语义=下载到本地），弹窗后续可就近收编。
+// 镜头级（设计 §6.3/§8/§9）：/material/search/shots 命中 → 素材库镜头条目（时间
+// 范围 + 镜头缩略图相对路径 + 取用走 slice）；复用 storyboardShotMatchLogic.mapShotHits
+// 容错解析（同包，零 HTTP，IRON-06/07）。
 // ═══════════════════════════════════════════════════════════════
+
+import { API_PATHS } from '../types/server-api'
+import { mapShotHits, type ShotHit } from './storyboardShotMatchLogic'
 
 /** /material/list 条目（自由格式响应经 pickListItems 容错后的对象） */
 export type MaterialGridItem = Record<string, unknown>
@@ -87,4 +93,158 @@ export function joinDownloadPath(dir: string, name: string): string {
   if (!d) return name
   const sep = d.includes('\\') ? '\\' : '/'
   return d.replace(/[\\/]+$/, '') + sep + String(name || '').trim()
+}
+
+/* ── 镜头级条目（/material/search/shots 命中 → 素材库展示/取用）──────── */
+
+/** 素材库镜头条目：父源 + 镜头 + 时间范围（秒）+ score + 缩略图相对路径。
+ *  thumbRel 为相对路径，绝对化（拼 serverUrl）在数据层，组件零 URL（IRON-06） */
+export interface MaterialShotEntry {
+  key: string
+  parentId: number
+  shotId: number | null
+  startS: number
+  endS: number
+  score: number
+  filename: string
+  reason: string
+  thumbRel: string
+}
+
+/** ShotHit → 素材库镜头条目（thumb 缺省回填 shot_thumb 相对路径；key 带父源+起始毫秒） */
+export function shotHitToEntry(h: ShotHit): MaterialShotEntry {
+  return {
+    key: `material://${h.parentId}#${Math.round(h.startS * 1000)}`,
+    parentId: h.parentId,
+    shotId: h.shotId,
+    startS: h.startS,
+    endS: h.endS,
+    score: h.score,
+    filename: h.filename,
+    reason: h.reason,
+    thumbRel: h.thumbUrl || (h.shotId != null ? API_PATHS.material.shotThumb(h.shotId) : ''),
+  }
+}
+
+/** /material/search/shots 响应 → 镜头条目列表（复用 mapShotHits 容错，空/非法 → []） */
+export function mapShotEntries(data: unknown): MaterialShotEntry[] {
+  return mapShotHits(data).map(shotHitToEntry)
+}
+
+/**
+ * 网格/弹窗镜头命中项 → ShotHit（§C 取用走 slice：下载/取件前先转成切片入参）。
+ * 仅镜头命中（is_shot 且有合法 start_s/end_s、end>start）可切片；否则 null
+ * （调用方回退整条父源）。parentId 取 material_id/id；shotId 取 shot_id（缺→null→slice 回落）。
+ */
+export function gridItemToShotHit(it: MaterialGridItem | null | undefined): ShotHit | null {
+  if (!it || typeof it !== 'object' || !it.is_shot) return null
+  const parentId = Number(it.material_id ?? it.id)
+  const startS = Number(it.start_s)
+  const endS = Number(it.end_s)
+  if (!Number.isFinite(parentId) || !Number.isFinite(startS) || !Number.isFinite(endS) || endS <= startS) return null
+  const rawShot = it.shot_id
+  const shotId = rawShot == null || rawShot === '' ? null : Number(rawShot)
+  return {
+    shotId: shotId != null && Number.isFinite(shotId) ? shotId : null,
+    parentId,
+    materialId: null,
+    startS,
+    endS,
+    score: Number(it.score) || 0,
+    thumbUrl: String(it.thumb_rel ?? ''),
+    filename: String(it.filename ?? ''),
+    reason: '',
+  }
+}
+
+/** 时间范围副文案：12.0s–16.5s；end≤0 或 end<start 或非数 → '' */
+export function shotRangeText(startS: number, endS: number): string {
+  const s = Number(startS)
+  const e = Number(endS)
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= 0 || e < s) return ''
+  return `${s.toFixed(1)}s–${e.toFixed(1)}s`
+}
+
+/** 时长副文案：4.5s；end≤start 或非数 → '' */
+export function shotDurationText(startS: number, endS: number): string {
+  const s = Number(startS)
+  const e = Number(endS)
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return ''
+  return `${(e - s).toFixed(1)}s`
+}
+
+/* ── 图片视觉分类场景聚合（2026-12-03 用户裁决方案 2：31 类 raw visual_type
+   按删除/处理场景归入几个大类，下拉分组显示；纯函数下沉本层，UI 零判断 IRON-06） ── */
+
+/** 场景大类元数据（固定展示顺序；emoji 前缀便于一眼分辨优先级） */
+export const VISUAL_SCENARIO_GROUPS = [
+  { key: 'usable', label: '✅ 可直接六视图 · 白底/透明/产品' },
+  { key: 'ecommerce', label: '🛒 电商素材 · 主图/详情/场景/外观' },
+  { key: 'reprocess', label: '⚠️ 需重处理 · 平台截图/带价格（低优先）' },
+  { key: 'misc', label: '🗑️ 杂图 · 文字/对比/图表（多可删）' },
+  { key: 'other', label: '❔ 其他未归类' },
+] as const
+
+export type VisualScenarioKey = (typeof VISUAL_SCENARIO_GROUPS)[number]['key']
+
+/** 单 raw visual_type → 场景大类（关键字命中，优先级：需重处理 > 可用 >
+ *  电商 > 杂图 > 其他）。复合类（如「产品/外观」「人物/文字」）按所含关键字
+ *  归入首个命中大类，未命中落 other——保证任意新类都有归属、不丢项 */
+export function visualScenarioOf(value: string): VisualScenarioKey {
+  const v = String(value || '').trim()
+  if (!v) return 'other'
+  if (v.includes('平台截图') || v.includes('价格图')) return 'reprocess'
+  if (v.includes('白底') || v.includes('透明') || v.includes('product_view') || v.includes('产品')) return 'usable'
+  if (['电商', '详情', '实拍', '场景', '外观', '渲染', '人物', '动画', '动作'].some((k) => v.includes(k))) return 'ecommerce'
+  if (['文字', '图表', '对比', '梗图', '其他'].some((k) => v.includes(k))) return 'misc'
+  return 'other'
+}
+
+/** 场景大类聚合结果 */
+export interface VisualTypeGroup {
+  key: VisualScenarioKey
+  label: string
+  /** 组内 raw 类 count 之和 */
+  total: number
+  /** 组内成员（沿用服务端 count 降序原序） */
+  items: Array<{ value: string; count: number }>
+}
+
+/** 把 /material/visual_types 解析结果按场景大类聚合：固定组序、剔除空组，
+ *  组内保持入参顺序（服务端已按 count 降序）；空/非法入参 → []。不改入参 */
+export function groupVisualTypes(
+  list: Array<{ value: string; count: number }> | null | undefined,
+): VisualTypeGroup[] {
+  const arr = Array.isArray(list) ? list : []
+  const buckets = new Map<VisualScenarioKey, Array<{ value: string; count: number }>>()
+  for (const it of arr) {
+    const value = String(it?.value || '').trim()
+    if (!value) continue
+    const key = visualScenarioOf(value)
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push({ value, count: Number(it?.count) || 0 })
+    else buckets.set(key, [{ value, count: Number(it?.count) || 0 }])
+  }
+  const out: VisualTypeGroup[] = []
+  for (const meta of VISUAL_SCENARIO_GROUPS) {
+    const items = buckets.get(meta.key)
+    if (!items || !items.length) continue
+    out.push({ key: meta.key, label: meta.label, total: items.reduce((n, x) => n + x.count, 0), items })
+  }
+  return out
+}
+
+/** 从选中条目提取去重的数值型 material_id（供 /material/delete ids 批量）：
+ *  material_id 优先回落 id（materialGridKey 同口径）；非正整数/非法跳过；保序去重。
+ *  2026-12-03 用户裁决：图视多选底部删除（ids 批量 + delete_file） */
+export function collectMaterialIds(
+  items: Array<Record<string, unknown> | null | undefined> | null | undefined,
+): number[] {
+  const arr = Array.isArray(items) ? items : []
+  const out: number[] = []
+  for (const it of arr) {
+    const n = Number(String(it?.material_id ?? it?.id ?? '').trim())
+    if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n)
+  }
+  return out
 }

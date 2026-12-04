@@ -9,16 +9,42 @@
 // 分层：本组件只绘制 + 事件转发，业务在 useOpsStoryboard。
 // ═══════════════════════════════════════════════════════════════
 
-import { onMounted, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { RATIO_OPTIONS, ratioToOrient, totalDuration } from '@/composables/opsStoryboardLogic'
-import { useOpsStoryboard } from '@/composables/useOpsStoryboard'
+import { useOpsStoryboard, type MaterialHit } from '@/composables/useOpsStoryboard'
 import { takePendingStoryboard, pendingStoryboard } from '@/composables/pendingStoryboard'
+import VideoPreview from '@/components/common/VideoPreview.vue'
 // 多 Tab 工作区 busy 上报（2026-11-12）：任务运行中→关闭确认+tab 状态点
 import { useToolTabBusy } from '@/composables/useToolTabs'
 
 const S = useOpsStoryboard()
 // busy=生成分镜/保存脚本任一进行中
 useToolTabBusy(() => S.generating.value || S.saving.value)
+
+/* ── 候选预览（镜头缩略图/整条素材预览；URL 均在数据层拼装，IRON-06）── */
+const previewSrc = ref('')
+/** 候选命中是否为镜头级（有父源 + 时间范围） */
+function isShotHit(hit: MaterialHit): boolean {
+  return hit.parentId != null && hit.startS != null && hit.endS != null
+}
+/** 候选片段时长（秒；非镜头级 → 空） */
+function hitDur(hit: MaterialHit): string {
+  return isShotHit(hit) ? `${((hit.endS as number) - (hit.startS as number)).toFixed(1)}s` : ''
+}
+/** 候选时间范围副文案（start–end） */
+function hitRange(hit: MaterialHit): string {
+  return isShotHit(hit) ? `${(hit.startS as number).toFixed(1)}s–${(hit.endS as number).toFixed(1)}s` : ''
+}
+/** 预览候选：镜头级优先低码率切片预览（§B-28 POST /material/slice preview，数据层拼装），
+ *  非镜头项/切片失败 → 回退整条素材 /material/serve 预览 */
+async function openPreview(hit: MaterialHit): Promise<void> {
+  if (isShotHit(hit)) {
+    const slice = await S.requestSlicePreview(hit)
+    if (slice) { previewSrc.value = slice; return }
+  }
+  const url = S.serveAbsUrl(hit.parentId ?? hit.id)
+  if (url) previewSrc.value = url
+}
 
 // 一次性消费「前往分镜脚本设计」信号（产品资料·文案面板跳转带入，2026-09-27
 // 打通：分镜卡挂载/卡片在位时重复跳转均消费）——文案与产品上下文回填。
@@ -122,6 +148,7 @@ function scriptLabel(o: { topic: string; shotCount: number; savedAt: string }): 
 
         <div v-if="shot.material_path" class="mat-bind">
           已绑定：<b>{{ shot.material_name || shot.material_path }}</b>
+          <span v-if="shot.material_slice" class="mat-slice">{{ shot.material_slice.start_s.toFixed(1) }}s–{{ shot.material_slice.end_s.toFixed(1) }}s</span>
           <button class="btn tiny" @click="S.unbindMaterial(i)">解绑</button>
         </div>
 
@@ -168,25 +195,43 @@ function scriptLabel(o: { topic: string; shotCount: number; savedAt: string }): 
             <b>为镜头 #{{ S.shots.value[S.matTargetIndex.value]?.index ?? '' }} 引用素材</b>
             <button class="btn tiny" @click="S.closeMaterialPicker">关闭</button>
           </div>
-          <p class="hint">按画面描述 + 产品上下文语义检索本地素材库（POST /material/search）。</p>
+          <p class="hint">按画面描述做镜头级语义检索（POST /material/search/shots，命中带时间范围→绑定只取该片段）；镜头索引未命中时自动回退整条素材（POST /material/search）。</p>
           <button class="btn primary" :disabled="S.matSearching.value" @click="S.searchMaterials">
             {{ S.matSearching.value ? '检索中…' : '开始检索' }}
           </button>
           <div class="mat-list custom-scroll">
             <div v-if="!S.matHits.value.length && !S.matSearching.value" class="hint">尚无结果，点击「开始检索」。</div>
-            <button
+            <div
               v-for="hit in S.matHits.value"
-              :key="hit.id + hit.path"
+              :key="hit.id + hit.path + (hit.shotId ?? '')"
               class="mat-item"
-              :title="`${hit.path}\n相似度 ${(hit.score * 100).toFixed(1)}%`"
+              role="button"
+              tabindex="0"
+              :title="`${hit.path}${isShotHit(hit) ? ' · ' + hitRange(hit) : ''}\n相似度 ${(hit.score * 100).toFixed(1)}%（点击绑定）`"
               @click="S.bindMaterial(hit)"
+              @keydown.enter="S.bindMaterial(hit)"
             >
-              <span class="mat-name">{{ hit.name || hit.path }}</span>
+              <img v-if="S.shotThumbAbs(hit)" class="mat-thumb" :src="S.shotThumbAbs(hit)" :alt="hit.name || '候选缩略图'" loading="lazy" />
+              <span v-else class="mat-thumb mat-thumb--empty" aria-hidden="true"></span>
+              <div class="mat-info">
+                <span class="mat-name">{{ hit.name || hit.path }}</span>
+                <span class="mat-meta">
+                  <span v-if="isShotHit(hit)" class="mat-badge">{{ hitRange(hit) }}</span>
+                  <span v-if="hitDur(hit)" class="mat-badge mat-badge--dur">{{ hitDur(hit) }}</span>
+                  <span v-else class="mat-badge mat-badge--whole">整条</span>
+                </span>
+              </div>
               <span class="mat-score">{{ (hit.score * 100).toFixed(0) }}%</span>
-            </button>
+              <button
+                class="btn tiny mat-preview"
+                title="预览所属整条素材"
+                @click.stop="openPreview(hit)"
+              >预览</button>
+            </div>
           </div>
         </div>
       </div>
+      <VideoPreview :visible="!!previewSrc" :src="previewSrc" loop @close="previewSrc = ''" />
     </Teleport>
   </section>
 </template>
@@ -265,14 +310,33 @@ textarea.input { height: 110px; width: 100%; }
 /* 2026-09-05 列表行间统一规范：页面内嵌密集列表 = 分隔线式 */
 .mat-list { overflow-y: auto; display: flex; flex-direction: column; min-height: 120px; }
 .mat-item {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  display: flex; align-items: center; gap: var(--space-3);
   padding: 8px 10px; border-bottom: 1px solid var(--border);
   cursor: pointer; text-align: left;
 }
 .mat-item:last-child { border-bottom: none; }
 .mat-item:hover { background: var(--surface-container); }
+.mat-thumb {
+  width: 56px; height: 84px; flex: 0 0 auto; border-radius: var(--radius-md);
+  object-fit: cover; background: var(--surface-container); border: 1px solid var(--border);
+}
+.mat-thumb--empty { display: inline-block; }
+.mat-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .mat-name { font-size: 13px; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mat-score { font-size: 12px; color: var(--primary); font-weight: 600; }
+.mat-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mat-badge {
+  font-size: 11px; padding: 1px 6px; border-radius: 999px;
+  background: var(--surface-container); color: var(--muted-foreground);
+  border: 1px solid var(--border); white-space: nowrap;
+}
+.mat-badge--dur { color: var(--primary); }
+.mat-badge--whole { opacity: 0.8; }
+.mat-score { font-size: 12px; color: var(--primary); font-weight: 600; flex: 0 0 auto; }
+.mat-preview { flex: 0 0 auto; }
+.mat-slice {
+  font-size: 11px; padding: 1px 6px; border-radius: 999px;
+  background: var(--surface-container); color: var(--primary); border: 1px solid var(--border);
+}
 
 @media (max-width: 800px) { .shot-grid { grid-template-columns: 1fr; } }
 </style>

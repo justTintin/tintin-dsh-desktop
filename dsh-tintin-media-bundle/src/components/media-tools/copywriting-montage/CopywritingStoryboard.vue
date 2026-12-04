@@ -20,8 +20,11 @@ import { ratioToOrient } from '@/composables/opsStoryboardLogic'
 import type { OnlineItem } from '@/composables/useOnlineStock'
 import { useHostDark } from '@/composables/hostTheme'
 import { resolveShotTrack, type ShotTrack } from '@/composables/copywritingMontageTrackLogic'
+import { clampToRange, formatRangeLabel, hasPlayableRange } from '@/composables/shotRangePlayback'
 import { copywritingMontageShellKey } from './copywritingMontageUiContext'
 import OnlineStockPanel from './OnlineStockPanel.vue'
+import MaterialLibPickPanel from './MaterialLibPickPanel.vue'
+import type { LibPick } from '@/composables/materialLibPickLogic'
 import TrackTile from './TrackTile.vue'
 import TrackBatchBar from './TrackBatchBar.vue'
 import { storyboardVoiceGate } from '@/composables/copywritingMontageStep3VoiceLogic'
@@ -54,13 +57,33 @@ const {
   splitResolution,
   shotMatMsg, addOnlineShotMaterial,
   shotGenActiveOf, shotGenStateOf,
+  bindStockShotSlot,
 } = shell.s
 
 const shotOnlineIdx = ref(-1)
+/** 单镜弹窗内 tab（自动绑定 §D）：在线搜索 / 素材库，默认在线搜索 */
+const shotOnlineTab = ref<'online' | 'lib'>('online')
+function openShotOnline(i: number): void { shotOnlineTab.value = 'online'; shotOnlineIdx.value = i }
 function onShotOnlineAdd(items: OnlineItem[]): void {
   const i = shotOnlineIdx.value
   if (i < 0 || !items.length) return
   void addOnlineShotMaterial(i, items[0]) // 2026-11-26 四源四轨：产物写该镜搜索轨占位
+  shotOnlineIdx.value = -1
+}
+/** 素材库手动选中项 → 写该镜 stock 轨（§D：面板已归一为 LibPick{parentId,startS?,endS?}，
+ *  整条父源 serve；镜头项带裁切范围则按 startS/endS） */
+function onShotLibAdd(pick: LibPick): void {
+  const i = shotOnlineIdx.value
+  const shot = copyShots.value[i]
+  const parentId = Number(pick?.parentId)
+  if (!shot || !Number.isFinite(parentId) || parentId <= 0) return
+  const startS = Number(pick?.startS)
+  const endS = Number(pick?.endS)
+  void bindStockShotSlot(shot, {
+    parentId,
+    startS: Number.isFinite(startS) ? startS : undefined,
+    endS: Number.isFinite(endS) ? endS : undefined,
+  })
   shotOnlineIdx.value = -1
 }
 
@@ -74,6 +97,33 @@ function setMark(shot: StoryboardShot, kind: 'material' | 'ai', on: boolean): vo
 function slotLocal(i: number, track: 'gen' | 'stock'): string {
   const local = copyShots.value[i]?.slots?.[track]?.local || ''
   return local ? toFileUrl(local) : ''
+}
+
+// ── 裁切播放弹窗（自动绑定 §C）：点击带裁切范围的 stock 瓦片弹出，整条父源 serve
+//    + HTML5 currentTime 限定 [startS,endS] 循环；不请求 slice。 ──
+const clipPlayIdx = ref(-1)
+function stockSlot(i: number) { return copyShots.value[i]?.slots?.stock }
+/** 瓦片预览源：本地落盘优先；自动绑定/素材库命中 local 空时回退整条父源 serve url */
+function slotVideoSrc(i: number, track: 'gen' | 'stock'): string {
+  const local = slotLocal(i, track)
+  if (local) return local
+  return track === 'stock' ? (stockSlot(i)?.url || '') : ''
+}
+function stockHasRange(i: number): boolean { return stockSlot(i)?.parentId != null }
+function stockRangeLabel(i: number): string { const s = stockSlot(i); return s ? formatRangeLabel(s.startS, s.endS) : '' }
+function openClipPlay(i: number): void { clipPlayIdx.value = i }
+function closeClipPlay(): void { clipPlayIdx.value = -1 }
+function onClipLoadedMeta(e: Event): void {
+  const v = e.target as HTMLVideoElement
+  const s = stockSlot(clipPlayIdx.value)
+  if (s && hasPlayableRange(s.startS, s.endS)) { try { v.currentTime = Number(s.startS) } catch (_) { /* seek 失败不阻断 */ } }
+}
+function onClipTimeUpdate(e: Event): void {
+  const v = e.target as HTMLVideoElement
+  const s = stockSlot(clipPlayIdx.value)
+  if (!s) return
+  const seek = clampToRange(v.currentTime, Number(s.startS), Number(s.endS))
+  if (seek != null) { try { v.currentTime = seek } catch (_) { /* seek 失败不阻断 */ } }
 }
 
 // ── 第三步左右分栏（2026-11-26 用户裁决：默认 6:4，分割线拖拽调节，localStorage 记忆；
@@ -509,9 +559,9 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
                 </button>
               </div>
               <div class="track-cell">
-                <TrackTile label="搜索" :aspect="tileAspect" :video-src="slotLocal(i, 'stock')" :state="shotGenStateOf(i, 'stock')" fallback="" /><!-- 1126：占位文字不显示，避免与下半「在线搜索」钮重叠 -->
+                <TrackTile label="搜索" :aspect="tileAspect" :video-src="slotVideoSrc(i, 'stock')" :state="shotGenStateOf(i, 'stock')" fallback="" :has-range="stockHasRange(i)" :range-label="stockRangeLabel(i)" @open="openClipPlay(i)" /><!-- 1126：占位文字不显示，避免与下半「在线搜索」钮重叠；§C 带裁切范围项点击开弹窗 -->
                 <button v-if="mode === 'material'" type="button" class="cell-search" :disabled="shotGenActiveOf(i, 'stock')"
-                  title="在线搜索素材到该镜搜索轨" @click.stop="shotOnlineIdx = i">
+                  title="为该行在线搜索/素材库选取素材到该镜搜索轨" @click.stop="openShotOnline(i)">
                   <span class="cell-search-btn">在线搜索</span>
                 </button>
               </div>
@@ -573,10 +623,33 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
       <div v-if="shotOnlineIdx >= 0" class="modal-mask" @click.self="shotOnlineIdx = -1">
         <div class="modal" style="width:min(1400px,96vw);height:min(86vh,900px)">
           <div class="modal-head">
-            <span class="modal-title">为分镜 #{{ shotOnlineIdx + 1 }} 在线搜索素材（按画面描述匹配）</span>
+            <span class="modal-title">为分镜 #{{ shotOnlineIdx + 1 }} 选取素材（按画面描述匹配）</span>
+            <div class="shot-lib-tabs">
+              <button type="button" class="shot-lib-tab" :class="{ on: shotOnlineTab === 'online' }" @click="shotOnlineTab = 'online'">在线搜索</button>
+              <button type="button" class="shot-lib-tab" :class="{ on: shotOnlineTab === 'lib' }" @click="shotOnlineTab = 'lib'">素材库</button>
+            </div>
             <button type="button" class="modal-x" title="关闭" @click="shotOnlineIdx = -1">×</button>
           </div>
-          <OnlineStockPanel :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :single="true" @add="onShotOnlineAdd" />
+          <OnlineStockPanel v-if="shotOnlineTab === 'online'" :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :single="true" @add="onShotOnlineAdd" />
+          <MaterialLibPickPanel v-else :initial-query="copyShots[shotOnlineIdx]?.visual || ''" @add="onShotLibAdd" />
+        </div>
+      </div>
+    </div></teleport>
+
+    <!-- 裁切播放弹窗（自动绑定 §C）：整条父源 serve + currentTime 限定 [startS,endS] 循环 -->
+    <teleport to="body"><div class="tintin-media-scope tintin-modal-layer" :class="{ dark: isDark }">
+      <div v-if="clipPlayIdx >= 0" class="modal-mask" @click.self="closeClipPlay">
+        <div class="modal" style="width:min(760px,94vw)">
+          <div class="modal-head">
+            <span class="modal-title">分镜 #{{ clipPlayIdx + 1 }}<template v-if="stockRangeLabel(clipPlayIdx)"> · 裁切 {{ stockRangeLabel(clipPlayIdx) }}</template></span>
+            <button type="button" class="modal-x" title="关闭" @click="closeClipPlay">×</button>
+          </div>
+          <div class="clip-play-body">
+            <video class="clip-play-video" controls preload="metadata"
+              :src="slotVideoSrc(clipPlayIdx, 'stock')"
+              @loadedmetadata="onClipLoadedMeta" @timeupdate="onClipTimeUpdate" />
+            <div v-if="stockRangeLabel(clipPlayIdx)" class="clip-play-hint">仅播放裁切范围 {{ stockRangeLabel(clipPlayIdx) }} 内片段（循环）</div>
+          </div>
         </div>
       </div>
     </div></teleport>
@@ -878,4 +951,13 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
 /* 删除分镜确认弹窗（2026-09-22 用户裁决：大弹窗替代图标上内联确认） */
 .del-body { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--foreground); }
 .del-hint { font-size: 12px; color: var(--muted-foreground); }
+/* 单镜弹窗内 在线搜索/素材库 tab 分段（§D） */
+.shot-lib-tabs { display: flex; gap: 4px; margin-left: 12px; }
+.shot-lib-tab { padding: 3px 12px; font-size: 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.shot-lib-tab.on { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+/* 裁切播放弹窗（自动绑定 §C） */
+.clip-play-body { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.clip-play-video { width: 100%; max-height: 62vh; background: #000; border-radius: var(--radius-sm); object-fit: contain; }
+.clip-play-hint { font-size: 12px; color: var(--muted-foreground); text-align: center; }
 </style>
