@@ -20,16 +20,29 @@ function slotOf(shot: Pick<StoryboardShot, 'slots'>, track: keyof ShotTrackSlots
   return shot.slots?.[track]?.local || undefined
 }
 
+/** stock 轨绑定判定（2026-12-04 用户裁决：引用绑定也算有货——bindStockShotSlot 只写
+ *  整条父源 serve url + 裁切范围、local 留空待装配时就地切片；瓦片/裁切播放走 url，
+ *  「未绑定素材」误报的根因即此处只认 local）。返回 local（本地产物=路径；引用绑定=''）；
+ *  无绑定 → null */
+function stockBound(shot: Pick<StoryboardShot, 'slots'>): { local: string } | null {
+  const s = shot.slots?.stock
+  if (!s) return null
+  if (String(s.local ?? '').trim()) return { local: s.local }
+  if (String(s.url ?? '').trim() || s.parentId != null) return { local: '' }
+  return null
+}
+
 /** 单镜轨道解析（合成预检与逐镜取用的唯一判据）：
  *  ①标记 AI 且 AI 轨有货 → gen；②素材轨有绑定 → material（现状一镜多片走 clipGroups）；
- *  ③无标记兜底 ai > stock；④全空 → null（合成校验报「必须有一个」） */
+ *  ③无标记兜底 ai > stock（stock 引用绑定也算，local 空由装配侧就地切片）；
+ *  ④全空 → null（合成校验报「必须有一个」） */
 export function resolveShotTrack(shot: Pick<StoryboardShot, 'markAI' | 'slots'>, hasMaterial: boolean): ShotTrackResolve | null {
   const gen = slotOf(shot, 'gen')
-  const stock = slotOf(shot, 'stock')
+  const stock = stockBound(shot)
   if (shot.markAI && gen) return { track: 'gen', local: gen }
   if (hasMaterial) return { track: 'material' }
   if (gen) return { track: 'gen', local: gen }
-  if (stock) return { track: 'stock', local: stock }
+  if (stock) return { track: 'stock', local: stock.local }
   return null
 }
 

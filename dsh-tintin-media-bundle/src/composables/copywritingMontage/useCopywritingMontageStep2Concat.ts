@@ -35,6 +35,7 @@ import {
 import { notify, unwrapIpc, errText, joinPath, POLL_INTERVAL_MS, type MontageSharedRuntime } from './context'
 import { pathBasename } from '../copywritingMontageCommonLogic.ts'
 import { resolveShotTrack, arollBaseAvailable, arollClipPieces } from '../copywritingMontageTrackLogic'
+import { requestShotSlice } from '../useWorkbenchPickers'
 import type { StoryboardShot } from '../opsStoryboardLogic'
 
 /** TSelect 选项最小结构（避免组件层依赖方向反转） */
@@ -217,12 +218,14 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
     const arollFilledNotes: string[] = [] // A-Roll 补位说明（出方案后随状态/提示回显）
     let failed = ''
     let syntheticSeq = 0
-    await Promise.resolve().then(() => {
+    // 回调须 async：stock 引用绑定的就地切片（requestShotSlice）在循环内 await（2026-12-04）
+    await Promise.resolve().then(async () => {
       for (const tab of tabs) {
         // 空 tab（无镜头）不出方案——否则产出零片段方案卡死确认队列（2026-09-22 修复）
         if (!tab.shots.length) continue
         const sceneGroups: SplitSceneRow[][] = []
         let stale = false
+        let staleMsg = '' // 失效/切片失败的具体原因（空=默认失效文案）
         let arollFilled = 0 // 由 A-Roll 补位的镜数（结果提示用）
         // 镜标按旁白时长等比缩放（2026-09-24 用户裁决：方案总长=旁白时长）——A-Roll 时间窗
         // 同用该换算，保证窗口与 A-Roll 口播时间轴对齐
@@ -271,19 +274,45 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             // 轨道产物合成行（2026-11-26）：单片段组，clipLocalPath=该轨产物本地路径——
             // plan 级覆盖自动传播到两个导出器（它们只读 plan，不回读 clipGroups）
             const dur = Math.max(1, Number(shot.duration) || 3)
-            syntheticSeq -= 1 // 负 idx 与真实素材池隔离（合成行不参与 scenes 查找/下载）
             const label = resolved.track === 'gen' ? 'AI生成' : '在线搜索'
+            let clipLocal = resolved.local || ''
+            // stock 引用绑定（2026-12-04 用户裁决：绑引用即可出方案）——bindStockShotSlot
+            // 只写父源 serve+裁切范围，装配时就地切片落本地并回写缓存（下次免再切）
+            if (!clipLocal && resolved.track === 'stock') {
+              const slot = shot.slots?.stock
+              try {
+                statusText.value = `正在切片在线搜索素材（${label}·第 ${si + 1} 镜）...`
+                clipLocal = await requestShotSlice({
+                  shotId: null,
+                  parentId: Number(slot?.parentId) || 0,
+                  materialId: Number(slot?.parentId) || 0,
+                  startS: Number(slot?.startS) || 0,
+                  endS: Number(slot?.endS) || 0,
+                  score: 0, thumbUrl: '', filename: '', reason: '',
+                })
+                shot.slots = { ...(shot.slots || {}), stock: { ...(slot || { url: '' }), local: clipLocal } }
+              } catch (e) {
+                clientError('copywriting-montage', `在线搜索轨切片失败（第 ${si + 1} 镜）`, e)
+                clipLocal = ''
+              }
+            }
+            if (!clipLocal) {
+              stale = true
+              staleMsg = `「${tab.name}」第 ${si + 1} 镜在线搜索素材切片失败（可重试出方案或手动重选素材）；`
+              break
+            }
+            syntheticSeq -= 1 // 负 idx 与真实素材池隔离（合成行不参与 scenes 查找/下载）
             sceneGroups.push([{
               idx: syntheticSeq, name: `${label}·第${si + 1}镜`, sourceName: `${label}·第${si + 1}镜`,
               startSec: 0, endSec: dur, duration: dur, description: '', analysis: '',
               clipUrl: '', serverPath: `track:${resolved.track}`, downloadState: 'ok',
-              clipLocalPath: resolved.local, checked: true, mediaType: 'video',
+              clipLocalPath: clipLocal, checked: true, mediaType: 'video',
               shotType: shot.shot_type || undefined,
             } as SplitSceneRow])
           }
         }
         if (stale) {
-          failed += `「${tab.name}」绑定的素材已失效或 A-Roll 覆盖不到该镜；`
+          failed += staleMsg || `「${tab.name}」绑定的素材已失效或 A-Roll 覆盖不到该镜；`
           continue
         }
         // 每个分镜脚本一条分组方案：镜序即成片序；组内按镜标分配 useDurs（末端超长

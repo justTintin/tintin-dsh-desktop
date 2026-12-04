@@ -518,7 +518,11 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
   if (SERVER_SHOT_POOL && MERGE_SERVER_POOL_TO_CLIPGROUPS) {
     try {
       const markedForPool = tabs.flatMap((tb) => tb.shots.filter((s) => s.markMaterial)
-        .map((s) => ({ visual: s.visual, audio: s.audio, name: s.material_name, duration: Number(s.duration) || 0 })))
+        .map((s) => ({
+          visual: s.visual, audio: s.audio, name: s.material_name, duration: Number(s.duration) || 0,
+          // 结构化提示词随镜上传（2026-12-04 服务端检索内容升级+风格路融合）
+          prompt_struct: s.prompt_struct,
+        })))
       const serverItems = await fetchShotPool(markedForPool, { topK: 8, startIdx: 100000 })
       if (serverItems.length) {
         // 逐条裁切片段的临时产物 URL（GET 可下载）；取件失败该条跳过入轨（回退仅本地池）
@@ -672,7 +676,11 @@ async function runAutoBindOnlineTrack(): Promise<void> {
         try {
           // 逐镜调用（batch 会扁平化丢失镜归属）；取相关度 top-3 交由 planAutoBind 选首个合法命中
           const candidates = await fetchShotPool(
-            [{ visual: shot.visual, audio: shot.audio, name: shot.material_name, duration: Number(shot.duration) || 0 }],
+            [{
+              visual: shot.visual, audio: shot.audio, name: shot.material_name, duration: Number(shot.duration) || 0,
+              // 结构化提示词随镜上传（2026-12-04 服务端检索内容升级+风格路融合）
+              prompt_struct: shot.prompt_struct,
+            }],
             { topK: 3, startIdx: 100000 },
           )
           const [action] = planAutoBind([{ shot, candidates }])

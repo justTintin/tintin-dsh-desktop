@@ -43,3 +43,23 @@ describe('markedShotIdxs 批量标记过滤', () => {
     expect(markedShotIdxs(shots, 'ai')).toEqual([0])
   })
 })
+
+describe('resolveShotTrack stock 引用绑定（2026-12-04 用户裁决：绑引用即算有视频）', () => {
+  it('local 空但有 url（bindStockShotSlot 引用绑定形态）→ stock 轨，local 空串待装配切片', () => {
+    expect(resolveShotTrack(shot({ slots: { stock: { local: '', url: 'http://s/serve/4669', parentId: 4669, startS: 19.04, endS: 26.2 } } }), false))
+      .toEqual({ track: 'stock', local: '' })
+  })
+  it('local/url 均空但 parentId 在 → 引用绑定成立', () => {
+    expect(resolveShotTrack(shot({ slots: { stock: { local: '', url: '', parentId: 811729 } } }), false))
+      .toEqual({ track: 'stock', local: '' })
+  })
+  it('stock 全空字段（local/url 空、无 parentId）→ 仍视为未绑定 null', () => {
+    expect(resolveShotTrack(shot({ slots: { stock: { local: '', url: '' } } }), false)).toBeNull()
+  })
+  it('引用绑定位次不变：gen 有产物仍优先 gen；素材轨兜底优先于引用绑定', () => {
+    expect(resolveShotTrack(shot({ slots: { gen: { local: 'g.mp4' }, stock: { local: '', url: 'u' } } }), false))
+      .toEqual({ track: 'gen', local: 'g.mp4' })
+    expect(resolveShotTrack(shot({ slots: { stock: { local: '', url: 'u' } } }), true))
+      .toEqual({ track: 'material' })
+  })
+})

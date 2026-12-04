@@ -65,6 +65,17 @@ export interface StoryboardShot {
   index: number
   shot_type: string
   visual: string
+  /** 服务端结构化提示词（2026-12-04 实测 POST /api/storyboard/generate 产物逐镜字段，
+   *  extra=allow 存储；7/7 镜齐全）。prompt_zh/prompt_en=中英文结构化生成提示词
+   *  （UI 默认折叠展示+可编辑）；其余四个是服务端增量重生成（detailed-prompts 按
+   *  prompt_src_hash 判 skipped_unchanged）契约的一部分——客户端保存时必须原样透传，
+   *  否则会把服务端提示词状态洗掉 */
+  prompt_zh: string
+  prompt_en: string
+  prompt_full_en: string
+  prompt_struct?: Record<string, unknown>
+  prompt_src_hash: string
+  prompt_error: string
   audio: string
   sfx: string
   duration: number
@@ -103,6 +114,9 @@ export interface StoryboardShot {
 export interface ShotTrackSlots {
   stock?: { url: string; local: string; taskId?: string; parentId?: number; startS?: number; endS?: number }
   gen?: { local: string; taskId?: string }
+  /** Remotion 动效轨（2026-12-04 用户裁决：占位瓦片点击进编辑器，服务端 /mg 渲染产物挂此；
+   *  客户端态字段——不入 toServerShot/normalizeShot 白名单，不参与合成/导出（第五轨接入单独批次）） */
+  remotion?: { url: string; local?: string; templateId?: string; taskId?: string; durSec?: number }
 }
 
 /** 镜头默认值归一（对齐 _render_shots L2130-2142） */
@@ -116,6 +130,15 @@ export function normalizeShot(raw: unknown, fallbackIndex: number): StoryboardSh
     index,
     shot_type: String(s.shot_type ?? '') || '近景',
     visual: String(s.visual ?? ''),
+    // 服务端结构化提示词（2026-12-04 实测字段，见 StoryboardShot 注释）
+    prompt_zh: String(s.prompt_zh ?? ''),
+    prompt_en: String(s.prompt_en ?? ''),
+    prompt_full_en: String(s.prompt_full_en ?? ''),
+    prompt_struct: (s.prompt_struct && typeof s.prompt_struct === 'object' && !Array.isArray(s.prompt_struct))
+      ? (s.prompt_struct as Record<string, unknown>)
+      : undefined,
+    prompt_src_hash: String(s.prompt_src_hash ?? ''),
+    prompt_error: String(s.prompt_error ?? ''),
     audio: String(s.audio ?? ''),
     sfx: String(s.sfx ?? ''),
     duration: Number.isFinite(durRaw) && durRaw > 0 ? durRaw : 5,
@@ -320,6 +343,14 @@ export function toServerShot(s: StoryboardShot): Record<string, unknown> {
     shot_type: s.shot_type,
     duration: s.duration,
     visual: s.visual,
+    // 服务端结构化提示词（2026-12-04 实测）：非空才带，extra=allow 透传往返；
+    // 读取侧 normalizeShot 回填——保存链路不得洗掉服务端 prompt 状态
+    ...(String(s.prompt_zh ?? '').trim() ? { prompt_zh: String(s.prompt_zh) } : {}),
+    ...(String(s.prompt_en ?? '').trim() ? { prompt_en: String(s.prompt_en) } : {}),
+    ...(String(s.prompt_full_en ?? '').trim() ? { prompt_full_en: String(s.prompt_full_en) } : {}),
+    ...(s.prompt_struct ? { prompt_struct: s.prompt_struct } : {}),
+    ...(String(s.prompt_src_hash ?? '').trim() ? { prompt_src_hash: String(s.prompt_src_hash) } : {}),
+    ...(String(s.prompt_error ?? '').trim() ? { prompt_error: String(s.prompt_error) } : {}),
     audio: s.audio,
     sfx: s.sfx,
     material_path: s.material_path,

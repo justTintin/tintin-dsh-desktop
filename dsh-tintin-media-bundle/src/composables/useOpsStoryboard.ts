@@ -376,6 +376,10 @@ export function useOpsStoryboard() {
     try {
       // 主链：镜头级检索（§6.3 硬约束：候选时长 ≥ 镜标时长；duration 取分镜字段秒）
       const body: Record<string, unknown> = { query, top_k: 20 }
+      // 结构化提示词随检索上传（2026-12-04 服务端检索内容升级+风格路融合；缺省兼容）
+      if (shot?.prompt_struct && typeof shot.prompt_struct === 'object' && Object.keys(shot.prompt_struct).length) {
+        body.prompt_struct = shot.prompt_struct
+      }
       const dur = Number(shot?.duration) || 0
       if (dur > 0) body.min_duration_s = dur
       const res = await t.server.post(API_PATHS.material.searchShots, body)

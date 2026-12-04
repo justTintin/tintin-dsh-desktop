@@ -31,3 +31,43 @@ export function gridItemToPick(it: PickerItem | null | undefined): LibPick | nul
   const endS = Number((it as Record<string, unknown>).end_s)
   return hasPlayableRange(startS, endS) ? { parentId, startS, endS } : { parentId }
 }
+
+/** 关键词模式检索词提取（2026-12-04 用户裁决：关键词检索不拼整句——服务端
+ *  /material/list 是名称/品牌/型号/分类的结构化文本匹配，整段画面描述命中率差；
+ *  从现成结构化数据提取实体，零 LLM 成本）。纯函数。
+ *  优先级：产品简档分段（品牌/品类/型号）→ prompt_struct.zh/en 的主体·场景值 →
+ *  prompt_zh 的【主体】标签段头 24 字 → 画面描述头 20 字兜底；去重拼接，≤48 字。 */
+export function extractKeywordQuery(input: {
+  productBrief?: string
+  promptStruct?: Record<string, unknown> | null
+  promptZh?: string
+  visual?: string
+  maxLen?: number
+}): string {
+  const parts: string[] = []
+  const push = (v: unknown): void => {
+    const s = String(v ?? '').replace(/\s+/g, ' ').trim()
+    if (s && !parts.includes(s)) parts.push(s)
+  }
+  // 1) 产品简档："JBL / 音箱 / GO5"——分段全是强关键词（素材库条目自带 product 元数据）
+  for (const seg of String(input.productBrief || '').split('/')) push(seg)
+  // 2) prompt_struct.zh/en 的主体·场景（生成链结构化值，短实体）
+  for (const key of ['zh', 'en'] as const) {
+    const src = input.promptStruct?.[key]
+    if (src && typeof src === 'object' && !Array.isArray(src)) {
+      const o = src as Record<string, unknown>
+      push(o.subject)
+      push(o.scene)
+    }
+  }
+  // 3) prompt_zh 标签串：【主体】…（截到下一个标签，取头 24 字）
+  const m = /【主体】([^【]{1,24})/.exec(String(input.promptZh || ''))
+  if (m) push(m[1])
+  // 4) 兜底：画面描述头 20 字（比整句强；有实体时不会走到这）
+  const vis = String(input.visual || '').trim()
+  if (!parts.length && vis) push(Array.from(vis).slice(0, 20).join(''))
+  const maxLen = Math.max(8, Number(input.maxLen) || 48)
+  const joined = parts.join(' ')
+  const chars = Array.from(joined)
+  return chars.length > maxLen ? chars.slice(0, maxLen).join('') : joined
+}

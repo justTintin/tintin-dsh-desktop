@@ -1,7 +1,7 @@
 # 文案智剪·Remotion 轨道与内嵌视频/音频搜索 需求文档（草案）
 
-- 日期：2026-12-02
-- 需求来源：用户口述三条（原文编号 1、2、4，本文按「需求一/二/三」组织）
+- 日期：2026-12-02（**2026-12-04 补记**：半透明/不透明产物契约、渲染含声音、宿主集成方式细化（utilityProcess/Chromium 复用/卡内预览）与 spike 清单，见 §3、§7）
+- 需求来源：用户口述三条（原文编号 1、2、4，本文按「需求一/二/三」组织）；2026-12-04 用户补充：第四轨 Remotion 用于动画效果与图片叠加，产物可为**半透明或不透明**视频，且渲染产物**可含声音**（指 Remotion 渲染后产物内的音频）
 - 状态：**草案**——含待裁决项（见 §7），裁决前不动工
 - 关联现状：[tintin-openfilm-port.md](tintin-openfilm-port.md) 补记㉖–㛝（步骤重排/A-Roll 轨/导出音频口径）、[tintin-iron-rules.md](tintin-iron-rules.md)（铁律 12：四类依据）
 
@@ -60,17 +60,20 @@
    - 时长：锁定为该镜时长（方案拟合后同样按 aroll 之外的规则缩放，见 §3.4）；
    - 按钮：「生成 Remotion 素材（当前镜）」+「批量生成」（只跑勾选且无产物的镜）。
 3. 生成产物落本地缓存，瓦片可预览；失败原因逐镜就地显示（与 AI 生成同款失败 UX）。
+4. **生成前预览（2026-12-04 补记）**：优先方案=瓦片内嵌 `@remotion/player` 即时预览（React-in-Vue 需 3 行挂载包装：容器 div + `createRoot`，引包代价约 +30KB gzip 级）；退化方案=宿主渲染低分辨率短预览 mp4（零新依赖但每次预览要跑真渲染）。两案在 spike S4 实测后定（§7.1）。
 
 ### 3.3 数据与契约（草案，待裁决）
 
-- `ShotTrackSlots` 增 `remotion?: { local: string; templateId: string; props?: Record<string, unknown> }`。
+- `ShotTrackSlots` 增 `remotion?: { local: string; templateId: string; props?: Record<string, unknown>; hasAlpha?: boolean }`（`hasAlpha`：2026-12-04 补记，半透明产物标记，供导出/合成侧识别）。
 - `StoryboardShot` 增 `markRemotion?: boolean`（与 `markAI` 同款布尔标记；**上传服务端时按白名单处理**：`mark_remotion` 是否落库见 §7-Q3）。
 - `resolveShotTrack` 优先级（建议）：`markRemotion && remotion` > `markAI && gen` > 素材绑定 > `gen` > `stock` > `remotion`（兜底），需与现有「标记轨优先」口径对齐。
 - 导出：`trackKind` 增 `remotion`，剪映轨名「Remotion」；`jianying-exporter.js` 行数基线只减不增（铁律 4），新增代码需等价压缩。
-- 生成实现（客户端本地渲染，不经服务端）：
-  - 渲染入口放宿主侧（Electron 主进程调用 `@remotion/renderer` 的 `renderMedia`/`bundle`），渲染层只传 props + 模板 id + 输出路径；
-  - 产物：`<cache>/copy-montage/remotion/<tabId>_<shot>_<template>_<hash>.mp4`（1080×1920 或 1920×1080，跟随 `tab.layout`；30fps 或跟随 `tab.fps`）；
-  - 失败可重试；渲染超时/中断需可取消（复用现有停止旗标）。
+- 生成实现（客户端本地渲染，不经服务端；2026-12-04 补记——**分层结论：UI 归媒体工具第四轨，引擎归客户端宿主**。媒体工具是浏览器渲染层，无 Node/Chromium/ffmpeg，`@remotion/renderer` 无法在其中运行，故渲染能力只能落宿主侧）：
+  - 渲染入口放宿主侧，但**不在 Electron 主进程内联调用**：批量渲染每镜数秒至数十秒，主进程内联会卡整个壳。用 `utilityProcess`（Node 子进程 + MessagePort）跑渲染队列，主进程只转发进度/取消旗标；渲染进程崩溃不连累客户端（§7-Q2 建议同步更新）；
+  - 浏览器复用：`@remotion/renderer` 支持 `browserExecutable` 指定浏览器可执行文件——优先指向 **Electron 自带 Chromium**，避免随包分发第二份 Headless Shell（约 150MB）；可行性 spike S2 实测（§7.1）；
+  - 产物（2026-12-04 补记，按透明度分容器）：**不透明 → `.mp4`（H.264）**；**半透明 → `.webm`（VP9 + alpha，`imageFormat='transparent'`）**——mp4/H.264 无 alpha 通道，半透明必须走 VP9/WebM；半透明产物能否被剪映轨正常采认是 spike S3 的裁决输入；分辨率 1080×1920 或 1920×1080（跟随 `tab.layout`），30fps 或跟随 `tab.fps`，路径 `<cache>/copy-montage/remotion/<tabId>_<shot>_<template>_<hash>.<mp4|webm>`；
+  - **渲染含声音（2026-12-04 用户补充）**：composition 内 `<Audio>`/音频序列由 `renderMedia` 原生混流进产物，宿主单次调用完成，无需额外封装；
+  - 失败可重试；渲染超时/中断需可取消（复用现有停止旗标，宿主 utilityProcess 与主进程旗标同口径）。
 
 ### 3.4 与时长拟合的关系
 
@@ -78,16 +81,19 @@
 
 ### 3.5 验收标准
 
-- 单镜：选模板 + 图 + 文字 → 生成出可播放 mp4，时长≈镜时长，瓦片可预览，产物写 `slots.remotion`；
+- 单镜：选模板 + 图 + 文字 → 生成出可播放 mp4（半透明模板出 VP9/WebM），时长≈镜时长，瓦片可预览，产物写 `slots.remotion`（含 `hasAlpha`）；
+- **半透明/不透明（2026-12-04 补记）**：模板声明透明度口径，产物容器与声明一致；半透明产物在方案预览与剪映轨中按 alpha 叠加可用（以 spike S3 结论为准）；
+- **渲染含声音（2026-12-04 补记）**：带音频序列的模板渲染产物内含混流后的音轨，方案预览可听到；
 - 批量：只处理勾选且无产物镜；中途取消勾选只取消未提交任务（与 AI 生成同口径，见补记㛛）；
 - 方案：该镜按优先级被选中；导出后剪映出现「Remotion」轨，片段源裁剪与镜时长一致；
 - 无图/无文字/模板缺失 → 显式报错，不静默兜底。
 
 ### 3.6 技术前置与风险
 
-- **Remotion 许可证**：Remotion 对「公司/团队」使用有商业授权要求（个人免费）。本项目对外分发客户端，需先确认授权方式（§7-Q1）；
-- **打包体积/运行时**：需打包 Chromium 渲染能力（Remotion 依赖 headless browser），会显著增大安装包；是否复用 Electron 自带 Chromium 需 spike；
-- **无头安全**（铁律 11）：渲染必须可无头执行，不得依赖图形窗口。
+- **Remotion 许可证**：Remotion 对「公司/团队」使用有商业授权要求（个人免费）。本项目对外分发客户端，需先确认授权方式（§7-Q1，spike S1）；
+- **打包体积/运行时**：Remotion v4 默认自带下载 Headless Shell（约 150MB）+ 平台 compositor/ffmpeg 二进制；优先通过 `browserExecutable` 复用 Electron 自带 Chromium 消掉浏览器增量，可行性 spike S2 实测（§7.1）；
+- **半透明产物下游兼容（2026-12-04 补记）**：VP9/WebM alpha 产物在剪映轨与最终合成链路的表现未知（剪映对带 alpha 的 webm/mov 采认口径），spike S3 裁决；若剪映不支持，退化口径=半透明仅在客户端内合成时生效、导出剪映改带底色；
+- **无头安全**（铁律 11）：渲染必须可无头执行，不得依赖图形窗口（Remotion Headless Shell/复用 Chromium 皆以无头方式驱动，utilityProcess 内天然无窗口依赖）。
 
 ---
 
@@ -172,7 +178,7 @@
 | 编排 | `useOnlineStock.ts` / 新增 `useMediaSearch.ts` | 多来源搜索与直链下载 |
 | 视图 | `CopywritingStoryboard.vue`、`TrackBatchBar.vue` | 第四瓦片、Remotion 组、搜索面板入口 |
 | 视图 | 新增 `MediaSearchPanel.vue` | 内嵌视频/音频搜索与编排 |
-| 宿主 | `channel-table.js` / 新 `remotion-ipc.js` | 渲染与下载通道（桥面须先登记 `scripts/bridge-surface.json`，铁律 16） |
+| 宿主 | `channel-table.js` / 新 `remotion-ipc.js`（2026-12-04 补记：渲染入口为 utilityProcess 队列进程，主进程仅转发进度/取消旗标） | 渲染与下载通道（桥面须先登记 `scripts/bridge-surface.json`，铁律 16） |
 | 宿主 | `jianying-exporter.js` | 第五条视频轨（守 2230 行基线） |
 | 门禁 | `tintin-line-baseline.json` / `tintin-anchors.json` | 新增文件登记、锚点同步 |
 
@@ -182,7 +188,7 @@
 |---|---|---|
 | P1 | 需求二 A 档（素材库并入搜索）+ 需求三（视频/音频检索→落轨，来源先做素材库/音频库） | 无新依赖，可先落地 |
 | P2 | 需求二 B/C 档（直链 + 服务端下载） | URL 白名单策略裁决 |
-| P3 | 需求一 Remotion（模板 1–2 个 + 单镜/批量 + 第五轨导出） | Remotion 授权与打包 spike |
+| P3 | 需求一 Remotion（模板 1–2 个 + 单镜/批量 + 第五轨导出） | spike S1–S3 出结论（授权 / Chromium 复用 / alpha 兼容，见 §7.1） |
 
 ---
 
@@ -190,12 +196,23 @@
 
 | # | 问题 | 建议 |
 |---|---|---|
-| Q1 | Remotion 商业授权（对外分发的客户端） | 先做 license spike，确认可分发再进 P3；否则换开源等价方案（如 Remotion 社区版限制内使用） |
-| Q2 | Remotion 渲染进程位置（宿主 vs 服务端） | 建议宿主（离线可用、不增服务端依赖），代价是安装包增大 |
+| Q1 | Remotion 商业授权（对外分发的客户端） | 先做 license spike（S1），确认可分发再进 P3；否则换开源等价方案（如 Motion Canvas） |
+| Q2 | Remotion 渲染进程位置（宿主 vs 服务端） | **宿主（2026-12-04 方向确认：UI 归媒体工具第四轨、引擎归客户端宿主）**；实现走 utilityProcess 渲染队列，主进程不内联（离线可用、不增服务端依赖，代价=安装包增量，靠 S2 压） |
 | Q3 | `mark_remotion` 是否随脚本落库（跨机保留勾选） | 建议落库（与 `mark_ai` 同口径），需服务端确认字段白名单 |
 | Q4 | Remotion 产物参与时长拟合的规则 | 建议与 A-Roll 同为「锁死」，避免动画变速观感异常 |
 | Q5 | 直链下载的域名白名单与安全策略 | 建议默认拒绝私网/本地地址、限制大小与类型，白名单可配置 |
 | Q6 | 音频搜索的第三方来源与授权 | 建议 P1 只做自有音频库+直链；第三方音效源需授权证明 |
+| Q7 | 半透明产物容器与下游采认（2026-12-04 补记） | 不透明默认 mp4（H.264）；半透明走 WebM（VP9 + alpha，`imageFormat='transparent'`）——mp4 无 alpha 通道；剪映/合成链路对 VP9 alpha 的采认以 spike S3 为准，不支持则半透明仅在客户端内合成生效、剪映导出退化带底色 |
+| Q8 | 生成前卡内预览方式（2026-12-04 补记） | 优先 `@remotion/player` 内嵌即时预览（React-in-Vue 挂载包装）；退化=宿主渲染低清短预览 mp4。S4 实测后定 |
+
+### 7.1 spike 清单（P3 动工前置，铁律 12：仅接受实测证据）
+
+| # | 内容 | 裁决什么 | 关联 |
+|---|---|---|---|
+| S1 | Remotion License 评估：对外分发客户端（公司主体）的授权口径与费用 | 是否可用 Remotion，否则换 Motion Canvas 等开源方案 | Q1 |
+| S2 | `browserExecutable` 指向 Electron 自带 Chromium 跑通 `bundle`+`renderMedia`（含退出码/崩溃隔离），测安装包增量 | 是否免打包第二份浏览器（约 150MB） | Q2 |
+| S3 | 半透明产物（VP9/WebM alpha）在剪映轨与客户端内合成链路的采认表现 | 半透明需求是否全链路成立，或退化为仅客户端内合成 | Q7 |
+| S4 | `@remotion/player` 在 Vue 渲染层的挂载与包体代价 vs 低清渲染预览的时延 | 卡内预览方案 | Q8 |
 
 ---
 

@@ -52,6 +52,10 @@ export interface ShotQueryInput {
   visual?: string
   audio?: string
   name?: string
+  /** 服务端结构化提示词（2026-12-04 实测 /api/storyboard/generate 产物字段；
+   *  检索请求随 query 一起上传——服务端做内容增强 + 风格运镜降权融合
+   *  （shot_match_style_weight），不传兼容但吃不到增强） */
+  prompt_struct?: Record<string, unknown>
 }
 
 /**
@@ -152,13 +156,17 @@ export function mapShotHits(data: unknown): ShotHit[] {
 
 /**
  * /material/search/shots/batch 响应 → 扁平 ShotHit[]（§8 批量：逐 shot_index 分组）。
- * 兼容两种形态：① 分组形态——顶层条目自带 results/hits/items 子数组，命中缺 parent_id
- * 时回落组级 parent_id/material_id；② 裸列表/单响应形态——退化为 mapShotHits(data)。
- * 无 parent 的命中一律丢弃（无法定位源片）；空/非法 → []。
+ * 兼容三种形态：① 分组形态（2026-12 服务端升级实测）——分组数组在顶层 `shots` 键
+ * （{script_id, shots:[{shot_index, results:[…]}], engine}）；② 旧分组形态——分组数组在
+ * results/items 键，命中缺 parent_id 时回落组级 parent_id/material_id；③ 裸列表/单响应
+ * 形态——退化为 mapShotHits(data)。无 parent 的命中一律丢弃（无法定位源片）；空/非法 → []。
  */
 export function mapBatchShotHits(data: unknown): ShotHit[] {
   const resp = respEngine(data)
-  const groups = pickList(data)
+  const raw = (data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {})
+  const groups = Array.isArray(raw.shots)
+    ? (raw.shots.filter((g) => g && typeof g === 'object') as Record<string, unknown>[])
+    : pickList(data)
   const out: ShotHit[] = []
   let sawGroup = false
   for (const g of groups) {
@@ -284,6 +292,11 @@ export function toBatchShots(shots: Array<ShotQueryInput & { duration?: number }
     visual: buildShotQuery(s),
     audio: String(s.audio ?? '').trim(),
     duration: numOr(s.duration, 0),
+    // 结构化提示词随镜上传（2026-12-04 服务端检索内容升级）：仅非空对象才带，
+    // 不带 query_source（可选字段，服务端缺省自动口径）
+    ...((s.prompt_struct && typeof s.prompt_struct === 'object' && Object.keys(s.prompt_struct).length)
+      ? { prompt_struct: s.prompt_struct }
+      : {}),
   }))
 }
 

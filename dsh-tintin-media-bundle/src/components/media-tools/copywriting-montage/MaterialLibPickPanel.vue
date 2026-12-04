@@ -16,12 +16,21 @@ import { fetchMaterialGrid, fetchMaterialShots, type PickerItem } from '@/compos
 import type { MaterialShotEntry } from '@/composables/materialLibraryLogic'
 import { libMid, libName, libSub } from '@/composables/copywritingMontageStep1SplitLogic'
 import { buildMediaServeUrl, buildMediaThumbUrl, buildShotThumbUrl } from '@/composables/workbenchChatContext'
-import { shotEntryToPick, gridItemToPick, type LibPick } from '@/composables/materialLibPickLogic'
-import { formatRangeLabel } from '@/composables/shotRangePlayback'
+import { shotEntryToPick, gridItemToPick, extractKeywordQuery, type LibPick } from '@/composables/materialLibPickLogic'
+import { formatRangeLabel, clampToRange } from '@/composables/shotRangePlayback'
 import { errText } from '@/composables/copywritingMontage/context'
 import { clientError } from '@/utils/clientLog'
 
-const props = withDefaults(defineProps<{ initialQuery?: string; mediaType?: string }>(), { initialQuery: '', mediaType: 'video' })
+const props = withDefaults(defineProps<{
+  initialQuery?: string
+  mediaType?: string
+  /** 挂载镜的结构化提示词（2026-12-04 服务端检索升级：随语义检索上传吃内容增强+风格路） */
+  promptStruct?: Record<string, unknown>
+  /** 产品简档（"品牌 / 品类 / 型号"，tab 快照）——关键词模式检索词提取用 */
+  productBrief?: string
+  /** 挂载镜中文结构化提示词（prompt_zh，关键词提取的【主体】标签来源） */
+  promptZh?: string
+}>(), { initialQuery: '', mediaType: 'video' })
 const emit = defineEmits<{ (e: 'add', pick: LibPick): void }>()
 
 const PAGE_SIZE = 60
@@ -75,7 +84,7 @@ async function run(p = 1): Promise<void> {
   try {
     if (isSemantic.value) {
       const q = kw.value.trim()
-      const entries = q ? await fetchMaterialShots({ query: q, topK: 30 }) : []
+      const entries = q ? await fetchMaterialShots({ query: q, topK: 30, promptStruct: props.promptStruct }) : []
       rows.value = entries.map(toRowFromEntry)
       total.value = -1
     } else {
@@ -91,15 +100,58 @@ async function run(p = 1): Promise<void> {
     loading.value = false
   }
 }
+/** 自动填充的关键词记忆：切换模式时只在「用户没改过」（空串或仍等于上次自动填充）
+ *  的情况下重提，用户手输的检索词不被覆盖（2026-12-04 用户裁决） */
+const lastAutoKw = ref('')
+/** 关键词检索词提取（结构化实体：产品简档 + prompt_struct 主体/场景 + 【主体】标签），
+ *  拒绝把整段画面描述直接当关键词（服务端 /material/list 是结构化文本匹配） */
+function autoKeyword(): string {
+  return extractKeywordQuery({
+    productBrief: props.productBrief,
+    promptStruct: props.promptStruct,
+    promptZh: props.promptZh,
+    visual: props.initialQuery,
+  })
+}
 function switchMode(m: Mode): void {
   if (mode.value === m) return
   mode.value = m
+  if (m === 'keyword' && (!kw.value.trim() || kw.value === lastAutoKw.value)) {
+    kw.value = autoKeyword()
+    lastAutoKw.value = kw.value
+  }
   void run(1)
 }
 function pick(r: LibRow): void { selected.value = r }
 function add(): void { if (selected.value?.pick) emit('add', selected.value.pick) }
 
-onMounted(() => { if (props.initialQuery) kw.value = props.initialQuery; void run(1) })
+// ── 匹配范围标注 + 限定播放（2026-12-04 用户裁决）：带裁切范围的镜头命中，预览
+//    只在 [startS,endS] 内循环（seek 起点同分镜瓦片裁切弹窗 clampToRange 口径），
+//    进度条下方显范围条标注该镜实际会用的片段 ──
+const pvDuration = ref(0)
+const pvRange = computed(() => {
+  const s = selected.value?.pick
+  const startS = Number(s?.startS)
+  const endS = Number(s?.endS)
+  return Number.isFinite(startS) && Number.isFinite(endS) && endS > startS ? { startS, endS } : null
+})
+function onPvLoadedMeta(e: Event): void {
+  const v = e.target as HTMLVideoElement
+  pvDuration.value = Number(v.duration) || 0
+  const r = pvRange.value
+  if (r) { try { v.currentTime = r.startS } catch (_) { /* seek 失败不阻断 */ } }
+}
+function onPvTimeUpdate(e: Event): void {
+  const r = pvRange.value
+  if (!r) return
+  const seek = clampToRange((e.target as HTMLVideoElement).currentTime, r.startS, r.endS)
+  if (seek != null) { try { (e.target as HTMLVideoElement).currentTime = seek } catch (_) { /* 不阻断 */ } }
+}
+
+onMounted(() => {
+  if (props.initialQuery) { kw.value = props.initialQuery; lastAutoKw.value = props.initialQuery }
+  void run(1)
+})
 </script>
 
 <template>
@@ -136,7 +188,14 @@ onMounted(() => { if (props.initialQuery) kw.value = props.initialQuery; void ru
       <!-- 预览栏（点击结果即在右侧播放；带裁切范围项标注） -->
       <div class="ostock-preview">
         <template v-if="selected">
-          <video class="ostock-pv-media" :src="selected.previewUrl" controls autoplay muted loop></video>
+          <video class="ostock-pv-media" :src="selected.previewUrl" controls autoplay muted loop
+            @loadedmetadata="onPvLoadedMeta" @timeupdate="onPvTimeUpdate"></video>
+          <!-- 匹配时间范围标注（2026-12-04 用户裁决）：带裁切范围的镜头命中，进度条下显
+               范围条 + 预览只在 [startS,endS] 内循环（与分镜瓦片裁切弹窗同口径） -->
+          <div v-if="pvRange && pvDuration > 0" class="pv-range-strip">
+            <span class="pv-range-seg" :style="{ left: (pvRange.startS / pvDuration * 100) + '%', width: ((Math.min(pvRange.endS, pvDuration) - pvRange.startS) / pvDuration * 100) + '%' }"></span>
+          </div>
+          <div v-if="pvRange" class="pv-range-hint">仅播放匹配范围 {{ pvRange.startS.toFixed(1) }}s-{{ pvRange.endS.toFixed(1) }}s 内片段（循环）</div>
           <div class="ostock-pv-meta">{{ selected.name }}<template v-if="selected.hasRange"> · {{ selected.sub }}</template></div>
         </template>
         <div v-else class="ostock-pv-empty">
@@ -167,6 +226,10 @@ onMounted(() => { if (props.initialQuery) kw.value = props.initialQuery; void ru
 .ostock-preview { flex: 0 0 600px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; justify-content: center;
   background: #101010; border-radius: var(--radius-md); padding: 10px; min-height: 0; }
 .ostock-pv-media { width: 100%; max-height: 430px; object-fit: contain; background: #000; border-radius: var(--radius-sm); }
+/* 匹配时间范围标注（2026-12-04 用户裁决）：进度条下范围条 + 文案 */
+.pv-range-strip { position: relative; height: 6px; border-radius: 3px; background: rgba(128, 128, 128, 0.25); overflow: hidden; }
+.pv-range-seg { position: absolute; top: 0; bottom: 0; background: var(--primary, #6d5ce7); border-radius: 3px; }
+.pv-range-hint { font-size: 12px; color: var(--muted-foreground); }
 .ostock-pv-meta { font-size: 12px; color: var(--foreground); text-align: center; }
 .ostock-pv-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted-foreground); height: 100%; }
 .ostock-pv-icon { width: 34px; height: 34px; opacity: 0.5; }
@@ -178,7 +241,8 @@ onMounted(() => { if (props.initialQuery) kw.value = props.initialQuery; void ru
 .mlp-mode-btn { padding: 3px 10px; font-size: 12px; border: 1px solid var(--border); border-radius: 999px;
   background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .mlp-mode-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
-.lib-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; align-content: start; }
+/* 素材网格固定 3 列（2026-12-04 用户裁决：卡片变小、恰好三列完整显示，不再被预览截半） */
+.lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-content: start; }
 .lib-card {
   position: relative; display: flex; flex-direction: column; gap: 3px;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md);

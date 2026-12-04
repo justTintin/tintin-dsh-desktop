@@ -15,6 +15,7 @@ import {
   mapShotHits,
   mapBatchShotHits,
   toCandidate,
+  toBatchShots,
 } from '../src/composables/storyboardShotMatchLogic'
 import { normalizeShot, toServerShot } from '../src/composables/opsStoryboardLogic'
 
@@ -187,5 +188,72 @@ describe('parseShotsStatus（shots/status 容错探测）', () => {
     expect(parseShotsStatus({ detail: '403 Forbidden' })).toMatchObject({ probed: false })
     expect(parseShotsStatus(null)).toMatchObject({ probed: false })
     expect(parseShotsStatus('bad')).toMatchObject({ probed: false })
+  })
+})
+
+describe('toBatchShots prompt_struct 上传契约（2026-12-04 服务端检索内容升级+风格路融合）', () => {
+  const STRUCT = { zh: { subject: '黑色哑光电竞鼠标' }, en: { time: 'Night indoor' } }
+  it('镜带非空 prompt_struct 时随镜上传（其余字段口径不变）', () => {
+    const shots = toBatchShots([{ visual: '鼠标特写', audio: '旁白', duration: 3, prompt_struct: STRUCT }])
+    expect(shots[0]).toMatchObject({ shot_index: 0, visual: '鼠标特写', audio: '旁白', duration: 3, prompt_struct: STRUCT })
+  })
+  it('无/空对象 prompt_struct 不携带该键（服务端缺省兼容口径）', () => {
+    for (const s of [{ visual: '画面' }, { visual: '画面', prompt_struct: {} }]) {
+      const shots = toBatchShots([s])
+      expect('prompt_struct' in shots[0]!).toBe(false)
+    }
+  })
+  it('多镜混合：带与不带互不影响，shot_index 连续回填', () => {
+    const shots = toBatchShots([
+      { visual: '画面一', duration: 2 },
+      { visual: '画面二', duration: 3, prompt_struct: STRUCT },
+    ])
+    expect('prompt_struct' in shots[0]!).toBe(false)
+    expect(shots[1]!.prompt_struct).toEqual(STRUCT)
+    expect(shots.map((s) => s.shot_index)).toEqual([0, 1])
+  })
+})
+
+describe('mapBatchShotHits 2026-12 服务端升级形态（分组在顶层 shots 键，实测 script_f7a6bf445e05 冒烟）', () => {
+  /** 2026-12-04 实测真实响应节选：{script_id, shots:[{shot_index, results:[…]}], engine, fusion, judge} */
+  const NEW_SHAPE = {
+    script_id: '',
+    engine: 'local_hybrid',
+    fusion: true,
+    judge: true,
+    shots: [
+      {
+        shot_index: 0,
+        query: '9 16竖屏 昏暗电竞房内',
+        results: [
+          {
+            source: 'material://4669', type: 'video', match_score: 0.7223, score: 0.7223, provider: 'local',
+            material_id: 4669, shot_id: 715, start_s: 19.04, end_s: 26.2, duration_s: 7.16,
+            thumb: '/material/shot_thumb/715', aesthetic_score: 4.6,
+            filename: 'G502 X Anniversary 30s video-9X16.mp4',
+            meta: { parent_id: 4669 }, routes: { main: 0.557, style: 0.5338 }, judge: { rank: 1, prob: 0.5603 },
+          },
+        ],
+      },
+      {
+        shot_index: 1,
+        results: [{ material_id: 5001, shot_id: 900, start_s: 1, end_s: 3, score: 0.61 }],
+      },
+    ],
+  }
+  it('分组在顶层 shots 键：逐组解析为扁平命中（旧 results 键形态并存不回归）', () => {
+    const hits = mapBatchShotHits(NEW_SHAPE)
+    expect(hits).toHaveLength(2)
+    expect(hits[0]).toMatchObject({ parentId: 4669, shotId: 715, startS: 19.04, endS: 26.2 })
+    expect(hits[1]).toMatchObject({ parentId: 5001, shotId: 900, startS: 1, endS: 3 })
+    expect(hits[0]!.score).toBeCloseTo(0.7223)
+  })
+  it('engine 回落顶层 engine 字段（组内无 engine 时）', () => {
+    const hits = mapBatchShotHits({ shots: [{ shot_index: 0, results: [{ material_id: 1, shot_id: 2, start_s: 0, end_s: 1 }] }], engine: 'local_hybrid' })
+    expect(hits[0]!.engine ?? '').toBe('local_hybrid')
+  })
+  it('shots 键与旧 results 键同时存在时不重复解析', () => {
+    const hits = mapBatchShotHits({ ...NEW_SHAPE, results: [{ material_id: 9, shot_id: 9, start_s: 0, end_s: 1 }] })
+    expect(hits).toHaveLength(2)
   })
 })

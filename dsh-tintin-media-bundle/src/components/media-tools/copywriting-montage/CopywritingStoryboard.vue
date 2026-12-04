@@ -24,6 +24,7 @@ import { clampToRange, formatRangeLabel, hasPlayableRange } from '@/composables/
 import { copywritingMontageShellKey } from './copywritingMontageUiContext'
 import OnlineStockPanel from './OnlineStockPanel.vue'
 import MaterialLibPickPanel from './MaterialLibPickPanel.vue'
+import RemotionStudioPanel from './RemotionStudioPanel.vue'
 import type { LibPick } from '@/composables/materialLibPickLogic'
 import TrackTile from './TrackTile.vue'
 import TrackBatchBar from './TrackBatchBar.vue'
@@ -62,8 +63,29 @@ const {
 
 const shotOnlineIdx = ref(-1)
 /** 单镜弹窗内 tab（自动绑定 §D）：在线搜索 / 素材库，默认在线搜索 */
-const shotOnlineTab = ref<'online' | 'lib'>('online')
-function openShotOnline(i: number): void { shotOnlineTab.value = 'online'; shotOnlineIdx.value = i }
+/** 单镜选取弹窗默认 tab（2026-12-04 用户裁决：素材库为默认——语义镜头检索是主路径，
+ *  在线搜索为辅） */
+const shotOnlineTab = ref<'online' | 'lib'>('lib')
+function openShotOnline(i: number): void { shotOnlineTab.value = 'lib'; shotOnlineIdx.value = i }
+
+// ── Remotion 动效编辑（2026-12-04 用户裁决：占位瓦片点击进编辑器——场景推荐/模板/
+//    参数/预览/生成；产物挂 slots.remotion 就地预览。不参与勾选/合成/导出，第五轨
+//    接入单独批次）──
+const remotionIdx = ref(-1)
+function remotionSlotSrc(i: number): string {
+  const r = copyShots.value[i]?.slots?.remotion
+  return String(r?.local || r?.url || '')
+}
+function onRemotionTileClick(i: number): void {
+  // 已绑定产物：TrackTile 内联播放自己处理，此处只负责「无产物占位 → 开编辑器」
+  if (!remotionSlotSrc(i)) remotionIdx.value = i
+}
+function onRemotionBind(p: { url: string; templateId: string; taskId: string; durSec: number }): void {
+  const shot = copyShots.value[remotionIdx.value]
+  if (!shot) return
+  shot.slots = { ...(shot.slots || {}), remotion: { url: p.url, templateId: p.templateId, taskId: p.taskId, durSec: p.durSec } }
+  remotionIdx.value = -1
+}
 function onShotOnlineAdd(items: OnlineItem[]): void {
   const i = shotOnlineIdx.value
   if (i < 0 || !items.length) return
@@ -211,6 +233,15 @@ const genAspect = ref<(typeof GEN_ASPECT_OPTIONS)[number]>('9:16')
 const activeMeta = computed(() => storyboards.value.find((t) => t.id === activeStoryboardId.value) || null)
 /** 第②步口播文案折叠态（2026-11-30 用户裁决：文案已绑定脚本、由第①步确认，第②步默认折叠） */
 const copyExpanded = ref(false)
+/** 镜头卡「提示词（中文/英文）」折叠态（2026-12-04 用户裁决：画面描述下方、默认折叠；
+ *  展示服务端生成脚本自带的结构化双语提示词 prompt_zh/prompt_en（normalizeShot 解析），
+ *  编辑步可就地改写、随保存链路 extra=allow 透传同步服务端，本端不改 LLM 请求；
+ *  按镜头 index 记忆，重新生成分镜后回落默认折叠） */
+const shotPromptOpen = ref<Record<number, boolean>>({})
+const promptOpenOf = (shot: { index: number }): boolean => !!shotPromptOpen.value[shot.index]
+const toggleShotPrompt = (shot: { index: number }): void => {
+  shotPromptOpen.value[shot.index] = !shotPromptOpen.value[shot.index]
+}
 /** 分镜预计总时长（各镜 duration 求和） */
 const shotsTotalSec = computed(() => copyShots.value.reduce((s, x) => s + (Number(x.duration) || 0), 0))
 /** 多稿装载待补全数（2026-11-05 用户裁决：仅文案 tab，shots 为空，待 AI 生成分镜批量补全） */
@@ -466,9 +497,38 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
           </template>
         </div>
         <label v-if="editable" class="seg-field"><span class="lbl">画面描述（视频生成提示词）</span>
-          <textarea v-model="shot.visual" rows="2" class="input carry-textarea" placeholder="具体的画面/动作链/镜头运动/光影（点「AI 生成分镜」自动填写，也可手写）"></textarea>
+          <textarea v-model="shot.visual" rows="2" class="input carry-textarea carry-textarea--visual" placeholder="具体的画面/动作链/镜头运动/光影（点「AI 生成分镜」自动填写，也可手写）"></textarea>
         </label>
         <div v-else-if="shot.visual" class="sb-line">画面：{{ shot.visual }}</div>
+
+        <!-- 提示词（中文/英文）（2026-12-04 用户裁决：画面描述下方、默认折叠——
+             展示服务端生成脚本自带的结构化双语提示词 prompt_zh/prompt_en
+             （实测 POST /api/storyboard/generate 产物，本端不改 LLM 请求）；
+             编辑步可就地改写，随保存链路 extra=allow 透传同步服务端；
+             只读步仅脚本带提示词时显示） -->
+        <div v-if="editable || String(shot.prompt_zh || '').trim() || String(shot.prompt_en || '').trim()" class="seg-field sb-prompt-block">
+          <div class="sb-prompt-head">
+            <span class="lbl">提示词（中文/英文）</span>
+            <TButton
+              :label="promptOpenOf(shot) ? '收起提示词' : '展开提示词'"
+              variant="secondary" size="small"
+              :title="promptOpenOf(shot) ? '收起该镜中/英文视频生成提示词' : '展开该镜中/英文视频生成提示词（修改随脚本保存同步服务端）'"
+              @click="toggleShotPrompt(shot)"
+            />
+          </div>
+          <template v-if="promptOpenOf(shot)">
+            <label v-if="editable" class="seg-field"><span class="lbl">中文提示词</span>
+              <textarea v-model="shot.prompt_zh" rows="3" class="input carry-textarea"
+                        placeholder="服务端结构化提示词（生成分镜自带，可就地编辑；随脚本保存同步服务端）"></textarea>
+            </label>
+            <div v-else-if="shot.prompt_zh" class="sb-line">中文：{{ shot.prompt_zh }}</div>
+            <label v-if="editable" class="seg-field"><span class="lbl">英文提示词（English prompt）</span>
+              <textarea v-model="shot.prompt_en" rows="3" class="input carry-textarea"
+                        placeholder="English structured prompt（生成分镜自带，可就地编辑；随脚本保存同步服务端）"></textarea>
+            </label>
+            <div v-else-if="shot.prompt_en" class="sb-line sb-prompt-en">English: {{ shot.prompt_en }}</div>
+          </template>
+        </div>
 
         <label v-if="editable" class="seg-field"><span class="lbl">旁白（该镜覆盖的文案原文片段）</span>
           <textarea v-model="shot.audio" rows="1" class="input carry-textarea carry-textarea--sm" placeholder="该镜对应的旁白"></textarea>
@@ -565,6 +625,20 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
                   <span class="cell-search-btn">在线搜索</span>
                 </button>
               </div>
+              <!-- Remotion 第四轨瓦片（2026-12-04 用户裁决：无产物=点击进 Remotion 编辑器
+                   ——场景推荐/模板/参数/预览/生成；有产物=内联播放。产物挂 slots.remotion，
+                   不参与勾选/合成/导出，第五轨接入单独批次） -->
+              <div class="track-cell">
+                <TrackTile label="Remotion" :aspect="tileAspect" :video-src="remotionSlotSrc(i)"
+                  :class="{ 'rs-tile-open': !remotionSlotSrc(i) }"
+                  fallback="点击编辑动效"
+                  @click="onRemotionTileClick(i)" />
+                <button v-if="mode === 'material' && !remotionSlotSrc(i)" type="button" class="cell-check" disabled
+                  title="Remotion 动效轨：生成动效后启用勾选（合成/导出接入排期中）"
+                  @click.stop>
+                  <span class="cell-check-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11" /></svg></span>
+                </button>
+              </div>
             </div>
           </div>
       </div>
@@ -575,7 +649,7 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
            按钮移除；「＋ 添加镜头」保留） -->
       <div v-if="editable" class="row">
         <TButton label="＋ 添加镜头" variant="secondary" size="small" @click="copyShots.splice(copyShots.length, 0, {
-          index: copyShots.length + 1, shot_type: '', visual: '', audio: '', sfx: '', duration: 3,
+          index: copyShots.length + 1, shot_type: '', visual: '', prompt_zh: '', prompt_en: '', prompt_full_en: '', prompt_src_hash: '', prompt_error: '', audio: '', sfx: '', duration: 3,
           material_path: '', material_type: '', material_hash: '', material_id: 0,
           markMaterial: true,
         })" />
@@ -625,13 +699,36 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
           <div class="modal-head">
             <span class="modal-title">为分镜 #{{ shotOnlineIdx + 1 }} 选取素材（按画面描述匹配）</span>
             <div class="shot-lib-tabs">
-              <button type="button" class="shot-lib-tab" :class="{ on: shotOnlineTab === 'online' }" @click="shotOnlineTab = 'online'">在线搜索</button>
               <button type="button" class="shot-lib-tab" :class="{ on: shotOnlineTab === 'lib' }" @click="shotOnlineTab = 'lib'">素材库</button>
+              <button type="button" class="shot-lib-tab" :class="{ on: shotOnlineTab === 'online' }" @click="shotOnlineTab = 'online'">在线搜索</button>
             </div>
             <button type="button" class="modal-x" title="关闭" @click="shotOnlineIdx = -1">×</button>
           </div>
           <OnlineStockPanel v-if="shotOnlineTab === 'online'" :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :single="true" @add="onShotOnlineAdd" />
-          <MaterialLibPickPanel v-else :initial-query="copyShots[shotOnlineIdx]?.visual || ''" @add="onShotLibAdd" />
+          <MaterialLibPickPanel v-else :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :prompt-struct="copyShots[shotOnlineIdx]?.prompt_struct" :product-brief="activeMeta?.productBrief || ''" :prompt-zh="copyShots[shotOnlineIdx]?.prompt_zh || ''" @add="onShotLibAdd" />
+        </div>
+      </div>
+    </div></teleport>
+
+    <!-- Remotion 动效编辑弹窗（2026-12-04 用户裁决：占位瓦片点击进入——场景推荐/
+         模板/参数/单帧预览/生成绑定；渲染走服务端 /mg Remotion 链路） -->
+    <teleport to="body"><div class="tintin-media-scope tintin-modal-layer" :class="{ dark: isDark }">
+      <div v-if="remotionIdx >= 0" class="modal-mask" @click.self="remotionIdx = -1">
+        <div class="modal" style="width:min(1200px,96vw);height:min(86vh,860px)">
+          <div class="modal-head">
+            <span class="modal-title">Remotion 动效编辑 · 分镜 #{{ remotionIdx + 1 }}</span>
+            <button type="button" class="modal-x" title="关闭" @click="remotionIdx = -1">×</button>
+          </div>
+          <RemotionStudioPanel
+            :visual="copyShots[remotionIdx]?.visual || ''"
+            :audio="copyShots[remotionIdx]?.audio || ''"
+            :shot-type="copyShots[remotionIdx]?.shot_type || ''"
+            :duration-sec="Number(copyShots[remotionIdx]?.duration) || 3"
+            :layout="activeMeta?.layout || 'vertical'"
+            :prompt-zh="copyShots[remotionIdx]?.prompt_zh || ''"
+            :bound-url="remotionSlotSrc(remotionIdx)"
+            @bind="onRemotionBind"
+          />
         </div>
       </div>
     </div></teleport>
@@ -761,6 +858,12 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
 .sb-copy-tip { color: var(--muted-foreground); font-size: 12px; cursor: help; }
 .sb-copy-ta { min-height: 160px; }
 .sb-audio { color: var(--primary); }
+/* 提示词（中文/英文）折叠块（2026-12-04 用户裁决：画面描述下方、默认折叠） */
+.sb-prompt-block { gap: 6px; flex: none; }
+.sb-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sb-prompt-en { color: var(--muted-foreground); word-break: break-word; }
+/* Remotion 占位瓦片：点击进编辑器（有产物时 TrackTile 内联播放） */
+.rs-tile-open { cursor: pointer; }
 .sb-stale { color: var(--warning, #f1c40f); font-weight: 600; margin-left: 8px; }
 /* 口播状态独立行（2026-11-28 用户裁决：不与基本信息/收起钮挤同一行） */
 .sb-status-line { line-height: 1.6; }
@@ -821,6 +924,9 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
 /* 源序在 .input 之后（覆盖其 height:32px / padding:0 10px） */
 .carry-textarea { height: auto; min-height: 72px; padding: 8px 10px; line-height: 1.6; font-family: inherit; resize: vertical; }
 .carry-textarea--sm { min-height: 48px; }
+/* 画面描述默认两行（2026-12-04 用户裁决）：carry-textarea 默认 72px≈3 行，压到 2 行
+   （2 行 × 行高 1.6em + 上下 padding 16px；仍可向下拖高） */
+.carry-textarea--visual { min-height: calc(3.2em + 16px); }
 
 .sb-stale { }
 
@@ -877,10 +983,11 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
 }
 .cell-check.on .cell-check-box { background: var(--primary); border-color: var(--primary); color: #fff; }
 .cell-check-box svg { width: 13px; height: 13px; }
-/* 在线搜索钮=搜索瓦片下半（大面积热点），视觉为半透明胶囊钉底部 */
+/* 在线搜索钮（2026-12-04 用户裁决：搜索只经此按钮触发）——热点收缩为可见胶囊本身，
+   瓦片其余区域点击=播放/裁切弹窗，不再吞播放点击 */
 .cell-search {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 50%;
-  display: flex; align-items: flex-end; padding: 6px;
+  position: absolute; left: 6px; right: 6px; bottom: 6px; height: auto; padding: 0;
+  display: flex;
   border: 0; background: transparent; cursor: pointer; z-index: 2;
 }
 .cell-search-btn {

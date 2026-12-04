@@ -270,12 +270,17 @@ export async function fetchMaterialShots(p: {
   topK?: number
   excludeParentIds?: Array<string | number>
   includeSources?: string[]
+  /** 分镜结构化提示词（2026-12-04 服务端检索升级：内容增强+风格路融合；有则随请求上传） */
+  promptStruct?: Record<string, unknown>
 }): Promise<PickerItem[]> {
   const t = getTintin()
   if (!t?.server?.post) throw new Error(searchErrorText(null))
   const query = String(p.query || '').trim()
   if (!query) return []
   const body: Record<string, unknown> = { query, top_k: Math.max(1, Number(p.topK) || 20) }
+  if (p.promptStruct && typeof p.promptStruct === 'object' && Object.keys(p.promptStruct).length) {
+    body.prompt_struct = p.promptStruct
+  }
   const dur = Number(p.minDurationS)
   if (Number.isFinite(dur) && dur > 0) body.min_duration_s = dur
   const excl = (p.excludeParentIds || []).map((x) => Number(x)).filter((n) => Number.isFinite(n))

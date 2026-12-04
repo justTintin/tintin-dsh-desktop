@@ -26,6 +26,7 @@ import {
 import { storyboardNameAfterSave, cloneProgressLabelOf, cloneDisplayProgress, cloneStatusLineOf, storyboardVoiceGate } from '../copywritingMontageStep3VoiceLogic'
 import { storyboardShotsExpanded } from '../storyboardShotsState'
 import { fitShotDurationsToTotal } from '../copywritingMontageStep2ConcatLogic'
+import { generateStoryboardViaServer } from '../copywritingMontageServerGen'
 import { notify, errText, joinPath } from './context'
 import { attachVoiceRef, voiceRefFromScriptDetail, attachArollTrack, arollTrackFromScriptDetail, attachServerAroll } from '../copywritingMontageVoiceRefLogic'
 import { arollProductUrl, arollLocalFileName } from '../arollProductRefLogic'
@@ -1036,24 +1037,58 @@ function clearVoiceProgressListener(): void {
     storyboardBusy.value = true
     try {
       statusText.value = `正在按口播实测时长（${voiceDurSec.toFixed(1)} 秒）生成分镜脚本...`
-      const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio, voiceDurSec)
-      // 显式 max_tokens + 放宽超时（2026-11-25 长文案截断修复，参数注释见常量出处）
-      const res = await window.tintin.server.post('/llm/chat/completions', {
-        model: '',
-        max_tokens: STORYBOARD_LLM_MAX_TOKENS,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }, undefined, STORYBOARD_LLM_TIMEOUT_MS)
-      if (res && 'error' in res) throw new Error(String(res.error) || '服务端返回空错误')
-      const finish = String(res?.choices?.[0]?.finish_reason ?? '')
-      const content = String(res?.choices?.[0]?.message?.content ?? '')
-      const parsed = parseStoryboardShots(content)
-      if (parsed.fallback || !parsed.shots.length) {
-        throw new Error(finish === 'length' ? '分镜解析失败（模型输出被 max_tokens 截断，请精简文案后重试）' : '分镜解析失败（模型未返回 JSON 数组），请重试')
+      // ── 主链：服务端专用生成（2026-12-04 用户裁决；双语提示词/prompt_struct 只在此链）──
+      let genShots: StoryboardShot[] | null = null
+      let genScriptId = ''
+      let genTopic = ''
+      try {
+        const info = sharedProductInfo.value
+        const gen = await generateStoryboardViaServer(copy, {
+          layout: ratio,
+          voiceDurSec,
+          topic: active.name,
+          product: { brand: info.brand, model: info.model, category: info.product },
+        })
+        genShots = gen.shots
+        genScriptId = gen.scriptId
+        genTopic = gen.topic
+      } catch (e) {
+        clientError('copywriting-montage', '服务端分镜生成链失败（回退客户端 LLM 链）', e)
+        statusText.value = '服务端生成链失败，回退客户端生成…'
       }
-      const tab = addStoryboardTab({ narrative: copy, shots: fitShotDurationsToTotal(parsed.shots, voiceDurSec), productBrief: productBriefOf(sharedProductInfo.value) })
+      let parsedShots: StoryboardShot[]
+      if (genShots && genShots.length) {
+        parsedShots = genShots
+      } else {
+        // ── 回退链：客户端拼 prompt 走 LLM 代理（2026-11-25 长文案截断修复口径原样）──
+        const { systemPrompt, userPrompt } = buildCopywritingStoryboardPrompt(copy, ratio, voiceDurSec)
+        // 显式 max_tokens + 放宽超时（2026-11-25 长文案截断修复，参数注释见常量出处）
+        const res = await window.tintin.server.post('/llm/chat/completions', {
+          model: '',
+          max_tokens: STORYBOARD_LLM_MAX_TOKENS,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }, undefined, STORYBOARD_LLM_TIMEOUT_MS)
+        if (res && 'error' in res) throw new Error(String(res.error) || '服务端返回空错误')
+        const finish = String(res?.choices?.[0]?.finish_reason ?? '')
+        const content = String(res?.choices?.[0]?.message?.content ?? '')
+        const parsed = parseStoryboardShots(content)
+        if (parsed.fallback || !parsed.shots.length) {
+          throw new Error(finish === 'length' ? '分镜解析失败（模型输出被 max_tokens 截断，请精简文案后重试）' : '分镜解析失败（模型未返回 JSON 数组），请重试')
+        }
+        parsedShots = fitShotDurationsToTotal(parsed.shots, voiceDurSec)
+      }
+      const tab = addStoryboardTab({
+        narrative: copy,
+        shots: parsedShots,
+        productBrief: productBriefOf(sharedProductInfo.value),
+        // 脚本身份回学（2026-12-04：服务端链生成即落库——绑 scriptId/topic 保身份，
+        // 里程碑保存「同 topic 覆盖更新」写回同一脚本）
+        scriptId: genScriptId,
+        topic: genTopic,
+      })
       if (!tab) {
         notify('分镜数量已达上限', `最多支持 ${COPY_STORYBOARD_MAX} 个分镜脚本，请先删除部分分镜。`)
         return
@@ -1074,8 +1109,8 @@ function clearVoiceProgressListener(): void {
       storyboardShotsExpanded.value = true // 2026-11-30 用户裁决：生成后自动展开分镜脚本
       // 2026-11-30 修复：重新生成后刷新旁白快照——「分镜基于旧版文案」过期徽标随之消失
       if (liveTab) liveTab.sourceNarrative = String(liveTab.narrative || '').trim()
-      const total = (liveTab?.shots ?? parsed.shots).reduce((s, x) => s + (Number(x.duration) || 0), 0)
-      statusText.value = `完成： 分镜「${tab.name}」已生成（${(liveTab?.shots ?? parsed.shots).length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒）`
+      const total = (liveTab?.shots ?? parsedShots).reduce((s, x) => s + (Number(x.duration) || 0), 0)
+      statusText.value = `完成： 分镜「${tab.name}」已生成（${(liveTab?.shots ?? parsedShots).length} 镜 / ${Math.round(total)} 秒，对齐口播实测 ${voiceDurSec.toFixed(1)} 秒）`
       void syncStoryboardsToServer()
     } catch (e) {
       statusText.value = `失败： ${errText(e)}`

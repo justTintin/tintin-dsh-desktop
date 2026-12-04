@@ -247,6 +247,9 @@ export const API_PATHS = {
   storyboard: {
     scriptsList: '/api/storyboard/scripts',
     scriptsItem: (id: string) => `/api/storyboard/scripts/${id}`,
+    // 分镜专用生成链（2026-12-04 实测接入：异步任务 {task_id,poll}；双语结构化提示词
+    // prompt_zh/en + prompt_struct 仅此链产出——文案智剪「AI 生成分镜」主链切此，失败回退 LLM 代理链）
+    generate:      '/api/storyboard/generate',
     // 九宫分镜粗稿整体确认（v4.3 闸门①：draft_status→confirmed，解锁 stage=frames 精稿）
     draftConfirm: (id: string) => `/api/storyboard/scripts/${id}/draft/confirm`,
     // 仿写文案分配到逐镜旁白（2026-10-04：text 缺省=主稿，服务端按镜切分写 shot.audio）
@@ -295,6 +298,14 @@ export const API_PATHS = {
   scheduled: {
     tasksList: '/scheduled/tasks',
     tasksItem: (id: string) => `/scheduled/tasks/${id}`,
+  },
+  // MG 动画（Remotion 服务端渲染，2026-12-04 实测契约）：模板目录/单帧预览/异步渲染任务
+  mg: {
+    templates: (id?: string) => id ? `/mg/templates/${id}` : '/mg/templates',
+    preview:   '/mg/preview',
+    generate:  '/mg/generate',
+    status:    (taskId: string) => `/mg/status/${taskId}`,
+    result:    (taskId: string) => `/mg/result/${taskId}`,
   },
   editor: {
     renderPackage: (id: string) => `/editor/render/${id}/package`,
