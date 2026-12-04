@@ -19,6 +19,7 @@ import { clientError } from '../utils/clientLog'
 import { readCacheDir } from './useSettingsConfig'
 import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
 import { mergeHybridById } from './hybridSearchLogic'
+import { AUDIO_KIND_TEXT, categoryToKind } from './audioLibraryKindLogic'
 
 function notify(title: string, body: string): void {
   try { window.tintin?.shell?.showNotification?.(title, body) } catch (_) { /* 预览环境无桥 */ }
@@ -88,11 +89,10 @@ export interface AudioListItem {
   tagList: string[]
 }
 
-const KIND_TEXT: Record<string, string> = { sfx: '音效', voice: '配音', music: '音乐', other: '其它', ui: 'UI' }
-
 // ── 行内分类本地覆盖（2026-09-04 用户裁决：行内分类可改）──
 // 2026-09-05 更新：服务端音频分流 audio_library 表后 category 已是四值枚举字段，
-// 分类展示优先读服务端 category（categoryToKind）；本地覆盖仅作为用户手动改后的优先值。
+// 分类展示优先读服务端 category（categoryToKind，含 口播→配音 别名归一，见 audioLibraryKindLogic.ts）；
+// 本地覆盖仅作为用户手动改后的优先值。
 // 若要彻底服务端落库可切 PUT /audio/library/{id}（待裁决）。
 const KIND_OVERRIDE_KEY = 'tintin_audio_kind_overrides'
 
@@ -551,18 +551,7 @@ export function useAudioGen() {
   const canPrevPage = computed(() => listOffset.value > 0)
   const canNextPage = computed(() => listOffset.value + listPageSize.value < listTotal.value)
 
-  /** audio_library.category → 本地 kind 过滤码。
-   *  2026-09-05 服务端契约更新：category 枚举统一为 音乐/音效/配音/其它（GET /audio/categories 权威清单），
-   *  list 的 item.category 已是该枚举。历史旧值 配乐/BGM 仍可能存在于未迁移记录，保留兼容归 music。 */
-  function categoryToKind(category: unknown): string {
-    const c = String(category || '')
-    if (c === '音乐' || c === '配乐' || c === 'BGM' || c === 'music') return 'music'
-    if (c === '音效' || c === 'sfx') return 'sfx'
-    if (c === '配音' || c === 'voice') return 'voice'
-    if (c === '其它' || c === 'other') return 'other'
-    if (c === 'UI' || c === 'ui') return 'ui'
-    return ''
-  }
+  // category → kind 映射直接用 audioLibraryKindLogic.categoryToKind（导入同名，含 口播→配音 别名）
 
   /** 填充列表（2026-09-05 切 audio_library：kind = 分类覆盖 > category 映射；
    *  tooltip 描述行改带 tags；kind 过滤仍在本地——服务端无 kind 参数）
@@ -590,7 +579,7 @@ export function useAudioGen() {
         mid,
         filename: String(item.filename ?? '') || '未命名',
         kindCode,
-        kindName: KIND_TEXT[kindCode] || '未分类',
+        kindName: AUDIO_KIND_TEXT[kindCode] || '未分类',
         durStr: dur ? fmtSec(dur) : '—',
         sizeStr: fsize ? `${(fsize / 1048576).toFixed(1)}MB` : '—',
         scene: tags,
