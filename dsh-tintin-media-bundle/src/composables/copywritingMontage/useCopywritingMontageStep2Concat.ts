@@ -34,8 +34,8 @@ import {
 } from '../copywritingMontageLogic'
 import { notify, unwrapIpc, errText, joinPath, POLL_INTERVAL_MS, type MontageSharedRuntime } from './context'
 import { pathBasename } from '../copywritingMontageCommonLogic.ts'
-import { resolveShotTrack, arollBaseAvailable, arollClipPieces } from '../copywritingMontageTrackLogic'
-import { requestShotSlice } from '../useWorkbenchPickers'
+import { resolveShotTrack, arollBaseAvailable, arollClipPieces, stockWholeNeedSec } from '../copywritingMontageTrackLogic'
+import { createStockSlotLocalizer } from './useStockSlotLocal'
 import type { StoryboardShot } from '../opsStoryboardLogic'
 
 /** TSelect 选项最小结构（避免组件层依赖方向反转） */
@@ -62,6 +62,12 @@ export interface MontageStep2Context {
 export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
   const { statusText, ensureServerUrl, toAbsolute, startPolling, setClearBusy, clearAllBusy,
     scenes, splitFps, splitResolution, srcVideos, splitsJobId } = ctx
+
+  // stock 轨（在线搜索）产物就地取件（2026-12-05 服务端契约对齐）：引用绑定按引用定名
+  // 取件下载、整条素材从 0 切够该镜用量、在线下载产物缺文件按 url 重下——见 useStockSlotLocal
+  const { ensureStockSlotLocal } = createStockSlotLocalizer({
+    readCacheDir, jobId: () => splitsJobId.value, toAbsolute,
+  })
 
   // ══ Step2 镜头重组（预合成方案 → 确认合成 → 口播文案；对照 _start_assemble_video/
   //    _confirm_all_precompose/_batch_gen_copy_by_scene 三段行为链）═══
@@ -276,29 +282,27 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             const dur = Math.max(1, Number(shot.duration) || 3)
             const label = resolved.track === 'gen' ? 'AI生成' : '在线搜索'
             let clipLocal = resolved.local || ''
-            // stock 引用绑定（2026-12-04 用户裁决：绑引用即可出方案）——bindStockShotSlot
-            // 只写父源 serve+裁切范围，装配时就地切片落本地并回写缓存（下次免再切）
-            if (!clipLocal && resolved.track === 'stock') {
-              const slot = shot.slots?.stock
+            // stock 轨（在线搜索）：引用绑定（2026-12-04 用户裁决：绑引用即可出方案）与在线下载
+            // 产物统一经 ensureStockSlotLocal 落成本地文件并回写 local（文件在即复用）。2026-12-05
+            // 契约对齐：requestShotSlice 回的是取件签名短链（≈600s 有效）而非本地路径——须取件
+            // 后立即下载，local/clipLocalPath 只存真实本地路径（导出器交给合成、瓦片 toFileUrl 播放）。
+            let sliceFailReason = ''
+            if (resolved.track === 'stock') {
               try {
-                statusText.value = `正在切片在线搜索素材（${label}·第 ${si + 1} 镜）...`
-                clipLocal = await requestShotSlice({
-                  shotId: null,
-                  parentId: Number(slot?.parentId) || 0,
-                  materialId: Number(slot?.parentId) || 0,
-                  startS: Number(slot?.startS) || 0,
-                  endS: Number(slot?.endS) || 0,
-                  score: 0, thumbUrl: '', filename: '', reason: '',
-                })
-                shot.slots = { ...(shot.slots || {}), stock: { ...(slot || { url: '' }), local: clipLocal } }
+                statusText.value = `正在准备在线搜索素材（${label}·第 ${si + 1} 镜）...`
+                // 整条引用备足旁白缩放时间窗（导出拟合会放大槽位；stockWholeNeedSec 纯函数可单测）
+                clipLocal = await ensureStockSlotLocal(shot.slots?.stock, si + 1, stockWholeNeedSec(shot.duration, voiceScale))
+                shot.slots = { ...shot.slots, stock: { url: shot.slots?.stock?.url ?? '', ...shot.slots?.stock, local: clipLocal } }
               } catch (e) {
-                clientError('copywriting-montage', `在线搜索轨切片失败（第 ${si + 1} 镜）`, e)
+                clientError('copywriting-montage', `在线搜索轨取件失败（第 ${si + 1} 镜）`, e)
                 clipLocal = ''
+                sliceFailReason = errText(e)
               }
             }
             if (!clipLocal) {
               stale = true
-              staleMsg = `「${tab.name}」第 ${si + 1} 镜在线搜索素材切片失败（可重试出方案或手动重选素材）；`
+              // 失败原因透出到提示（2026-12-05：此前只给「切片失败」，真实原因仅落日志）
+              staleMsg = `「${tab.name}」第 ${si + 1} 镜在线搜索素材切片失败${sliceFailReason ? `：${sliceFailReason.slice(0, 160)}` : ''}（可重试出方案或手动重选素材）；`
               break
             }
             syntheticSeq -= 1 // 负 idx 与真实素材池隔离（合成行不参与 scenes 查找/下载）

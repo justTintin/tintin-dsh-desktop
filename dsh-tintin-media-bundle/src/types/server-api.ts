@@ -673,7 +673,8 @@ export namespace MaterialAPI {
     data?: BatchShotsGroup[]
     engine?: string
   }
-  /** POST /material/slice[/task] 入参（秒→毫秒；shot_id 优先，回落 material_id） */
+  /** POST /material/slice 入参（openapi SliceBody；秒→毫秒；shot_id 优先）。return_url 服务端默认
+   *  false=直回二进制流，经桥调用须恒带 true（buildSliceBody）；/slice/task 客户端已不使用 */
   export interface SliceRequest {
     shot_id?: number
     material_id?: number
@@ -681,20 +682,19 @@ export namespace MaterialAPI {
     end_ms: number
     handle_s?: number
     format?: string
+    return_url?: boolean
   }
-  /** slice 产物响应（同步直给文件，或队列任务轮询回填；extractSliceFile 容错取件） */
+  /** slice 取件响应（return_url:true）：url=签名短链 /material/slice/file/{token}（≈600s，须立即
+   *  取件）；meta.path 是服务端文件系统路径、客户端不可取。队列任务回填字段已随 /slice/task 移除 */
   export interface SliceResponse {
-    task_id?: string
-    id?: string
-    job_id?: string
-    status?: string
-    progress?: number
     file_url?: string
     url?: string
+    expires_at?: number
+    expires_in?: number
+    meta?: Record<string, unknown>
     output?: string
     path?: string
     file?: string
-    result?: { url?: string; path?: string; file?: string }
     data?: Record<string, unknown>
   }
   /** GET /material/shots/status（require_lan_admin，非管理端常 403 → 客户端容错降级） */

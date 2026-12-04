@@ -94,14 +94,14 @@ export function buildAssignCandidateSet(
 // ── 服务端镜头池通道（客户端镜头级素材检索接入计划 §D）─────────────
 // POST /material/search/shots/batch 命中的镜头候选 → 分配池条目，与本地 /montage/split
 // 分割池并存。scene 复用 SplitSceneRow 形状（prefilter/planShotGroup 按 shotType/
-// duration/score/idx 排序原样可用）；额外携带 parentId/shotId/startS/endS 供
-// D-landing 走 /material/slice/task 裁临时文件入轨（不入库）。
+// duration/score/idx 排序原样可用）；额外携带 parentId/shotId/startS/endS 供出方案时就地
+// 取件（POST /material/slice return_url → 下载落本地，不入库；见 useStockSlotLocal）。
 
 /** 服务端镜头池条目：AssignPoolItem 扩展切片定位字段（scene.idx 全局唯一递增） */
 export interface ServerShotPoolItem extends AssignPoolItem {
   /** 父源视频 id（material_shots.parent_id） */
   parentId: number
-  /** material_shots.id（slice/task 首选；缺失 → null） */
+  /** material_shots.id（/material/slice 首选 shot_id；缺失 → null） */
   shotId: number | null
   /** 命中时间范围（秒；slice 层转毫秒） */
   startS: number

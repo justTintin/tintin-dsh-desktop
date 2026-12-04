@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest'
 import {
   buildShotQuery,
   buildSliceBody,
-  buildSliceTaskBody,
-  extractTaskId,
   extractSliceFile,
-  isTaskFinished,
+  extractSliceUrlTtlMs,
+  sliceUrlCacheEntry,
   sliceTempName,
+  SLICE_URL_CACHE_SAFETY_MS,
   parseShotsStatus,
   mapShotHits,
   mapBatchShotHits,
@@ -102,15 +102,15 @@ describe('toCandidate / buildSliceBody（§9.1 候选扩展 + §7 slice 秒→�
     const c = toCandidate(hit, 1)
     expect(c).toMatchObject({ source: 'material://456', type: 'video', provider: 'local', rank: 1, match_score: 0.87, thumb: '/material/shot_thumb/123', start_s: 12, end_s: 16.5 })
   })
-  it('slice 优先 shot_id；秒转毫秒', () => {
-    expect(buildSliceBody(hit)).toEqual({ shot_id: 123, start_ms: 12000, end_ms: 16500 })
+  it('slice 优先 shot_id；秒转毫秒；恒带 return_url（桥只回 JSON body，服务端默认的 video/mp4 二进制流到渲染层取不到件）', () => {
+    expect(buildSliceBody(hit)).toEqual({ shot_id: 123, start_ms: 12000, end_ms: 16500, return_url: true })
   })
   it('无 shot_id 回落 material_id(=parent) + 毫秒', () => {
     const h = { ...hit, shotId: null }
-    expect(buildSliceBody(h, { format: 'mp4' })).toEqual({ material_id: 456, start_ms: 12000, end_ms: 16500, format: 'mp4' })
+    expect(buildSliceBody(h, { format: 'mp4' })).toEqual({ material_id: 456, start_ms: 12000, end_ms: 16500, format: 'mp4', return_url: true })
   })
   it('preview 模式：紧裁剪 handle_s=0 + 默认 mp4（§B-28）', () => {
-    expect(buildSliceBody(hit, { preview: true })).toEqual({ shot_id: 123, start_ms: 12000, end_ms: 16500, handle_s: 0, format: 'mp4' })
+    expect(buildSliceBody(hit, { preview: true })).toEqual({ shot_id: 123, start_ms: 12000, end_ms: 16500, handle_s: 0, format: 'mp4', return_url: true })
     // 显式 handleS 覆盖 preview 默认 0
     expect(buildSliceBody(hit, { preview: true, handleS: 1 })).toMatchObject({ handle_s: 1 })
   })
@@ -138,34 +138,67 @@ describe('material_slice / material_candidates 往返（toServerShot ↔ normali
   })
 })
 
-// ── D-landing 临时文件入轨（§7.2/§7.3：/material/slice/task 队列 m_ 任务，不入素材库）──
-describe('slice/task 任务体与结果解析（§D 命中片段渲染）', () => {
-  const hit = { shotId: 123, parentId: 456, startS: 12, endS: 16.5, score: 0.87, thumbUrl: '', filename: 'a.mp4', reason: '', materialId: null }
-  it('buildSliceTaskBody 复用 slice 口径（秒→毫秒），可带 queue/format', () => {
-    expect(buildSliceTaskBody(hit)).toEqual({ shot_id: 123, start_ms: 12000, end_ms: 16500 })
-    expect(buildSliceTaskBody({ ...hit, shotId: null }, { format: 'mp4' })).toEqual({ material_id: 456, start_ms: 12000, end_ms: 16500, format: 'mp4' })
+// ── 取件契约（2026-12-05 对齐服务端）：POST /material/slice 带 return_url → JSON 签名短链 ──
+// 回退通道 /material/slice/task 已移除：实测其契约是 {shots: TaskShot[]} 批量体、只能
+// GET /material/tasks/{id} 轮询、产物只给服务端文件系统路径（/material/serve?path= 对其 404）
+// ——客户端取不到件。样本=服务端实弹响应（material_id=851041，0–2000ms，return_url:true）。
+describe('slice 取件响应解析（return_url 签名短链；临时文件入轨不入素材库，§7.2/§7.3）', () => {
+  const TOKEN = '/material/slice/file/L2hvbWUvZnJleWEvc2xpY2VfdG1wX3k1ODVlYmNyLm1wNHwxNzk2NDA0NzQz.180be619ba657ee0c61623cbc7bf322a'
+  const sample = {
+    url: TOKEN,
+    expires_at: 1796404743,
+    expires_in: 599,
+    meta: {
+      shot_id: null, material_id: 851041, start_s: 0, end_s: 2, clip_start_s: 0, clip_end_s: 0.1, handle_ms: 200, cached: false, mode: 'copy',
+      path: '/home/freya/Project/TinTin_AI_Agent_Server/server/output/slice_cache/slice_tmp_y585ebcr.mp4',
+    },
+  }
+  it('正：return_url 响应 → 顶层 url（相对路径）；meta.path 是服务端文件系统路径，不得被当成可取件地址', () => {
+    expect(extractSliceFile(sample)).toBe(TOKEN)
   })
-  it('extractTaskId：兼容 task_id/id/job_id/data 包裹；无 → 空串', () => {
-    expect(extractTaskId({ task_id: 'm_123' })).toBe('m_123')
-    expect(extractTaskId({ data: { id: 'm_9' } })).toBe('m_9')
-    expect(extractTaskId({ job_id: 7 })).toBe('7')
-    expect(extractTaskId(null)).toBe('')
-    expect(extractTaskId({})).toBe('')
+  it('正：expires_in（秒）→ 毫秒', () => {
+    expect(extractSliceUrlTtlMs(sample, 1796404144000)).toBe(599000)
   })
-  it('isTaskFinished：status 完成态/progress=100/已带结果文件均算完成', () => {
-    expect(isTaskFinished({ status: 'done' })).toBe(true)
-    expect(isTaskFinished({ status: 'SUCCESS' })).toBe(true)
-    expect(isTaskFinished({ progress: 100 })).toBe(true)
-    expect(isTaskFinished({ file_url: '/x/y.mp4' })).toBe(true)
-    expect(isTaskFinished({ status: 'pending', progress: 30 })).toBe(false)
-    expect(isTaskFinished(null)).toBe(false)
+  it('回落：无 expires_in 时用 expires_at（epoch 秒）相对 now', () => {
+    const { expires_in: _omit, ...noIn } = sample
+    expect(extractSliceUrlTtlMs(noIn, 1796404743000 - 5000)).toBe(5000)
   })
-  it('extractSliceFile：兼容 file_url/result.url/output/path/data.file；无 → 空串', () => {
+  it('边界：expires_at 毫秒口径容错', () => {
+    expect(extractSliceUrlTtlMs({ url: TOKEN, expires_at: 1796404743000 }, 1796404743000 - 5000)).toBe(5000)
+  })
+  it('边界：已过期/字段缺失/非法/非对象 → 0（调用方据此不缓存）', () => {
+    // 过期判定走 expires_at（expires_in 是相对时长，不随 now 变化）
+    expect(extractSliceUrlTtlMs({ url: TOKEN, expires_at: 1796404743 }, 1796404743000 + 1000)).toBe(0)
+    expect(extractSliceUrlTtlMs({ url: TOKEN }, 1)).toBe(0)
+    expect(extractSliceUrlTtlMs({ url: TOKEN, expires_in: 'soon' }, 1)).toBe(0)
+    expect(extractSliceUrlTtlMs({ url: TOKEN, expires_in: 0, expires_at: null }, 1)).toBe(0)
+    expect(extractSliceUrlTtlMs(null, 1)).toBe(0)
+    expect(extractSliceUrlTtlMs('x', 1)).toBe(0)
+  })
+  it('边界：未带 return_url 时的二进制响应（桥序列化成 {type:"Buffer",data:[…]}）→ 空串，不从字节数组里误取', () => {
+    expect(extractSliceFile({ type: 'Buffer', data: [0, 0, 0, 24, 102, 116, 121, 112] })).toBe('')
+    expect(extractSliceFile([0, 0, 0, 24])).toBe('')
+    expect(extractSliceFile('\u0000\u0000\u0000\u0018ftyp')).toBe('')
+  })
+  it('既有兼容：file_url/result.url/output/path/data.file 仍可取；无 → 空串', () => {
     expect(extractSliceFile({ file_url: '/material/serve?f=1' })).toBe('/material/serve?f=1')
     expect(extractSliceFile({ result: { url: '/a.mp4' } })).toBe('/a.mp4')
     expect(extractSliceFile({ data: { output: '/b.mp4' } })).toBe('/b.mp4')
     expect(extractSliceFile({ status: 'done' })).toBe('')
     expect(extractSliceFile(null)).toBe('')
+  })
+  it('sliceUrlCacheEntry：短链可缓存条目 = url + 过期时刻（剩余时长扣安全余量）', () => {
+    expect(sliceUrlCacheEntry(sample, 1000)).toEqual({ url: TOKEN, expiresAt: 1000 + 599000 - SLICE_URL_CACHE_SAFETY_MS })
+    expect(SLICE_URL_CACHE_SAFETY_MS).toBeGreaterThan(0)
+    expect(SLICE_URL_CACHE_SAFETY_MS).toBeLessThan(60000)
+  })
+  it('sliceUrlCacheEntry 边界：无 url / 剩余时长未知 / 不足安全余量 → null（不缓存，下次重新取件）', () => {
+    expect(sliceUrlCacheEntry({ expires_in: 599 }, 1000)).toBeNull()
+    expect(sliceUrlCacheEntry({ url: TOKEN }, 1000)).toBeNull()
+    expect(sliceUrlCacheEntry({ url: TOKEN, expires_in: SLICE_URL_CACHE_SAFETY_MS / 1000 }, 1000)).toBeNull()
+    // expires_at 是 epoch 秒：只剩 20s < 安全余量 → 不缓存
+    expect(sliceUrlCacheEntry({ url: TOKEN, expires_at: 1796404763 }, 1796404743000)).toBeNull()
+    expect(sliceUrlCacheEntry(null, 1000)).toBeNull()
   })
   it('sliceTempName：稳定文件名（含 idx），扩展名归一 .mp4，非法字符剔除', () => {
     expect(sliceTempName(3, 'a/b:c.mp4')).toBe('slice_3_a_b_c.mp4')

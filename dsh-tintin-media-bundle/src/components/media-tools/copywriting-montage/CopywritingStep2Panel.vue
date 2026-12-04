@@ -525,7 +525,7 @@ async function applyAssignment(matchIds?: string[]): Promise<void> {
         })))
       const serverItems = await fetchShotPool(markedForPool, { topK: 8, startIdx: 100000 })
       if (serverItems.length) {
-        // 逐条裁切片段的临时产物 URL（GET 可下载）；取件失败该条跳过入轨（回退仅本地池）
+        // 逐条裁切片段的取件短链 URL（签名链接≈600s 有效：本分支开启前须改为取件后立即落本地，勿存短链待懒下载）；取件失败该条跳过入轨（回退仅本地池）
         const clipUrlByKey = new Map<string, string>()
         for (const it of serverItems) {
           try {

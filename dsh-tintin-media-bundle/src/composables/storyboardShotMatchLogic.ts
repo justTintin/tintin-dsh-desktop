@@ -218,6 +218,12 @@ export interface SliceBodyOptions {
  * 命中 → /material/slice 请求体（§7.1 SliceBody；秒→毫秒）。
  * 优先 shot_id（服务端直读 material_shots）；无 shot_id 回落 material_id（=parent）+ 毫秒。
  * preview 模式取最紧片段（handle_s 默认 0）以加快预览，不发明服务端未知参数。
+ *
+ * return_url 恒为 true（2026-12-05 契约对齐）：服务端 openapi SliceBody.return_url 默认 false
+ * = 直接回 video/mp4 二进制流 + X-Slice-Meta 头（P2 落地起即如此，从未默认回 JSON）。渲染层桥
+ * callServer 只回 JSON body（丢响应头，二进制序列化成字节数组过不了 IPC），经桥调用必须显式
+ * 要 JSON {url, expires_at, expires_in, meta}——url 是签名短链（相对路径
+ * /material/slice/file/{token}，实测有效期 ≈600s），调用方 toAbsolute 后须立即取件。
  */
 export function buildSliceBody(hit: ShotHit, opts?: SliceBodyOptions): Record<string, unknown> {
   const body: Record<string, unknown> = {}
@@ -230,43 +236,21 @@ export function buildSliceBody(hit: ShotHit, opts?: SliceBodyOptions): Record<st
   if (handleS != null) body.handle_s = handleS
   const format = opts?.format ?? (opts?.preview ? 'mp4' : undefined)
   if (format) body.format = format
+  body.return_url = true
   return body
 }
 
-/* ── D-landing：/material/slice/task 队列任务（临时文件入轨，不入素材库，§7.2/§7.3）── */
-
-/** 切片入队请求体（§D：与 /material/slice 同 SliceBody 口径，服务端排为 m_ 任务） */
-export function buildSliceTaskBody(hit: ShotHit, opts?: SliceBodyOptions): Record<string, unknown> {
-  return buildSliceBody(hit, opts)
+/** 可按字段读取的普通对象（排除 null/数组；字节数组、裸数组都不是取件响应） */
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return x !== null && typeof x === 'object' && !Array.isArray(x)
 }
 
-/** 任务提交响应 → task_id（容错：task_id/id/job_id，允许 data 包裹；无 → 空串） */
-export function extractTaskId(data: unknown): string {
-  if (!data || typeof data !== 'object') return ''
-  const d = data as Record<string, unknown>
-  const scope = (d.data && typeof d.data === 'object' ? d.data : d) as Record<string, unknown>
-  const id = scope.task_id ?? scope.id ?? scope.job_id ?? d.task_id ?? d.id
-  return id != null && String(id).trim() ? String(id).trim() : ''
-}
-
-/** 任务轮询响应 → 是否已完成（status 完成态 / progress=100 / 已带结果文件） */
-export function isTaskFinished(data: unknown): boolean {
-  if (!data || typeof data !== 'object') return false
-  const d = data as Record<string, unknown>
-  const scope = (d.data && typeof d.data === 'object' ? d.data : d) as Record<string, unknown>
-  const st = String(scope.status ?? scope.state ?? d.status ?? '').toLowerCase()
-  if (['done', 'success', 'succeeded', 'finished', 'completed', 'ok'].includes(st)) return true
-  const prog = Number(scope.progress ?? d.progress)
-  if (Number.isFinite(prog) && prog >= 100) return true
-  return !!extractSliceFile(data)
-}
-
-/** 任务/切片响应 → 结果文件相对 URL/路径（容错：file_url/url/output/path/file，
- *  允许 result/data 包裹；无 → 空串）。仅取第一个非空字符串字段。 */
+/** 切片响应 → 结果文件相对 URL/路径（容错：file_url/url/output/path/file，
+ *  允许 result/data 包裹；无 → 空串）。仅取第一个非空字符串字段。
+ *  return_url 响应取顶层 url（排在 path 前：meta.path 是服务端文件系统路径，客户端取不到）。 */
 export function extractSliceFile(data: unknown): string {
-  if (!data || typeof data !== 'object') return ''
-  const d = data as Record<string, unknown>
-  const scopes = [d, d.result, d.data].filter((x) => x && typeof x === 'object') as Record<string, unknown>[]
+  if (!isRecord(data)) return ''
+  const scopes = [data, data.result, data.data].filter(isRecord)
   for (const s of scopes) {
     for (const k of ['file_url', 'url', 'output', 'path', 'file']) {
       const v = s[k]
@@ -274,6 +258,30 @@ export function extractSliceFile(data: unknown): string {
     }
   }
   return ''
+}
+
+/** return_url 响应 → 签名短链剩余有效时长（毫秒）。优先 expires_in（秒），回落
+ *  expires_at（epoch 秒；>1e12 容错为毫秒口径）相对 nowMs。缺失/非法/已过期 → 0
+ *  （调用方据此不缓存，下次重新取件）。纯函数（nowMs 注入，可单测）。 */
+export function extractSliceUrlTtlMs(data: unknown, nowMs: number = Date.now()): number {
+  if (!isRecord(data)) return 0
+  const sec = Number(data.expires_in)
+  if (Number.isFinite(sec) && sec > 0) return Math.round(sec * 1000)
+  const at = Number(data.expires_at)
+  if (Number.isFinite(at) && at > 0) return Math.max(0, (at > 1e12 ? at : at * 1000) - nowMs)
+  return 0
+}
+
+/** 取件短链缓存的安全余量：剩余时长不超过它则不缓存（避免缓存后转眼过期，如预览视频 404） */
+export const SLICE_URL_CACHE_SAFETY_MS = 30_000
+
+/** 取件响应 → 可缓存的短链条目 {url, expiresAt}（过期时刻=now+剩余时长−安全余量）。
+ *  无 url / 剩余时长未知或不足安全余量 → null（不缓存，下次重新取件）。纯函数。 */
+export function sliceUrlCacheEntry(data: unknown, nowMs: number = Date.now()): { url: string; expiresAt: number } | null {
+  const url = extractSliceFile(data)
+  const ttl = extractSliceUrlTtlMs(data, nowMs)
+  if (!url || ttl <= SLICE_URL_CACHE_SAFETY_MS) return null
+  return { url, expiresAt: nowMs + ttl - SLICE_URL_CACHE_SAFETY_MS }
 }
 
 /** 切片临时文件名（与素材库目录隔离）：`slice_{idx}_{sanitize}.mp4`；扩展名固定 mp4 */

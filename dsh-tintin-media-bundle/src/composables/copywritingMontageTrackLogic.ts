@@ -6,6 +6,7 @@
 //   无标记按 ai>stock 兜底。纯逻辑层不做任何 IPC/DOM（IRON-06 分层））
 // ═══════════════════════════════════════════════════════════════
 import type { ShotTrackSlots, StoryboardShot } from './opsStoryboardLogic'
+import type { ShotHit } from './storyboardShotMatchLogic'
 
 export type ShotTrack = 'gen' | 'stock' | 'material'
 
@@ -44,6 +45,61 @@ export function resolveShotTrack(shot: Pick<StoryboardShot, 'markAI' | 'slots'>,
   if (gen) return { track: 'gen', local: gen }
   if (stock) return { track: 'stock', local: stock.local }
   return null
+}
+
+/* ── stock 引用绑定 → 就地切片（2026-12-05 服务端契约对齐）──
+ * resolveShotTrack 对引用绑定回 local=''，装配侧就地切片取件后**下载落本地**，再把真实
+ * 本地路径回写 slots.stock.local（local 契约=本地产物路径：导出器交给合成、瓦片 toFileUrl
+ * 播放——不能存取件短链 URL）。入参与文件名是纯决策，放这里可单测。 */
+
+/** 整条素材引用的缺省切片时长（秒）＝轨道行时长口径 max(1, 分镜时长||3) 的同一兜底 */
+export const STOCK_WHOLE_FALLBACK_SEC = 3
+
+/** stock 槽引用 → /material/slice 取件入参（ShotHit）：materialId=父源 id、无 shot_id、
+ *  秒原值（buildSliceBody 转毫秒）。parentId 缺失/非正数 → null（无法切片；服务端对
+ *  material_id=0 回 400）。
+ *  裁切区间有效（endS>startS）→ 原样；缺失/非法 = 整条素材引用（素材库手选不带范围）→
+ *  从起点（缺省 0）起切够该镜用量 wholeDurSec（秒；非法回 3s）。不能发 0–0：2026-12-05
+ *  实弹 0–0 只回 0.29s 空片段（服务端仅按 handle 兜底）；素材比分镜短时服务端自动钳到片尾。 */
+export function stockSlotHit(
+  slot: { parentId?: unknown; startS?: unknown; endS?: unknown } | null | undefined,
+  wholeDurSec = 0,
+): ShotHit | null {
+  const parentId = Number(slot?.parentId)
+  if (!Number.isFinite(parentId) || parentId <= 0) return null
+  const startS = Math.max(0, Number(slot?.startS) || 0)
+  const endRaw = Number(slot?.endS) || 0
+  const need = Number(wholeDurSec)
+  const endS = endRaw > startS ? endRaw : startS + (Number.isFinite(need) && need > 0 ? need : STOCK_WHOLE_FALLBACK_SEC)
+  return {
+    shotId: null,
+    parentId,
+    materialId: parentId,
+    startS,
+    endS,
+    score: 0,
+    thumbUrl: '',
+    filename: '',
+    reason: '',
+  }
+}
+
+/** 整条素材引用的取件时长（秒）：max(轨道行用量, 分镜时长×旁白缩放)。出方案的镜标按旁白
+ *  时长等比缩放（voiceScale），导出拟合 Σ视频槽位=旁白（2026-11-27 裁决）会整体放大
+ *  B-roll 槽位——切片必须备足最大消耗，否则草稿 source_timerange 超出切片实际长度。 */
+export function stockWholeNeedSec(shotDurSec: number, voiceScale = 1): number {
+  const dur = Math.max(1, Number(shotDurSec) || 3)
+  const scale = Math.max(0.2, Math.min(4, Number(voiceScale) || 1))
+  return Math.round(Math.max(dur, dur * scale) * 100) / 100
+}
+
+/** stock 切片本地临时文件名：按引用（父源 id + 毫秒区间）确定——同引用重切覆写同一文件
+ *  （不留孤儿）；换绑新引用=新文件，旧文件交切片 TTL 清理。区间钳成非负且 end≥start。 */
+export function stockSliceFileName(parentId: number, startS: number, endS: number): string {
+  const id = Math.max(0, Math.trunc(Number(parentId) || 0))
+  const a = Math.max(0, Math.round((Number(startS) || 0) * 1000))
+  const b = Math.max(a, Math.round((Number(endS) || 0) * 1000))
+  return `stock_${id}_${a}-${b}.mp4`
 }
 
 /** 批量标记过滤：复选标记命中且该轨尚无产物的镜下标（重复点批量不重做已完成的；

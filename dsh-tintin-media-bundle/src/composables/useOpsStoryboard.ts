@@ -13,8 +13,9 @@
 // 分层（IRON-06）：URL 拼装仅在本层；组件零 URL/IPC 调用。
 // ═══════════════════════════════════════════════════════════════
 
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, onScopeDispose } from 'vue'
 import { getTintin } from './useSettingsConfig'
+import { onServerBaseInvalidated } from '../utils/serverBaseRefresh'
 import { pendingStoryboard } from './pendingStoryboard'
 import { API_PATHS } from '../types/server-api'
 import {
@@ -24,6 +25,7 @@ import {
   parseShotsStatus,
   buildSliceBody,
   extractSliceFile,
+  sliceUrlCacheEntry,
   type ShotHit,
   type ShotsStatus,
 } from './storyboardShotMatchLogic'
@@ -247,8 +249,13 @@ export function useOpsStoryboard() {
     return parentId ? toAbsolute(`${API_PATHS.material.serve}?material_id=${encodeURIComponent(String(parentId))}`) : ''
   }
 
-  // 预览切片缓存（命中 key → 绝对 URL）；失败缓存 ''，避免同一候选重复 POST。
-  const slicePreviewCache = new Map<string, string>()
+  // 预览切片缓存（命中 key → 绝对 URL + 过期时刻）。取件回的是签名短链（≈600s 有效，
+  // 2026-12-05 契约对齐）：过期条目视为未命中、重新取件；剩余时长未知不缓存；失败缓存 ''
+  // （不过期），避免同一候选重复 POST。
+  const slicePreviewCache = new Map<string, { url: string; expiresAt: number }>()
+  // 服务设置保存地址后广播失效（2026-12-01 裁决，本面此前漏登记）：清基址与预览切片
+  // 缓存——缓存的是旧基址绝对 URL，留着会打旧服务器；下次预览重取址、重新取件。
+  onScopeDispose(onServerBaseInvalidated(() => { serverUrl.value = ''; slicePreviewCache.clear() }), true)
   /**
    * 镜头候选 → 低码率预览绝对 URL（§B-28：POST /material/slice preview 紧裁剪）。
    * 非镜头项（无 parent/时间范围）/无 IPC/失败 → ''（调用方回退 serveAbsUrl 整条预览）。
@@ -258,22 +265,32 @@ export function useOpsStoryboard() {
     const t = getTintin()
     if (!t?.server) return ''
     const key = `${hit.shotId ?? hit.parentId}#${hit.startS}-${hit.endS}`
-    if (slicePreviewCache.has(key)) return slicePreviewCache.get(key) ?? ''
+    const cached = slicePreviewCache.get(key)
+    if (cached && Date.now() < cached.expiresAt) return cached.url
+    slicePreviewCache.delete(key)
+    const cacheFail = (): string => {
+      slicePreviewCache.set(key, { url: '', expiresAt: Number.POSITIVE_INFINITY })
+      return ''
+    }
     const shot: ShotHit = {
       shotId: hit.shotId ?? null, parentId: hit.parentId, materialId: null,
       startS: hit.startS, endS: hit.endS, score: hit.score,
       thumbUrl: hit.thumbRel || '', filename: hit.name, reason: '',
     }
-    let url = ''
     try {
+      // 自身等待地址解析（不依赖此前是否检索过）：保证回的是绝对 URL
+      await ensureServerUrl()
       const res = await t.server.post(API_PATHS.material.slice, buildSliceBody(shot, { preview: true }))
       const file = extractSliceFile(res)
-      url = file ? toAbsolute(file) : ''
+      if (!file) return cacheFail()
+      // 按服务端给的短链剩余时长缓存并留安全余量；时长未知 → 不缓存（每次重新取件）。
+      // 缓存的是绝对 URL（与本函数契约一致：命中直接返回）
+      const entry = sliceUrlCacheEntry(res)
+      if (entry) slicePreviewCache.set(key, { url: toAbsolute(entry.url), expiresAt: entry.expiresAt })
+      return toAbsolute(file)
     } catch (_) {
-      url = ''
+      return cacheFail()
     }
-    slicePreviewCache.set(key, url)
-    return url
   }
 
   /** 挂载：消费文案创作卡带来的草案（原 set_copywriting 语义）+ 加载已有脚本 */

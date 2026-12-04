@@ -21,10 +21,7 @@ import { mapShotEntries, gridItemToShotHit, type MaterialShotEntry } from './mat
 import { toBatchShots, mapBatchShotHits, type ShotQueryInput } from './storyboardShotMatchLogic'
 import {
   buildSliceBody,
-  buildSliceTaskBody,
-  extractTaskId,
   extractSliceFile,
-  isTaskFinished,
   type ShotHit,
 } from './storyboardShotMatchLogic'
 import { mapServerShotsToPool, type ServerShotPoolItem } from './copywritingMontageAssignLogic'
@@ -249,34 +246,31 @@ export async function fetchShotPool(
   return mapServerShotsToPool(mapBatchShotHits(data), opts?.startIdx ?? 1)
 }
 
-/** 切片取文件（计划 §D-landing）：主链 POST /material/slice 同步取件；未直接
- *  返回文件时回退 POST /material/slice/task（素材队列 m_ 任务）+ 轮询 GET /tasks/{id}。
- *  返回切片产物相对 URL/路径（供调用方 toAbsolute + downloadResult 落临时文件，不入素材库）。
- *  秒→毫秒口径由 buildSliceBody 统一（shot_id 优先）。无产物/超时 → 抛错。 */
+/** 同步切片耗时预算（ms）：沿用原回退通道的整体等待上限——桥默认 30s 对需重编码的
+ *  长片段偏紧；超时按取件失败抛错（调用方显式报错）。 */
+export const SHOT_SLICE_TIMEOUT_MS = 120_000
+
+/** 切片取件（计划 §D-landing 修订 · 2026-12-05 服务端契约对齐）：POST /material/slice
+ *  同步取件，请求体由 buildSliceBody 恒带 return_url → JSON {url, expires_at, expires_in, meta}
+ *  签名短链。返回 url（相对路径 /material/slice/file/{token}，实测有效期 ≈600s）：调用方
+ *  toAbsolute 后须**立即** downloadResult 落临时文件（不入素材库）——短链会过期，不可存起来
+ *  等以后懒下载。秒→毫秒口径由 buildSliceBody 统一（shot_id 优先）。无产物/超时 → 抛错。
+ *  回退通道 /material/slice/task 已移除（2026-12-05 实弹三重不可用）：①契约是批量体
+ *  {shots: TaskShot[]}（旧实现发单条 slice 体 → 恒 400「shots 不能为空」）；②只能
+ *  GET /material/tasks/{id} 轮询（/tasks/{id} 回「任务不存在」）；③产物只给服务端文件系统
+ *  路径，/material/serve?path= 对其 404——客户端取不到件。 */
 export async function requestShotSlice(
   hit: ShotHit,
-  opts?: { format?: string; pollMs?: number; timeoutMs?: number },
+  opts?: { format?: string; timeoutMs?: number },
 ): Promise<string> {
   const t = getTintin()
   if (!t?.server?.post) throw new Error(searchErrorText(null))
-  // 1) 同步切片
-  const sync = await fetchJsonPayload(() => t.server.post(API_PATHS.material.slice, buildSliceBody(hit, { format: opts?.format })))
-  let file = extractSliceFile(sync)
-  if (file) return file
-  // 2) 队列任务 + 轮询
-  const submit = await fetchJsonPayload(() => t.server.post(API_PATHS.material.sliceTask, buildSliceTaskBody(hit, { format: opts?.format })))
-  const taskId = extractTaskId(submit)
-  if (!taskId) throw new Error(searchErrorText(null))
-  const pollMs = Math.max(500, Number(opts?.pollMs) || 2000)
-  const deadline = Date.now() + Math.max(pollMs, Number(opts?.timeoutMs) || 120_000)
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, pollMs))
-    const st = await fetchJsonPayload(() => t.server.get(API_PATHS.tasks.item(taskId)))
-    file = extractSliceFile(st)
-    if (file) return file
-    if (isTaskFinished(st) && !file) throw new Error('切片任务已完成但未返回产物地址')
-  }
-  throw new Error('切片任务等待超时')
+  const timeoutMs = Math.max(1000, Number(opts?.timeoutMs) || SHOT_SLICE_TIMEOUT_MS)
+  const sync = await fetchJsonPayload(() =>
+    t.server.post(API_PATHS.material.slice, buildSliceBody(hit, { format: opts?.format }), undefined, timeoutMs))
+  const file = extractSliceFile(sync)
+  if (!file) throw new Error(searchErrorText(new Error('切片响应未含产物地址（return_url）')))
+  return file
 }
 
 /**
