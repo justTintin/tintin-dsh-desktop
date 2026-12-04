@@ -24,15 +24,15 @@ describe('tintin legacy-config migration', () => {
 
   it('finds the legacy config dir under the old client userData (both names)', () => {
     dir = join(tmpdir(), `tintin-mig-${Date.now()}`)
-    const configDir = seedLegacy(dir, 'http://192.168.111.31:8000')
+    const configDir = seedLegacy(dir, 'http://10.118.47.54:8000')
     expect(findLegacyConfigDir(dir)).toBe(configDir)
     expect(findLegacyConfigDir(join(dir, 'nonexistent'))).toBeNull()
   })
 
   it('reads the flat server.url dot-key from the legacy server.json', () => {
     dir = join(tmpdir(), `tintin-mig-${Date.now()}`)
-    const configDir = seedLegacy(dir, 'http://192.168.111.31:8000')
-    expect(readLegacyConfig(configDir)).toEqual([{ path: ['server', 'url'], value: 'http://192.168.111.31:8000' }])
+    const configDir = seedLegacy(dir, 'http://10.118.47.54:8000')
+    expect(readLegacyConfig(configDir)).toEqual([{ path: ['server', 'url'], value: 'http://10.118.47.54:8000' }])
   })
 
   it('also reads the productName-named dir and nested shape', () => {
@@ -45,11 +45,11 @@ describe('tintin legacy-config migration', () => {
 
   it('plans only values that differ from current settings (idempotent)', () => {
     dir = join(tmpdir(), `tintin-mig-${Date.now()}`)
-    const configDir = seedLegacy(dir, 'http://192.168.111.31:8000')
+    const configDir = seedLegacy(dir, 'http://10.118.47.54:8000')
     // Not yet configured → migrate.
     expect(planLegacyMigration(configDir, {})).toHaveLength(1)
     // Already at the same value → no-op.
-    expect(planLegacyMigration(configDir, { server: { url: 'http://192.168.111.31:8000' } })).toHaveLength(0)
+    expect(planLegacyMigration(configDir, { server: { url: 'http://10.118.47.54:8000' } })).toHaveLength(0)
   })
 
   it('skips a malformed legacy file instead of failing', () => {
@@ -71,14 +71,14 @@ describe('tintin settings.yaml.imported recovery (0.1.7 migration gap)', () => {
   welcomeNoticeVersion: 2026-08-13.1
 tintin-bundle:
   server:
-    url: http://192.168.111.31:8000
+    url: http://10.118.47.54:8000
     provisioned: true
   local:
     cacheDir: D:\\Media\\cache
 llm-pi-ai:
   providers:
     tintin-server:
-      baseURL: http://192.168.111.31:8000/llm
+      baseURL: http://10.118.47.54:8000/llm
 `
 
   function seedImported(yaml = IMPORTED_YAML): string {
@@ -92,7 +92,7 @@ llm-pi-ai:
   it('reads only the tintin-bundle section from the renamed store', () => {
     const section = readImportedTintinSection(seedImported())
     expect(section).toEqual({
-      server: { url: 'http://192.168.111.31:8000', provisioned: true },
+      server: { url: 'http://10.118.47.54:8000', provisioned: true },
       local: { cacheDir: 'D:\\Media\\cache' },
     })
   })
@@ -107,7 +107,7 @@ llm-pi-ai:
     const section = readImportedTintinSection(seedImported())
     // Nothing configured after the upgrade → recover every leaf.
     expect(planImportedSettingsRecovery(section, {})).toEqual([
-      { path: ['server', 'url'], value: 'http://192.168.111.31:8000' },
+      { path: ['server', 'url'], value: 'http://10.118.47.54:8000' },
       { path: ['server', 'provisioned'], value: true },
       { path: ['local', 'cacheDir'], value: 'D:\\Media\\cache' },
     ])
@@ -118,7 +118,7 @@ llm-pi-ai:
     ])
     // Fully recovered → no-op on the next boot (idempotent).
     expect(planImportedSettingsRecovery(section, {
-      server: { url: 'http://192.168.111.31:8000', provisioned: true },
+      server: { url: 'http://10.118.47.54:8000', provisioned: true },
       local: { cacheDir: 'D:\\Media\\cache' },
     })).toEqual([])
   })

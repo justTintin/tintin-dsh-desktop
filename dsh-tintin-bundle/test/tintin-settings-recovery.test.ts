@@ -14,14 +14,14 @@ import { readTintinConfigStore } from 'dsh-tintin-shared/lib/tintin-config-store
 
 const IMPORTED_YAML = `tintin-bundle:
   server:
-    url: http://192.168.111.31:8000
+    url: http://10.118.47.54:8000
     provisioned: true
   local:
     cacheDir: D:\\Media\\cache
 llm-pi-ai:
   providers:
     tintin-server:
-      baseURL: http://192.168.111.31:8000/llm
+      baseURL: http://10.118.47.54:8000/llm
 `
 
 interface MockCtx {
@@ -85,7 +85,7 @@ describe('tintin-bundle settings.yaml.imported recovery wiring', () => {
     const { ctx, config } = seedEnv(IMPORTED_YAML)
     await apply(ctx as never, config)
     expect(readTintinConfigStore(home)).toEqual({
-      server: { url: 'http://192.168.111.31:8000', provisioned: true },
+      server: { url: 'http://10.118.47.54:8000', provisioned: true },
       local: { cacheDir: 'D:\\Media\\cache' },
     })
     expect(ctx.logger.info).toHaveBeenCalledWith(
@@ -120,7 +120,7 @@ describe('tintin-bundle settings.yaml.imported recovery wiring', () => {
 
   it('is a no-op when the imported store is absent or fully recovered', async () => {
     const { ctx, config } = seedEnv(undefined, {
-      server: { url: 'http://192.168.111.31:8000', provisioned: true },
+      server: { url: 'http://10.118.47.54:8000', provisioned: true },
       local: { cacheDir: 'D:\\Media\\cache' },
     })
     await apply(ctx as never, config)

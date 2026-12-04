@@ -72,13 +72,13 @@ describe('createOpenfilmMediaTools', () => {
     const downloads = []
     const calls = []
     const tools = createOpenfilmMediaTools({
-      getServerUrl: () => 'http://192.168.111.31:8000',
+      getServerUrl: () => 'http://10.118.47.54:8000',
       httpRequest: async (method, path, options) => {
         calls.push({ method, path, options })
         if (path === '/voice/samples') return { data: { items: [{ id: 7, name: '老怀', audio_url: '/voice/samples/7/audio' }] } }
         if (path === '/indextts/qwen3/voices') return { data: { speakers: ['vivian', 'aiden'] } }
         if (path === '/indextts/tts') return { data: { audio_url: '/output/tts/a.wav', sample_rate: 22050 } }
-        if (path === '/audio/gen/bgm') return { data: { url: 'http://192.168.111.31:8000/output/audio/b.wav', duration: 8 } }
+        if (path === '/audio/gen/bgm') return { data: { url: 'http://10.118.47.54:8000/output/audio/b.wav', duration: 8 } }
         if (path === '/tasks/unified/t1') return { data: { status: 'completed', result: { bpm: 123 } } }
         if (path === '/generate/image') return { data: { task_id: 'g-img', poll: '/tasks/unified/g-img' } }
         if (path === '/generate/video') return { data: { task_id: 'g-vid', poll: '/tasks/unified/g-vid' } }
@@ -114,7 +114,7 @@ describe('createOpenfilmMediaTools', () => {
     expect(result.ok).toBe(true)
     const post = calls.find((c) => c.path === '/generate/image')
     expect(post.options.body).toEqual({ prompt: '一只橘猫坐在窗台', aspect: '16:9' })
-    expect(downloads[0].url).toBe('http://192.168.111.31:8000/output/gen/x.png')
+    expect(downloads[0].url).toBe('http://10.118.47.54:8000/output/gen/x.png')
     expect(result.file).toBe(downloads[0].target)
     expect(existsSync(result.file)).toBe(true)
     expect(result.engine).toBe('comfygen')
@@ -193,7 +193,7 @@ describe('createOpenfilmMediaTools', () => {
     const { tools, downloads } = factory()
     const result = await tool(tools, 'tintin_download').execute({ url: '/montage/split/clip/49c0fd11ba9b/shot_001.mp4' }, fakeExec(cwd))
     expect(result.ok).toBe(true)
-    expect(downloads[0].url).toBe('http://192.168.111.31:8000/montage/split/clip/49c0fd11ba9b/shot_001.mp4')
+    expect(downloads[0].url).toBe('http://10.118.47.54:8000/montage/split/clip/49c0fd11ba9b/shot_001.mp4')
     expect(result.path.endsWith('.mp4')).toBe(true)
     expect(result.path.startsWith(join(cwd, 'assets', 'tintin', 'dl-'))).toBe(true)
     expect(existsSync(result.path)).toBe(true)

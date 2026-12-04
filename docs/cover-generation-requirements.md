@@ -456,7 +456,7 @@ POST /tintin/cover/api/acp/chat-sessions|chat-turn|chat-attachment|chat-ref-imag
 
 ### 12.3 端到端连接核查(2026-10-29:会话框消息 ⇋ 服务端 MCP/LLM)
 
-> **实证方式**:真实服务端(`http://192.168.111.31:8000`,本地渠道配置 `server.url`)HTTP 探针 + 仓库封面桥真起 dsh 会话发消息(探针脚本 `.tmp-cover-acp-probe.mjs` 可复用)。
+> **实证方式**:真实服务端(现 `http://10.118.47.54:8000`，2026-12-04 迁移自 `http://192.168.111.31:8000`,本地渠道配置 `server.url`)HTTP 探针 + 仓库封面桥真起 dsh 会话发消息(探针脚本 `.tmp-cover-acp-probe.mjs` 可复用)。
 
 | 环节 | 结论 | 证据 |
 |---|---|---|

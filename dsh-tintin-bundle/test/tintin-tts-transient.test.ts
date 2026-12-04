@@ -14,7 +14,7 @@ describe('isTransientTtsError（连接类错误一律按瞬态重试）', () => 
   })
 
   it('连接重置/中断/挂断/网络不可达均属瞬态（含 errno 与纯消息两种形态）', () => {
-    for (const msg of ['read ECONNRESET', 'connect ETIMEDOUT 192.168.111.31:8000', 'socket hang up', 'connect EPIPE', 'connect ENETUNREACH', 'connect ECONNREFUSED']) {
+    for (const msg of ['read ECONNRESET', 'connect ETIMEDOUT 10.118.47.54:8000', 'socket hang up', 'connect EPIPE', 'connect ENETUNREACH', 'connect ECONNREFUSED']) {
       expect(isTransientTtsError(errWith(msg))).toBe(true)
     }
     expect(isTransientTtsError(errWith('boom', 'ECONNRESET'))).toBe(true)

@@ -61,7 +61,7 @@ OpenFilm 是开源 AI 视频智能体(仓库 `github.com/openfilm/openfilm`):Stu
   ├─ filmChat(.film/chat.json + .film/logs/*.jsonl)
   ├─ Studio 服务生命周期(start/attach/reconcile/teardown)
   └─ 统一日志 diagnosticLog(主进程/studio-renderer/宿主)
-服务端(TinTin server 192.168.111.31:8000):/llm(模型路由)、/v1(asr/tts 兼容)、/material/*、/skills
+服务端(TinTin server 10.118.47.54:8000;2026-12-04 迁移自 192.168.111.31:8000):/llm(模型路由)、/v1(asr/tts 兼容)、/material/*、/skills
 ```
 
 ## 4. 页内桥面三契约
@@ -882,3 +882,5 @@ composer 工具条「选择产品」面板三处对齐官方质感:
 （§16.81 补记㉑:已生成 A-Roll 时允许生成剪辑方案（2026-11-29 用户报障「已经生成 A-roll 的情况下可以生成剪辑方案」——点「生成剪辑方案」被拦「以下分镜未绑定任何视频素材（素材/AI生成/在线搜索/A-Roll 至少一项）…第 1、4、5、6、7、8、9 镜」）。根因=A-Roll 自 1128 起为 tab 级整体轨（停顿段制），不参与逐镜 resolveShotTrack，而预检仍按「每镜至少一条轨」判定，且提示文案仍把 A-Roll 列为逐镜选项（旧口径残留）。实现=①纯逻辑 arollBaseAvailable（整条 local 或任一分段有本地产物）与 arollClipPieces（取 A-Roll 在镜时间窗[口播时间轴]内的片段：有分段→逐段求交集拆分、只有整条→按窗口直裁；无产物/窗口非法→空）；②预检只对无 A-Roll 整体轨的分镜做逐镜检查，文案改为「且没有可补位的 A-Roll 整体轨」；③方案组装缺 B-roll 的镜用 A-Roll 片段补位（synthetic 行 serverPath=track:aroll、clipLocalPath=片段文件、startSec/endSec=文件内裁剪），窗口按 voiceScale 对齐口播时间轴，覆盖不到则该分镜显式失败；④出方案后提示「N 镜由 A-Roll 补位」；⑤面板 tabsAllBound 与 tabs 传参同步带 arollTrack。验证=media 357 用例绿（新增 tintin-montage-aroll-fill 11 条:可用性判定/整条裁窗/分段交集/跨段拆分/回落整条/空窗口/接线源码契约）、typecheck 基线 8 零新增、lint 0 错、check:tintin 绿。注=A-Roll 补位行参与方案与导出（与 AI生成/在线搜索 轨同为合成行），导出叠层插播的 A-Roll 专用装配仍属后续项，不影响本需求。
 
 （§16.81 补记㛝:视频所有轨道都不静音（2026-11-30 用户裁决「还有视频所有轨道的声音都不删除」）。实现=Step4Final 导出 muteVideoAudio: false：A-Roll 口型音轨、实拍素材原声、在线搜索原声全部保留；旁白轨仍按 A-Roll 窗口切段避免与 A-Roll 自带声叠音。验证=media 369 绿、typecheck 基线 8 零新增、check:tintin 绿。）
+
+- **§16.82 视频剪辑默认智能体=TinTin智能体，设置页名册补回自有行（2026-12-04 用户裁决「默认的如果是连接到TinTin服务器的就叫TinTin智能体，不要叫这个deepseekharness，其它的智能体还保持可以显示并连接，只是默认的为TinTin智能体」;取代 §16.43③ 与 2026-11-01「deepseek 置首=默认」的排序口径）**: 两处根因一起修。①**宿主名册排序**=main-hook filmAgentRows 把 tintin-agent(服务端模型链路,连接 TinTin 服务器)置首、DeepSeek Harness(客户端 dsh 链路)置后——聊天名册口径「首个 shown+ready 行即默认」,设置页与聊天选择器共用该名册,行序即默认序;两行都保留,DeepSeek Harness 仍可显示/连接/切换(其已知边界不变:需客户端自己的 DeepSeek 凭据,§16.44)。②**设置页整行丢弃的根因**=官方 Studio 设置页 AgentsSection 按官方 id 白名单(OWN)过滤名册行,tintin-agent 不在其列 → TinTin智能体行自 2026-10-30 起在设置页从未渲染过(用户截图实证:设置→智能体只剩「DeepSeek Harness 已连接」)。修=vendored openfilm-shell-src 三处补丁(对齐 §16.47 聊天侧同源先例):host.ts HostAgentId 联合补 `tintin-agent`(类型不认识=组件按未知 id 丢弃)、AgentsSection OWN 名单计入 tintin-agent + MORE_ORDER 置 0(隐藏行「还可以接入的智能体」里也排最前)、provider-marks AGENT_MARK `tintin-agent:'openfilm'`(行图标与聊天 ModelPopover BrandLogo 同款口径)。③**shown 按行记忆**:filmAgentsShown 由单一全局布尔改 per-id Map——旧实现关掉任意一行会连带隐藏另一行(设置页开关与聊天显隐共用一份),与「其它的智能体还保持可以显示并连接」相悖;OPENFILM_AGENT_SET_SHOWN 按 payload.id 落账,缺省 true。④shell 重编(openfilm-shell build.mjs,vite 构建过+overlay 落 vendored editor dist)。测试=新增 film-agent-roster.spec 5 条(行序默认/名称/per-id shown/OWN+MORE_ORDER/HostAgentId/AGENT_MARK 源码契约)+film-acp.spec 14 过;lint 0 错;typecheck 零新增红(既有 package-dir.spec TS6133 为改动前已存);check:tintin 除本条 doc-sync 外全绿(登记后复跑收口)。生效=重启客户端(设置页 chunk 随 shell dist 重载,名册随主进程 lib 重启)。

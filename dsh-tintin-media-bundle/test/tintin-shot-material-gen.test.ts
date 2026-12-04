@@ -700,7 +700,7 @@ describe('A-Roll 停顿段制·服务端契约对齐（2026-11-28 服务端接�
     await runSplit(gen, [win(0, 0, 6), win(1, 6, 12)])
     dispatched([seg(0, 0, 6), seg(1, 6, 12)])
     arollSegSubmitResult = (p: Record<string, unknown>) => ({ task_id: 'seg-' + (Number(p.arseq) + 1) })
-    arollTasks.set('seg-1', () => { throw new Error('connect ETIMEDOUT 192.168.111.31:8000') })
+    arollTasks.set('seg-1', () => { throw new Error('connect ETIMEDOUT 10.118.47.54:8000') })
     arollTasks.set('seg-2', () => ({ status: 'completed', result: { seq: 1, material_id: null, material_path: pathOf(1) } }))
     const p = gen.generateArollSegments()
     await advTo(() => !gen.arollSegsBusy.value, 560)
@@ -1030,7 +1030,7 @@ describe('逐镜 AI 生成·客户端失败必取消服务端任务（2026-11-27
   it('查询一直失败到 15 分钟窗口——判超时并取消服务端任务（恰一次，catch 不重复），文案如实标注任务状态未知', async () => {
     resetGen()
     postResult = { task_id: 't-blind' }
-    arollTasks.set('t-blind', () => { throw new Error('connect ETIMEDOUT 192.168.111.31:8000') })
+    arollTasks.set('t-blind', () => { throw new Error('connect ETIMEDOUT 10.118.47.54:8000') })
     const shots = [shot()]
     const gen = makeGen(shots)
     const p = gen.generate(0, shots[0]!)

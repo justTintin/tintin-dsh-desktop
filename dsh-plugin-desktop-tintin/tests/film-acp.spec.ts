@@ -44,8 +44,8 @@ const serverModels = [
 describe('filmAgentPatchText', () => {
   it('TinTin 智能体(自定义):模型路由到服务端 /llm,清单=服务端实拉原生名,首个为默认,尾斜杠归一', () => {
     const home = tmpHome()
-    const text = filmAgentPatchText('http://192.168.111.31:8000/', serverModels, FILM_TINTIN_AGENT_PERSONA, 'tintin-agent', home)
-    expect(text).toContain('baseURL: http://192.168.111.31:8000/llm')
+    const text = filmAgentPatchText('http://10.118.47.54:8000/', serverModels, FILM_TINTIN_AGENT_PERSONA, 'tintin-agent', home)
+    expect(text).toContain('baseURL: http://10.118.47.54:8000/llm')
     expect(text).toContain('apiKeyEnv: TINTIN_SERVER_API_KEY')
     expect(text).toContain('- id: qwen3.8-flash-next-iq2_xs')
     expect(text).toContain('provider: tintin-server')
@@ -59,7 +59,7 @@ describe('filmAgentPatchText', () => {
     expect(text).toContain('- insert:')
     expect(text).toContain('- id: mcp-tintin-server')
     expect(text).toContain("name: '@deepseek-ai/dsh-mcp-client'")
-    expect(text).toContain('url: http://192.168.111.31:8000/mcp')
+    expect(text).toContain('url: http://10.118.47.54:8000/mcp')
   })
 
   it('TinTin 智能体人设列出服务端子智能体(视频/图片/音乐/音频/口播/数字人),整份补丁是合法 YAML', () => {

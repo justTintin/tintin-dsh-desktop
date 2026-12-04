@@ -162,12 +162,12 @@ describe('importExcel / downloadImportTemplate（Excel 导入，服务端自解�
 
   it('模板：saveFile → downloadResult(模板 URL) → 状态含保存路径', async () => {
     const P = useOpsProductLibrary()
-    await P.downloadImportTemplate('http://192.168.111.31:8000')
+    await P.downloadImportTemplate('http://10.118.47.54:8000')
 
     const dlg = bridgeCalls().find((c) => c.kind === 'DIALOG' && c.path === 'saveFile')
     expect(dlg).toBeTruthy()
     const dl = bridgeCalls().find((c) => c.kind === 'DOWNLOAD')
-    expect(dl?.path).toBe('http://192.168.111.31:8000/api/product-library/import/template')
+    expect(dl?.path).toBe('http://10.118.47.54:8000/api/product-library/import/template')
     expect(P.importStatus.value).toContain('模板已保存')
   })
 

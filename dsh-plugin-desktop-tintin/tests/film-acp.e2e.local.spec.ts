@@ -14,7 +14,7 @@ describe('film agent e2e against the live server', () => {
     const events: Array<Record<string, unknown>> = []
     const manager = new FilmAgentManager({
       channelHome: home,
-      serverUrl: () => 'http://192.168.111.31:8000',
+      serverUrl: () => 'http://10.118.47.54:8000',
       onEvent: (u: import('../src/tintin/film-acp.js').FilmAgentUpdate) => {
         events.push(u.event as unknown as Record<string, unknown>)
         if (u.event.kind === 'update') console.log('[update]', JSON.stringify(u.event.update).slice(0, 160))
@@ -49,7 +49,7 @@ describe('film agent e2e: DeepSeek Harness(客户端链路)', () => {
     const events: Array<Record<string, unknown>> = []
     const manager = new FilmAgentManager({
       channelHome: home,
-      serverUrl: () => 'http://192.168.111.31:8000',
+      serverUrl: () => 'http://10.118.47.54:8000',
       onEvent: (u: import('../src/tintin/film-acp.js').FilmAgentUpdate) => {
         events.push(u.event as unknown as Record<string, unknown>)
       },

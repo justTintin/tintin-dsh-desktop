@@ -1,6 +1,6 @@
 # TinTin 服务端接口客户端使用面审计（2026-11-10）
 
-> 数据源：服务端实时 OpenAPI `http://192.168.111.31:8000/openapi.json`（2026-11-10 快照，imitate-milestone-20261014-183-g0ce6089e-dirty）
+> 数据源：服务端实时 OpenAPI（2026-11-10 快照，imitate-milestone-20261014-183-g0ce6089e-dirty；快照时地址 `http://192.168.111.31:8000`，2026-12-04 起服务端迁移至 `http://10.118.47.54:8000`）
 > 扫描范围：TinTin 客户端全部自有包（bundle / media / ops / creation / cover / browser / client-ui / shared / channel 通道包）+ OpenFilm shell 源码 + `@deepseek-ai` 运行时（dsh-llm / dsh-agent）
 > 前版：服务端仪表盘 `API-INVENTORY-2026-09-19`（553 操作，server/tools/api_inventory.py 生成，本文件在其「客户端使用」维度上全面重扫并取代）
 

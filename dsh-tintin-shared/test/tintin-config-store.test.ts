@@ -23,8 +23,8 @@ describe('tintin-config-store', () => {
     expect(tintinConfigPath(undefined)).toBeNull()
     expect(readTintinConfigStore(home)).toBeNull()
 
-    const merged = mergeTintinConfigStore(home, { server: { url: 'http://192.168.111.31:8000', provisioned: true } })
-    expect(merged).toEqual({ server: { url: 'http://192.168.111.31:8000', provisioned: true } })
+    const merged = mergeTintinConfigStore(home, { server: { url: 'http://10.118.47.54:8000', provisioned: true } })
+    expect(merged).toEqual({ server: { url: 'http://10.118.47.54:8000', provisioned: true } })
     expect(readTintinConfigStore(home)).toEqual(merged)
     // 原子写不留下临时文件
     expect(existsSync(join(home, 'tintin', `config.json.${process.pid}.tmp`))).toBe(false)
@@ -59,10 +59,10 @@ describe('tintin-config-store', () => {
     const placeholderConfig = { server: { url: {}, provisioned: {} }, local: {} }
     expect(stripEmptyObjectLeaves(placeholderConfig)).toBeUndefined()
     const merged = mergeConfigDocs(
-      { server: { url: 'http://192.168.111.31:8000', provisioned: true } },
+      { server: { url: 'http://10.118.47.54:8000', provisioned: true } },
       stripEmptyObjectLeaves(placeholderConfig) ?? {},
     ) as { server: { url?: string } }
-    expect(merged.server.url).toBe('http://192.168.111.31:8000')
+    expect(merged.server.url).toBe('http://10.118.47.54:8000')
     // 部分占位：真实值与占位符混排时只剥占位、保留真实
     expect(stripEmptyObjectLeaves({ server: { url: 'http://a:1', provisioned: {} }, local: { cacheDir: '' } }))
       .toEqual({ server: { url: 'http://a:1' }, local: { cacheDir: '' } })
@@ -75,10 +75,10 @@ describe('tintin-config-store', () => {
     const getterConfig = { server: { url: { get: () => 'http://x:1' }, provisioned: { get: () => true } } }
     expect(stripEmptyObjectLeaves(getterConfig)).toBeUndefined()
     const merged = mergeConfigDocs(
-      { server: { url: 'http://192.168.111.31:8000', provisioned: true } },
+      { server: { url: 'http://10.118.47.54:8000', provisioned: true } },
       stripEmptyObjectLeaves(getterConfig) ?? {},
     ) as { server: { url?: string, provisioned?: boolean } }
-    expect(merged.server.url).toBe('http://192.168.111.31:8000')
+    expect(merged.server.url).toBe('http://10.118.47.54:8000')
     expect(merged.server.provisioned).toBe(true)
   })
 })

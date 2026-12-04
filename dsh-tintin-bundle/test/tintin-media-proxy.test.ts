@@ -39,7 +39,7 @@ function makeAudioDeps(overrides: { ct?: string; raw?: Buffer; err?: Error } = {
         raw: overrides.raw ?? Buffer.alloc(0),
       }
     },
-    getServerUrl: () => 'http://192.168.111.31:8000',
+    getServerUrl: () => 'http://10.118.47.54:8000',
     multipartPost: async (endpoint: string, parts: MultipartPart[]) => ({ endpoint, parts }),
     isExpectedOfflineError,
     tmpDir: tmpdir(),
@@ -194,7 +194,7 @@ describe('audio archive native channels (audio-gen card)', () => {
     const { deps, urls } = makeAudioDeps({ ct: 'audio/x-wav', raw: Buffer.from('RIFF') })
     const api = createAudioArchiveApi(deps)
     const out = await (api['audio:downloadTemp'] as Entry)([{ url: '/audio/gen/bgm/x', prefix: 'ai_bgm_', defaultExt: '.mp3' }]) as { path: string; contentType: string }
-    expect(urls).toEqual(['GET http://192.168.111.31:8000/audio/gen/bgm/x'])
+    expect(urls).toEqual(['GET http://10.118.47.54:8000/audio/gen/bgm/x'])
     expect(out.contentType).toBe('audio/x-wav')
     expect(out.path.endsWith('.wav')).toBe(true)
     expect(out.path).toContain(join('tintin_ai_audio', `ai_bgm_${process.pid}.wav`))
@@ -215,7 +215,7 @@ describe('audio archive native channels (audio-gen card)', () => {
     const base = join(mkdtempSync(join(tmpdir(), 'tintin-audio-')), 'outputs', 'ai_audio', 'ai_bgm_20260925_120000')
     tmpDirs.push(dirname(base))
     const out = await (api['audio:archiveGen'] as Entry)([{ url: '/a', basePath: base }]) as { path: string }
-    expect(urls).toEqual(['GET http://192.168.111.31:8000/a'])
+    expect(urls).toEqual(['GET http://10.118.47.54:8000/a'])
     expect(out.path).toBe(base + '.mp3')
     expect(readFileSync(out.path).toString()).toBe('ID3')
 

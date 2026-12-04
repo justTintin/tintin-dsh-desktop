@@ -35,14 +35,14 @@ describe('serverBaseRefresh 广播语义', () => {
 
 describe('createMontageSharedRuntime：基址缓存随广播失效', () => {
   it('首次取址后命中缓存；广播后重新 serverPing 取新地址', async () => {
-    let base = 'http://192.168.111.31:8000'
+    let base = 'http://10.118.47.54:8000'
     ;(globalThis as { window?: unknown }).window = {
       tintin: { env: { serverPing: async () => ({ url: base }) } },
     }
     const runtime = createMontageSharedRuntime()
-    expect(await runtime.ensureServerUrl()).toBe('http://192.168.111.31:8000')
+    expect(await runtime.ensureServerUrl()).toBe('http://10.118.47.54:8000')
     base = 'http://192.168.111.32:8000'
-    expect(await runtime.ensureServerUrl()).toBe('http://192.168.111.31:8000') // 命中缓存
+    expect(await runtime.ensureServerUrl()).toBe('http://10.118.47.54:8000') // 命中缓存
     invalidateServerBase()
     expect(await runtime.ensureServerUrl()).toBe('http://192.168.111.32:8000') // 广播后重取
     expect(runtime.toAbsolute('/output/a.mp4')).toBe('http://192.168.111.32:8000/output/a.mp4')

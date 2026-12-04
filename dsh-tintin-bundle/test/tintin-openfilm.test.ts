@@ -30,14 +30,14 @@ describe('providers-seed', () => {
       model: { tts: 'eleven_v3' },
       custom: [{ id: 'my-whisper', name: 'My Whisper', url: 'http://local:9000', auth: 'Authorization: Bearer {key}', note: 'asr' }],
       futureField: true,
-    }, 'http://192.168.111.31:8000/')
+    }, 'http://10.118.47.54:8000/')
     expect(doc.keys).toEqual({ elevenlabs: 'sk-x' })
     expect(doc.use).toEqual({ tts: 'elevenlabs' })
     expect(doc.model).toEqual({ tts: 'eleven_v3' })
     expect(doc.futureField).toBe(true)
     expect(doc.custom).toHaveLength(2)
     const tintin = doc.custom.find((s) => s.id === TINTIN_SERVICE_ID)
-    expect(tintin.url).toBe('http://192.168.111.31:8000')
+    expect(tintin.url).toBe('http://10.118.47.54:8000')
     expect(tintin.name).toBe('TinTin 服务端')
     expect(String(tintin.note)).toContain('/indextts/tts')
     expect(doc.custom.find((s) => s.id === 'my-whisper').url).toBe('http://local:9000')
@@ -58,11 +58,11 @@ describe('providers-seed', () => {
 
   it('syncProvidersFile 落盘到 ~/.openfilm/providers.json，第二次为 no-op', () => {
     const home = tempDir()
-    const first = syncProvidersFile({ homeDir: home, serverUrl: 'http://192.168.111.31:8000' })
+    const first = syncProvidersFile({ homeDir: home, serverUrl: 'http://10.118.47.54:8000' })
     expect(first.changed).toBe(true)
     const stored = JSON.parse(readFileSync(first.path, 'utf8'))
     expect(stored.custom[0].id).toBe(TINTIN_SERVICE_ID)
-    const second = syncProvidersFile({ homeDir: home, serverUrl: 'http://192.168.111.31:8000' })
+    const second = syncProvidersFile({ homeDir: home, serverUrl: 'http://10.118.47.54:8000' })
     expect(second.changed).toBe(false)
   })
 })
@@ -591,8 +591,8 @@ describe('tintin provider 接线（server.openfilmCompat，2026-11-09 用户裁�
 
   it('studioEnv 注入 TINTIN_SERVER_URL（tintin provider 的连接判据）；已注入时不重复', () => {
     const root = tempDir()
-    const injected = studioEnv(null, { DSH_HOME: root }, { openaiCompatUrl: 'http://192.168.111.31:8000/' })
-    expect(injected.TINTIN_SERVER_URL).toBe('http://192.168.111.31:8000')
+    const injected = studioEnv(null, { DSH_HOME: root }, { openaiCompatUrl: 'http://10.118.47.54:8000/' })
+    expect(injected.TINTIN_SERVER_URL).toBe('http://10.118.47.54:8000')
     expect(injected.OPENAI_API_KEY).toBeUndefined()
     expect(injected.OPENFILM_OPENAI_URL).toBeUndefined()
     const keepEnv = studioEnv(null, { DSH_HOME: root, TINTIN_SERVER_URL: 'http://x:1' }, { openaiCompatUrl: 'http://x:1' })
