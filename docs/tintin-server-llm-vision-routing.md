@@ -1,5 +1,15 @@
 # /llm 带图请求视觉路由策略变更（服务端会话移交规格）
 
+> **2026-12-05 更新(客户端会话实测,vision 供给方切换)**:**Ollama 已退役**——`GET /ollama/ping` 回
+> `ConnectError`(进程停;当日调用账 51 呼 39 成 12 败,最后一批 material_batch_analyze 于 18:00 前),
+> 两款 ollama 模型已从 `/v1/models` 名册移除。视觉/本地推理现由 **Strata** 承担:`GET /strata/status`
+> → running `qwen4-35b-a3b-ud-iq4_xs`(35B MoE,**input_modalities=[text,image]** 双模态,131k 上下文,
+> base_url `192.168.111.31:8080`,uptime 实测 ~2.9h);`/strata/*` 七端点(status/start/stop/profile/
+> models/config/ping)在 OpenAPI。**本规格 §2 caption-then-main 行为契约不变**,caption 段供给方随
+> 切换改为 Strata 同款(§3 中 ollama `think:false` 一类引擎专属约束按新引擎实际参数适用;「占位文本
+> 也要缓存」「空内容守卫」等防线不受供给方影响)。`/ollama/*` 端点仍在 OpenAPI 但后端已停,调用即
+> 失败——待服务端清理。以下 11-03 原文保留作历史口径。
+
 > 建立日期:2026-11-03。提出方:TinTin 桌面客户端会话(本仓库);实施方:.31 服务端会话。
 > 服务端代码:`/home/freya/Project/TinTin_AI_Agent_Server/server/`(git branch `server`,1103 时点 `0100e35d-dirty`)。
 > 本文档只定义行为契约与验收标准,不约束实现文件名;改动后由客户端会话按 §5 探针远程验收。

@@ -41,7 +41,7 @@
 | 面 | 实测结果 | 结论 |
 |---|---|---|
 | 健康面 | `GET /health` 200(GPU 2 卡/VRAM 48G) | 在线 |
-| **模型供给** | `GET /v1/models` = **5 款**:deepseek-v4-flash、deepseek-v4-pro(provider=deepseek)+ **qwen3.8:27b、qwen3.8-flash-next:125b-a6b-q4_K_M(ollama-local)+ qwen3.8-flash-next-iq2_xs(strata-local)**;`/llm/models` 同清单 | **较 10 月口径(仅 deepseek 两款)扩充 3 款本地模型**——本地 GPU 推理=潜在零 API 费通道 |
+| **模型供给** | `GET /v1/models` = **3 款**(1205 实测):deepseek-v4-flash(默认)、deepseek-v4-pro(provider=deepseek)+ **qwen4-35b-a3b-ud-iq4_xs(strata-local;文本+图像双模态,131k 上下文,`GET /strata/status` running)**;`/llm/models` 同清单。**1205 模型切换:Ollama 退役**——进程已停(`/ollama/ping` ConnectError,当日账 51 呼 39 成 12 败),两款 ollama 款(qwen3.8:27b、125b)与 strata iq2_xs profile 均从名册移除;`/ollama/*` 九端点仍在 OpenAPI 但调用即失败(待服务端清理) | 本地 GPU 推理通道收敛到 Strata 单款(35B MoE)——零 API 费通道保留,视觉(带图)同款承担;较 10 月口径(仅 deepseek 两款)净增 1 款本地模型 |
 | **MCP 能力面** | `{server}/mcp` tools/list = **7 工具**(与 10-30 口径一致):create_image(**mode=t2i 文生图 / mode=cover 封面图生图**,参考图 script_id/images/material_ids)、create_video(comfygen t2v,1~10s/1080p,异步)、create_music(MusicGen 同步)、create_audio(sfx/tts 声音克隆)、create_digital_human(image/lipsync)、task_status_unified、server_health | 能力面完备且描述成熟;封面图生图模式完整 |
 | **编排智能体面** | `/agent` 组仅 4 条:`/agent/registry`(GET 只读)+`/agent/registry/{id}`(GET)+`/agent/memory`(GET/POST/DELETE)——纯注册表查询与记忆存取,**无会话编排端点**;MCP 面亦无编排类工具 | **思路 A 的服务端编排引擎未上线**——TinTin智能体禁用维持的实证依据 |
 | REST 端点面 | openapi 512 条路径,与 2026-10-30 快照逐条对比 **零增删** | 本次更新不在 REST 结构面,在模型供给(运行时数据) |
@@ -156,7 +156,7 @@
 
 现状两条链路 `DSH_PERMISSION_MODE: danger-full-access`(沙箱不限+审批 never)。调研结论:**harness 档位仅 read-only / workspace-write / danger-full-access 三档**,非 full-access 一律落审批 `ask`(每条 pwsh/写操作发 requestPermission 到聊天卡)。不动的理由:①实测样本里 pwsh 8 次/回合是正常编排高频工具,ask 档会把正常任务变成审批弹卡流(8 次点选),体验劣化远大于收益;②2026-10-29 用户裁决先例——审批卡链路一旦没接住即「正在处理」永挂,当时为此选定 full-access;③真正的费用风险已由回合护栏(§6.5)+工作纪律(第 1 步)覆盖。**替代收窄路径(更优)**:per-tool 白名单走 harness `tools.restrict`(yml 配置面无此键,需 harness 插件,与 §6.5 备选同载体)——待出现实际滥用案例再立项。
 - 封面/视频剪辑会话模型是否随主聊天一并切 api-key(子进程凭据传递方案)——待裁决。
-- 视频剪辑会话要不要纳入服务端新上线的本地模型(qwen ollama/strata 款,`/v1/models` 已 5 款;本地推理=零 API 费,效果需实测)——待裁决;封面选择器已运行时可见。
+- 视频剪辑会话要不要纳入服务端本地模型(qwen strata 款=qwen4-35b-a3b,`/v1/models` 现役 3 款,1205 Ollama 退役后本地仅此一款;本地推理=零 API 费,效果需实测)——待裁决;封面选择器已运行时可见。
 - 主聊天 14 个 `tintin_*` 本地工具与 MCP create_* 的能力重复(工具面三源收敛)——待裁决。
 - /llm 网关按入口计量限流(四链路现共用占位 key,服务端无法分账)——服务端侧待办。
 

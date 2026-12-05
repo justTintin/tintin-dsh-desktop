@@ -143,7 +143,8 @@ export interface paths {
         put?: never;
         /**
          * Unload Model
-         * @description 卸载模型释放显存
+         * @description 卸载模型释放显存（真实卸载验证——keep_alive:0 在有 in-flight 生成时可能不生效，
+         *     假成功曾致 32GB 膨胀态无法释放，2026-11-07 实证）
          */
         post: operations["unload_model_ollama_unload_post"];
         delete?: never;
@@ -193,6 +194,299 @@ export interface paths {
          * @description 修改外部 Ollama 服务地址
          */
         post: operations["set_source_ollama_source_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ollama/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ollama Ping
+         * @description 测候选地址（服务节点 tab Ollama 卡 ⚙️ 弹窗「测试此端口」用，2026-11-05）：
+         *     GET {base}/api/tags 短超时——通不通都 200+ok（前端就地显示，不靠异常分支）。
+         */
+        get: operations["ollama_ping_ollama_ping_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status
+         * @description 服务状态：running/alive/engine_loaded/model/profile/profiles。
+         */
+        get: operations["status_strata_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start
+         * @description 启动 strata serve（body.profile 可选，缺省用 default_profile）。
+         */
+        post: operations["start_strata_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop
+         * @description 停止 strata serve（SIGTERM 优雅排空，超时 SIGKILL）。
+         */
+        post: operations["stop_strata_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Profile
+         * @description 切换模型档（运行中会自动重启，耗时 ~1-2 分钟；同步 strata-local 提供商条目）。
+         */
+        post: operations["set_profile_strata_profile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description 透传 strata GET /v1/models（当前 serve 实例实际列出的模型）。
+         */
+        get: operations["list_models_strata_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Strata Get Config
+         * @description 查看 Strata 地址配置 → {base_url, host, port}（弹窗回填用）。
+         */
+        get: operations["strata_get_config_strata_config_get"];
+        /**
+         * Strata Set Config
+         * @description 修改 Strata 地址（strata.base_url 落盘；本机引擎惯例 http://127.0.0.1:8080）。
+         */
+        put: operations["strata_set_config_strata_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/strata/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Strata Ping
+         * @description 测候选地址（弹窗「测试此端口」用）：GET {base}/v1/models（OpenAI 兼容面），
+         *     通不通都 200+ok。
+         */
+        get: operations["strata_ping_strata_ping_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/arbiter/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Arbiter Status
+         * @description 仲裁器观测面（触发计数/事件/配置——L2 默认关时这里可见 auto_mode=false）。
+         */
+        get: operations["arbiter_status_arbiter_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inference/node/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Node Status
+         * @description 推理节点控制面状态：unit 活性 + 各节点健康/模型加载清单（含调用指标）。
+         */
+        get: operations["node_status_inference_node_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inference/node/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Node Config
+         * @description 首个登记节点的可编辑配置（仪表盘「配置」弹窗回填；models 登记只读展示）。
+         */
+        get: operations["node_config_inference_node_config_get"];
+        /**
+         * Node Config Save
+         * @description 保存首节点配置（name/base_url/internal_key；models 登记保持不动）。
+         *     落盘 config.yaml inference_nodes（set_value 读-改-写持锁），节点探活即按新地址。
+         */
+        put: operations["node_config_save_inference_node_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inference/node/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Node Ping
+         * @description 服务端侧探活弹窗地址（浏览器测不了服务端视角的 127.0.0.1）。
+         */
+        get: operations["node_ping_inference_node_ping_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inference/node/model/{model_id}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Node Model Action
+         * @description 节点侧单模型加载/卸载代理（仪表盘模型卡片扳手）：
+         *     load=向节点显式加载（预算闸/真实显存闸照走，首调含权重装载）；
+         *     unload=从节点卸载并归还显存。按 config 登记的 models 命中选择节点。
+         */
+        post: operations["node_model_action_inference_node_model__model_id___action__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inference/node/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Node Action
+         * @description 生命周期动作（白名单 start/stop/restart；节点独立于 tintin-server）。
+         */
+        post: operations["node_action_inference_node__action__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -299,13 +593,46 @@ export interface paths {
         /**
          * Tts
          * @description TTS 统一入口：engine 缺省 → IndexTTS 2.5 子进程克隆（默认不变）；
-         *     engine="qwen3" → Qwen3-TTS 主进程内推理（CustomVoice / Base 克隆，2026-09-06 并列接入）。
+         *     engine="qwen3" → Qwen3-TTS 主进程内推理（CustomVoice / Base 克隆，2026-09-06 并列接入）；
+         *     engine="voxcpm" → VoxCPM2 主进程内克隆（2026-09-28 恢复接入，ref_text 铁律）。
          *
          *     走任务队列（铁律：所有任务在请求任务列表可见）：enqueue("indextts_tts", model="indextts")
          *     或 enqueue("qwen3_tts", model="qwen3tts") → _execute 自动 scheduler 独占记账/串行。
          *     HTTP 语义不变：默认 WAV 二进制（+X-Audio-Url 头），resp=json 返 {audio_url, task_id, ...}。
+         *     target_duration>0（2026-09-20 用户口径）：产物 ffmpeg atempo 变速到目标时长后返回
+         *     ——返回的音频即变速后成品，后续字级/字幕转写以它为音源，三件套同轴。
          */
         post: operations["tts_indextts_tts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orchestrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Orchestrate Api
+         * @description 编排接口：脚本 + 素材池 → 剪映标准草稿（project.json）。
+         *
+         *     body:
+         *     {
+         *       "shots":  [{index, duration, material_req?, voice?, sfx?, transition_in?, ...}],
+         *       "pool":   [{path, duration, idx, score?, shot_type?}],
+         *       "primary_idx": {"1": 3},    # 每镜主片（手动模式客户端传；缺省=评分最高者）
+         *       "name":   "草稿名",
+         *       "canvas": {"width": 1080, "height": 1920, "fps": 30}
+         *     }
+         *     返回: project.json（草稿，内嵌，供渲染/导出消费；不落地文件）。
+         */
+        post: operations["orchestrate_api_api_orchestrate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -341,6 +668,10 @@ export interface paths {
         /**
          * Encode
          * @description 通用编码（text/image/video → 向量）。供调试与外部调用。
+         *
+         *     阻塞调用必须下沉 IO 线程池：_embed_remote 里有拉起等待（循环 sleep，最长
+         *     120s）+ 子进程请求（最长 180s）。2026-11-29 事故——子进程挂掉期间在端点体里
+         *     同步等待，每个在途请求把事件循环卡死，全服 HTTP 冻结约 7 分钟。
          */
         post: operations["encode_wemm_encode_post"];
         delete?: never;
@@ -359,8 +690,56 @@ export interface paths {
         /**
          * Models Status
          * @description 所有模型状态 + 已部署模型列表 + 双卡 GPU 信息
+         *
+         *     2026-11-24 全服冻结根治：组装（free_vram/gpu_info=pynvml、services=串行探针
+         *     网络、deployed=os.walk 大目录）曾部分裸跑在事件循环上——节点长任务冻结节点
+         *     HTTP 面时每次请求冻结循环 20s（4 探针×5s），轮询自续成全服 HTTP 死
+         *     （watchdog 实测停滞 157.7s/402.6s）。整体经 run_io 卸线程池 + services 走
+         *     stale-while-revalidate 缓存；AST 守卫 test_api_sync_guard 钉死不再回退。
          */
         get: operations["models_status_models_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/route-table": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Model Route Table
+         * @description 统一模型注册表合并视图（models: > ollama > llm_providers > inference_nodes）。
+         *     M1 只读不迁移调用方；registry() 读盘（config + llm_providers.json）→ 下放 IO 线程池。
+         */
+        get: operations["model_route_table_models_route_table_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Router Metrics
+         * @description 统一路由层每模型调用指标（calls/fail/p50/p95/last_error）。
+         *     M2 调用方迁移接 record() 之前为空是正常态，不视为故障。
+         */
+        get: operations["router_metrics_models_metrics_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -467,7 +846,10 @@ export interface paths {
         };
         /**
          * List Models
-         * @description OpenAI /v1/models — Ollama 实际模型 + 本地服务模型
+         * @description OpenAI /v1/models — 服务端 LLM 提供商的对话模型清单（OpenAI envelope）。
+         *
+         *     2026-09-25 重写：旧实现返回 whisper/clip/tts 混编清单与实际对话能力不符；
+         *     现与 /llm/models 同源（llm_providers 多提供商），OpenAI 生态可直指 <server>/v1。
          */
         get: operations["list_models_v1_models_get"];
         put?: never;
@@ -489,9 +871,74 @@ export interface paths {
         put?: never;
         /**
          * Chat Completions
-         * @description OpenAI /v1/chat/completions → Ollama
+         * @description OpenAI /v1/chat/completions — 与 POST /llm/chat/completions 同一处理
+         *     （多提供商 + 视觉路由 + 推理门 + 用量审计）。
+         *
+         *     2026-09-25 重写：旧实现是纯 Ollama 代理（usage 恒 0、无流式、无审计、
+         *     不走提供商），零消费者，按客户端文档"修 /v1"欠账改为真 OpenAI 兼容路径。
+         *     2026-10-22 冒烟修复：本端点自挂门拿真实 key_id 透传——直调 _llm_chat 不传
+         *     key_id 会把未解析的 Depends 对象漏进 stats_record（JSON 序列化 TypeError）。
          */
         post: operations["chat_completions_v1_chat_completions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Responses Api
+         * @description OpenAI /v1/responses — Responses API 适配（OpenFilm translate 字幕翻译通道）。
+         *
+         *     契约按 openfilm 0.2.5 openai.mjs:116-127 真实源码（2026-10-22 核实，非猜规范）：
+         *     - 请求 {model, instructions(系统提示 str), input(用户内容 str 或 [{role,content}]
+         *       消息数组), text:{format:{type:'json_schema',schema}}}，非流式；
+         *     - 响应解析：body.output[] 中 type==='message' 项的 content[]，取
+         *       type==='output_text' 的 text 拼接后 JSON.parse 成 {"lines":[...]}。
+         *
+         *     服务端适配：model 忽略（OpenFilm 发 gpt-6-* 等未知名，透传会 404——一律落
+         *     服务端默认文本模型，envelope 原样回显请求名）；instructions 与
+         *     text.format.schema 序列化进系统提示（软约束，不做硬 schema 校验）；
+         *     stream 仅支持 false（true → 400）。
+         */
+        post: operations["responses_api_v1_responses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/images/generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Images Generations
+         * @description OpenAI /v1/images/generations — 文生图（OpenAI 标准形状，同步返回）。
+         *
+         *     内部经 c_ 队列 generate_image 任务（与 /generate/image 同一执行链），
+         *     enqueue+wait 桥接为同步响应（最长 1800s，含引擎队列等待）。
+         *     n 仅 1（PRD §3.1 v1 限制：多张由调用方拆多次）；size→画面比例映射
+         *     （缺省 1024x1024→1:1）；response_format 缺省 **b64_json**（gpt-image 系语义；
+         *     OpenFilm openai.mjs:87 只读 data[0].b64_json 且不发该字段——2026-10-22 上游
+         *     契约核实后改定），url 需显式指定（public_base 对外可达绝对地址）。
+         *     quality/output_format/background 等 OpenAI 附加字段容忍忽略。
+         */
+        post: operations["images_generations_v1_images_generations_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -510,28 +957,17 @@ export interface paths {
         /**
          * Transcriptions
          * @description OpenAI /v1/audio/transcriptions → WhisperX
+         *
+         *     参数双通道（2026-10-22 OpenFilm 对接实测）：multipart form 字段优先
+         *     （OpenAI SDK 规范姿势，openai.mjs 直发 form），query 参数保留兜底
+         *     （既有 curl 消费方）；同名 form 压过 query。
+         *
+         *     response_format：json → 标准 {"text"}（OpenAI SDK 缺省形状；此前 json 误返
+         *     纯文本致 SDK 解析失败）；verbose_json → 含 segments(id/start/end/text)、
+         *     words(word/start/end，对齐模型未加载时空数组不伪造)、duration（段尾最大值）；
+         *     缺省 text → 纯文本（现网消费方兼容）；srt/vtt → 400（v1 未支持）。
          */
         post: operations["transcriptions_v1_audio_transcriptions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/embeddings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Embeddings
-         * @description OpenAI /v1/embeddings → Chinese-CLIP (ModelScope)
-         */
-        post: operations["embeddings_v1_embeddings_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -549,16 +985,12 @@ export interface paths {
         put?: never;
         /**
          * Speech
-         * @deprecated
-         * @description OpenAI /v1/audio/speech → TTS 队列端点。
+         * @description OpenAI /v1/audio/speech — 配音（IndexTTS/Qwen3-TTS，队列端点自调）。
          *
-         *     ⚠️ 已过期（deprecated 2026-09-02）：请改用 `POST /indextts/tts`
-         *     （支持 sample_id 声音样本库 / lang / prompt_audio）。
-         *     本端点仅为兼容保留，不支持声音克隆参数。
-         *
-         *     修复（2026-09-02 技术债）：原实现直调 _model.generate，绕过任务队列与
-         *     调度器独占锁（并发 CUDA 崩溃源）。改走队列端点（原 /voxcpm/tts，
-         *     2026-09-05 VoxCPM 删除后 /indextts/tts），本机自调（127.0.0.1 鉴权豁免）。
+         *     2026-10-22 去 deprecated：voice 落地（此前声明被忽略、固定默认音色）、
+         *     response_format 落地（mp3 缺省 libmp3lame 转码 / wav 引擎原生直通，
+         *     opus/aac/flac/pcm 400）。内部仍走 /indextts/tts 队列端点（2026-09-02
+         *     技术债纪律：不直调模型、经队列+调度器独占锁）。
          */
         post: operations["speech_v1_audio_speech_post"];
         delete?: never;
@@ -717,6 +1149,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/material/visual_types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Visual Types
+         * @description 图片视觉分类枚举（客户端下拉用）。返回有数据的分类及数量，按数量降序。
+         */
+        get: operations["list_visual_types_material_visual_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/material/tags": {
         parameters: {
             query?: never;
@@ -849,11 +1301,41 @@ export interface paths {
         };
         /**
          * Material Logs List
-         * @description 素材分析日志分页列表（素材任务页主体）— 每素材每维度最新一条，新的在前
+         * @description 素材分析日志分页列表（素材任务页主体）— 每素材每维度最新一条，新的在前。
+         *     status 支持原始值与 UI 语义值 done（= 非 running/failed，2026-12-05 清理按钮
+         *     计数预览用，与 logs_delete 同语义）。
          */
         get: operations["material_logs_list_material_logs_list_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/logs_delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Material Logs Delete
+         * @description 删除素材任务页日志记录（2026-12-04 用户裁决：日志记录无 id 无法删除；
+         *     2026-12-05 清理按钮扩展：search 过滤 + status=done UI 语义 + filters 回显）。
+         *
+         *     过滤至少其一（全空 400 防误删全表）：material_ids[] / kinds[] /
+         *     status（原始值精确匹配；UI 语义值 done = 非 running/failed，即页面「完成」
+         *     ——analyzed/completed/skipped 等全部）/ search（素材文件名 ILIKE，与
+         *     logs_list 同语义）/ older_than_days（created_at < now()-N 天）。
+         *     → {"deleted": N, "filters": {生效过滤}}——filters 回显供仪表盘探测新契约
+         *     是否已加载（服务端半更新时防按旧语义误删）。
+         */
+        post: operations["material_logs_delete_material_logs_delete_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -927,6 +1409,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/material/usage/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Material Usage Report
+         * @description 客户端消费上报：本地消费面（剪映草稿导出等）成功后上报引用清单，
+         *     服务端复用 material_usage_log + usage_count 记账。
+         *
+         *     - body: {"kind": "jianying_draft", "task_id": "<本次导出唯一 id>",
+         *              "clips": [<素材 id|路径>, ...]}
+         *     - 任务级幂等：同 (task_id, kind) 重复上报 counted=0 + duplicate=true
+         *       （客户端重试不双计）；解析失败条目进 unresolved 不阻断
+         *     - 上报失败不阻断客户端导出主流程（fire-and-forget）
+         */
+        post: operations["material_usage_report_material_usage_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/material/delete": {
         parameters: {
             query?: never;
@@ -938,7 +1447,17 @@ export interface paths {
         put?: never;
         /**
          * Delete Material
-         * @description 根据 ID 或 file_hash 删除素材记录（不删除源文件）
+         * @description 删除素材记录，可选连 NAS 源文件一起删除。
+         *
+         *     Body:
+         *       ids: [1, 2, 3]           —— 批量 ID（与 material_id 二选一，优先 ids）
+         *       material_id: 1           —— 单个 ID（兼容旧接口）
+         *       file_hash: "abc..."      —— 按 hash 删
+         *       delete_file: true        —— 同时删除 NAS 源文件（默认 false）
+         *
+         *     安全机制（与 /audio/library/{id} DELETE 一致）：
+         *       文件删除用 exists→delete→exists 三段校验，
+         *       删除失败则保留记录并 500，避免“半删”后重扫回魂。
          */
         post: operations["delete_material_material_delete_post"];
         delete?: never;
@@ -1029,6 +1548,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/material/rebuild_thumbnails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Thumbnails
+         * @description 存量坏缩略图扫描/重建（2026-10-09 白.jpg 黑缩略图事故）。
+         *
+         *     成因两种：透明图被裸 convert("RGB") 压黑（生成侧已修为白底合成）、原文件
+         *     替换后缩略图遗留旧内容——batch_thumbnail 只补 thumbnail_path IS NULL，
+         *     坏图永不重刷。mode=stats（缺省）只扫描报告不动数据；mode=rebuild 对确认
+         *     坏图删旧缩略图重生成（走新白底合成逻辑）。判定 is_stale_dark_thumbnail：
+         *     缩略图均亮 <dark_below(50) 且原图均亮 >bright_above(100)——原图本身暗的
+         *     黑底产品图/夜景不误伤。游标分批：body.last_id 起 limit 条（id 升序），
+         *     返回 next_id/done，循环调用直到 done（全库 NAS 逐条下载，单批别拉满）。
+         */
+        post: operations["rebuild_thumbnails_material_rebuild_thumbnails_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/material/mark_origin": {
         parameters: {
             query?: never;
@@ -1047,6 +1594,188 @@ export interface paths {
          *     - source 可选覆盖（ai_comfyui / ai_dreamina / ai_digital_human / ai_generated / nas / plugin）
          */
         post: operations["mark_origin_material_mark_origin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/shots/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shots Status
+         * @description 索引进度/失败统计（§8）。
+         *
+         *     返回：enabled 开关、total_shots 总数、by_status 各状态计数、
+         *     in_progress_parents 进行中 parent、circuit 熔断状态（铁律 10 观测）、
+         *     cache 缓存目录占用（§5.4）、config 配置当前值。
+         */
+        get: operations["shots_status_material_shots_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/index/shots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Index Shots
+         * @description 管理端重建/补偿（§8）：parent_ids 可选（缺省配合 rescan=true 走补偿扫描）、
+         *     rescan=补偿扫描（state 缺失/hash 变化/HEAD 失效）、rebuild=强制删旧重建。
+         *     提交素材队列 material_shot_index 任务（m_ 前缀），不阻塞接口线程。
+         */
+        post: operations["index_shots_material_index_shots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/shot_thumb/{shot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shot Thumb
+         * @description 镜头缩略图（§8）：读 material_shots.frame_path（相对 output/shot_frames/）。
+         *     缺记录/文件丢失 → 404（§5.3：缩略图可按需重建）。
+         */
+        get: operations["shot_thumb_material_shot_thumb__shot_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/search/shots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Shots
+         * @description 镜头级检索（§8）：query → WeMM 文本塔 → pgvector HNSW → 候选列表。
+         *     空索引/无命中 → 200 空列表（不是错误）；不检查 shot_index_enabled。
+         *     2026-12-04：query 走三档构造（visual 缺省拼 prompt_struct 内容字段）+
+         *     风格运镜降权路（独立编码检索，w=material.shot_match_style_weight，0=关）。
+         */
+        post: operations["search_shots_material_search_shots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/search/shots/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Shots Batch
+         * @description 脚本级批量检索（§14-15）：逐 query 检索 + 相邻去重 + 同脚本同 parent ≤2 次。
+         *     script_id 幂等选择：不缓存响应、仅日志关联（报告已说明理由）。
+         */
+        post: operations["search_shots_batch_material_search_shots_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/slice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Material Slice
+         * @description 同步单条裁切（§7.1）：默认 FileResponse + X-Slice-Meta（实际裁切边界）；
+         *     return_url=true → 短时 URL（任务 17）：JSON {url, expires_at, expires_in,
+         *     meta}，url=/material/slice/file/{token}，token=HMAC 签名+过期（签名即凭证）。
+         *     临时文件放 slice_cache 目录（与回填同分区，os.replace 原子改名）；
+         *     quota=0 文件流模式发送后即删（BackgroundTask）、URL 模式保留至过期+缓冲
+         *     （Timer 延迟删除）；quota>0 改名进 cache 由 LRU+TTL 管（§7.4）。
+         *     临时文件不入素材库（§7.3）。
+         */
+        post: operations["material_slice_material_slice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/slice/file/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Material Slice File
+         * @description 短时 URL 取件（任务 17）：签名即凭证——校验签名+过期后返回文件流。
+         *     不挂管理端鉴权依赖（token 为凭证载体，无密钥即无法伪造）；server.py
+         *     license 白名单既有 "/material/slice" 前缀天然覆盖本路径（无需新增条目）。
+         *     篡改/格式坏 403、过期 410、产物缺失 404；有效期内可重复取件
+         *     （文件不随 GET 删除；cache 回填产物由 LRU/TTL 管理，可能提前淘汰）。
+         */
+        get: operations["material_slice_file_material_slice_file__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material/slice/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Material Slice Task
+         * @description 异步批量裁切（§7.2）：素材队列 m_ 前缀任务，逐条执行 _slice_one，
+         *     产物落任务产物目录；任务进度/失败按素材任务既有契约（铁律 7）。
+         */
+        post: operations["material_slice_task_material_slice_task_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1560,7 +2289,8 @@ export interface paths {
         };
         /**
          * Stock Config
-         * @description 在线素材配置（Pexels/Pixabay key 读）。
+         * @description 在线素材配置（Pexels/Pixabay key 读）。kinds=按 kind 可用源清单
+         *     （2026-11-13：客户端引擎面板/可用性闸数据源，视频无 key 时清单为空）。
          */
         get: operations["stock_config_material_stock_config_get"];
         /**
@@ -1569,6 +2299,24 @@ export interface paths {
          */
         put: operations["stock_config_save_material_stock_config_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/web": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Web Search Get */
+        get: operations["web_search_get_search_web_get"];
+        put?: never;
+        /** Web Search Post */
+        post: operations["web_search_post_search_web_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2066,9 +2814,32 @@ export interface paths {
         };
         /**
          * Task Status
-         * @description 统一任务查询。按任务记录的后端（runninghub/comfyui）自动路由。
+         * @description 统一任务查询。按任务记录的后端（runninghub/comfygen/comfyui 存量）自动路由。
          */
         get: operations["task_status_workflows_task__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/dh-result/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dh Result
+         * @description 数字人引擎产物代理：GET 引擎 /api/media_jobs/{id}/result → mp4 二进制。
+         *
+         *     客户端/分镜 worker 统一走服务端面取产物（引擎地址不进客户端契约）；
+         *     404 透传（任务不存在/未完成不吞）。
+         */
+        get: operations["dh_result_workflows_dh_result__job_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2124,6 +2895,11 @@ export interface paths {
         /**
          * Sync Nodes
          * @description 同步节点：ComfyUI object_info + RunningHub 配置。失败进 errors（不静默）。
+         *
+         *     两段重活必须经 run_io 卸线程池（2026-11-21 事件循环护栏，TDD
+         *     test_node_engine_loop_guard）：sync_comfyui 同步拉取 ComfyUI 全量 /object_info
+         *     （自定义节点多的实例 payload 数十 MB 级）+ sync_runninghub 外部 API——
+         *     此前直接在事件循环内执行，实测三次把生产服务卡死数分钟（/health 全端点超时）。
          */
         post: operations["sync_nodes_workflow_nodes_sync_post"];
         delete?: never;
@@ -2259,6 +3035,101 @@ export interface paths {
          *     ready=true 时带 workflow_id/backend/degraded/selection，可直接 POST /workflow/execute 执行。
          */
         post: operations["make_plan_workflow_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/digital-human/aroll/segment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aroll Segment Submit
+         * @description **独立逐段端点**（1128 接口修正①：语义自解释，不再靠参数组合推断）——
+         *     只生成 script_id 脚本的第 arseq 段（0-based，对应 aroll.segments[arseq]）。
+         *
+         *     - 前置：先跑过一次整条模式（image+audio+script_id → dispatch 切分派发，
+         *       segments 就位）；音频/人物图用 aroll 块预置的，本端点不接收文件
+         *     - 段任务豁免 §8 互斥（勾选式逐段提交，不撞在飞任务）；重复提交幂等
+         *       （已 done 段零引擎提交）
+         *     → 202 {"task_id","poll":"/tasks/unified/{id}","seq","script_id","mode"}
+         *       轮询 completed 后 result.material_id 即该段素材（音画一体，带口播音轨）
+         */
+        post: operations["aroll_segment_submit_digital_human_aroll_segment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/digital-human/aroll/rhythm-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aroll Rhythm Preview
+         * @description **干跑切分预览**（1128 接口修正③）：只切分不生成——与 dispatch 完全
+         *     同一算法/同一数据源（silencedetect+whisper+旁白标点语义），返回的 windows
+         *     就是提交后 aroll.segments 的真实窗口——「预览 N 段、实际 M 段」根除，
+         *     arseq 下标含义从此明确。
+         *
+         *     - 前置：aroll 块已预置 audio_id（整条模式一次）或脚本有 voice_audio_id
+         *     → {"script_id","audio_id","total","windows":[{index,start,end,duration}],
+         *        "semantics":[{time,score}],"max_seg"}（**不写库、不提交任何任务**）
+         */
+        post: operations["aroll_rhythm_preview_digital_human_aroll_rhythm_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/digital-human/aroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aroll Upload Generate
+         * @description 数字人图片 + 声音 **一次上传** → A-roll 生成（2026-11-26 用户裁决：不拆
+         *     单独传图端点、不要求客户端编排拆分调用）。
+         *
+         *     multipart 两种模式：
+         *     **逐段模式**（1128 实弹教训：客户端逐段调整条入口=切片覆盖 voice_audio_id、
+         *     重切 dispatch，脚本数据被破坏）：
+         *     - script_id + arseq（段序号 0-based）→ 直接提交该段的段任务
+         *       （stage=aroll_segment，互斥豁免）——音频/人物图用脚本 aroll 块预置的
+         *       （image/audio 参数忽略，voice_audio_id 不动）；须先跑过一次 stage=aroll
+         *       切分派发（segments 就位）；返回 {task_id, poll, seq, script_id}
+         *     **整条模式**：
+         *     - image：数字人人物图（必填，png/jpg/webp，≤20MB）
+         *     - audio：整段口播音频（必填，已克隆的成片声音）——**不要传切片**（会覆盖
+         *       脚本 voice_audio_id 并重切分段）
+         *     - script_id：可选。提供 → 音频入音频库回填 voice_audio_id、人物图落服务端
+         *       路径 → 触发 stage=aroll（切分派发主任务，秒级；段任务自动入队）→ 202
+         *       {task_id, poll: /tasks/unified/{id}}；逐段产物看 GET /storyboard/{id}
+         *       的 aroll.segments（material_id 逐段回写）
+         *     - mode：**已退役**（传任何值忽略）；shot_indexes：**已退役**（传了 400 指引）
+         *     - script_id 缺省 → 图+声直接 comfy-dh-001 生成 → {task_id,
+         *       poll: /workflows/task/{id}}（裸任务，产物不入素材库）
+         */
+        post: operations["aroll_upload_generate_digital_human_aroll_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2417,9 +3288,37 @@ export interface paths {
         };
         /**
          * Unified Task
-         * @description 统一查询：依次查编排任务树(a_) → 客户端队列 → 素材队列 → 成片队列
+         * @description 统一查询：依次查 客户端队列 → 素材队列 → 成片队列（a_ 编排任务树分支已随
+         *     编排退役摘除，2026-09-25；编排由 dsh harness 接管）
          */
         get: operations["unified_task_tasks_unified__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tasks/unified/{task_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unified Task Events
+         * @description SSE 任务终态推送：连接即推当前快照，状态/进度变化推增量，**到终态自动
+         *     断流**（terminal 载荷与 GET /tasks/unified/{id} 同构）。
+         *
+         *     客户端一条 `curl -N {base}/tasks/unified/{id}/events` 等到终态，替代
+         *     「sleep 45 → 查一次」轮询循环（每步全上下文计费，2026-11-24 实测单会话
+         *     ~40 次纯等待步）。事件：`status`（快照/增量）、`terminal`（终态，断流）、
+         *     `error`（任务不存在，宽限 _SSE_MISSING_GRACE_S 后断流）、`timeout`
+         *     （超 _SSE_MAX_WAIT_S env 可调，断流）。
+         */
+        get: operations["unified_task_events_tasks_unified__task_id__events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2519,6 +3418,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tasks/store-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Store Health
+         * @description 落库健康（2026-10-25 六视图僵尸事故，铁律7 可观测）。
+         *
+         *     write_failures: 各写库通道最终失败计数（重试3次仍失败才计）；
+         *     reconcile_count: 对账线程累计回写条数（内存终态 vs DB 活跃行不一致）；
+         *     split_gate: /montage/split 并发闸 {max, active, waiting}（2026-11-06 A 方案，
+         *     铁律10 护栏可观测——排队事件用户必须看得见）。
+         */
+        get: operations["store_health_tasks_store_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks/{task_id}": {
         parameters: {
             query?: never;
@@ -2607,6 +3531,28 @@ export interface paths {
          * @description 返回 ComfyUI 是否在线、系统信息、队列
          */
         get: operations["comfyui_status_comfyui_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfyui/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 测试地址连通性（可测未保存的地址，仪表盘「测试」按钮用）
+         * @description 连通性测试：参数缺省测当前配置；无论通不通都返回 200 + ok 字段
+         *     （前端就地显示结果，不靠异常分支）。短超时 5s，测的就是 ComfyUI 本体
+         *     /system_stats——通即代表已启动。
+         */
+        get: operations["comfyui_ping_comfyui_ping_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2789,8 +3735,9 @@ export interface paths {
         };
         /**
          * 列出 ComfyUI 工作流文件
-         * @description 返回工作流列表，扫描两个目录：
-         *     - comfy/workflows/                （服务端执行用的工作流）
+         * @description 返回工作流列表，扫描目录（按序）：
+         *     - server/workflows/comfy/         （服务端自有接入资产，comfy 外置后首选）
+         *     - comfy/workflows/                （旧布局兜底）
          *     - comfy/user/default/workflows/   （ComfyUI WebUI 用户保存的工作流）
          */
         get: operations["comfyui_workflows_comfyui_workflows_get"];
@@ -2934,6 +3881,212 @@ export interface paths {
          * @description 删除已注册 ComfyUI 工作流。
          */
         delete: operations["comfyui_wf_regs_delete_comfyui_workflow_register__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看 comfygen 地址配置（服务端唯一对接入口） */
+        get: operations["comfygen_get_config_comfygen_config_get"];
+        /** 修改 comfygen 地址（联动 comfyui，同机不同端口） */
+        put: operations["comfygen_set_config_comfygen_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 测试 comfygen 候选地址（/api/health，通不通都 200+ok）
+         * @description 与 /comfygen/health 同款探活，专用于地址编辑框的就地测试。
+         */
+        get: operations["comfygen_ping_comfygen_ping_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * comfygen 编排层健康检查（服务接入，只读）
+         * @description comfygen(.26:8190) 健康检查：参数可选测任意地址（缺省用 config comfygen.base_url），
+         *     无论通不通 200+ok（ping 同款契约，前端就地显示）。
+         *     uptime_seconds=引擎自报进程真实运行秒数（comfygen ≥4.40 health.process_uptime_s，
+         *     重启即归零，1113 用户纠偏后的唯一口径）；引擎不上报（旧版）→ None，前端不显示
+         *     （宁缺毋假）。引擎离线 → 同样 None。
+         */
+        get: operations["comfygen_health_comfygen_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重启 comfygen 编排层引擎（代理 POST /api/restart）
+         * @description comfygen 引擎重启（2026-11-09 用户裁决：仪表盘 ComfyGen 卡加控制）——
+         *     代理 comfygen 自身管理接口 POST {base}/api/restart（引擎重载工作流/内核，
+         *     不动宿主进程）。超时 30s（引擎重启耗时）；前端须 confirm 后调用，
+         *     完成后以 /comfygen/health 轮询恢复状态。
+         */
+        post: operations["comfygen_restart_comfygen_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/busy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** comfygen 忙碌任务检查（GET /api/busy，停/重启前前端预检） */
+        get: operations["comfygen_busy_comfygen_busy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 停止 comfygen 引擎（代理上游三道闸：token/空闲/防重复；停止后不自动拉起）
+         * @description v4.33 引擎远程停止：上游闸门（token/空闲/防重复）由 comfygen 把关，busy 非空 422 透传。
+         *     受理后 ~1.5s `nssm stop`——保持 STOPPED 不自动拉起，恢复走 /comfygen/start（sidecar）。
+         */
+        post: operations["comfygen_stop_comfygen_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启动 comfygen 引擎（代理 sidecar :8191 POST /api/start——引擎死后唯一启动通道）
+         * @description 引擎 STOPPED 后主端口不可达，启动必须经控制面 sidecar（host 随 comfygen.base_url 联动，端口 8191）。
+         */
+        post: operations["comfygen_start_comfygen_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/gen-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * storyboard_generate 任务列表（仪表盘 AI 生成面板数据源）
+         * @description 服务端成片队列里 task_type=storyboard_generate 的任务列表（含 params/result 摘要），
+         *     仪表盘「AI 生成」面板展示逐镜进度与失败重跑入口。
+         */
+        get: operations["comfygen_gen_tasks_comfygen_gen_tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * comfygen 任务列表（服务接入，只读）
+         * @description comfygen 任务列表（规范下篇 §2 GET /api/jobs 透传）；离线 200+ok:false 不抛 5xx。
+         */
+        get: operations["comfygen_jobs_comfygen_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/comfygen/enums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 生成枚举下发（权威=gen_spec，客户端下拉/校验唯一来源）
+         * @description 枚举下发（裁决 §11-14，2026-10-02）：值域=服务端 gen_spec 唯一源（与 comfygen v4.1
+         *     契约同源），**非代理**——comfygen 离线也可用；中文标签为服务端内嵌快照；
+         *     含 ratio→尺寸换算表。客户端不维护本地枚举表。
+         */
+        get: operations["comfygen_enums_comfygen_enums_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3102,6 +4255,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/image/text-remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Text Remove
+         * @description 图片文字移除：原字抹掉还原干净底图（引擎 LaMa inpaint / cv2 fast 档）。
+         *
+         *     - file: 图片文件（png/jpg/webp，≤20MB）或 image_path（服务端路径/http URL）
+         *     - boxes: 可选，OCR 文字框直通（绝对像素 JSON [[x1,y1,x2,y2],...]）——精准抹除；
+         *       缺省走 auto 档（节点 OCR 自动取框，1110 更正：lines 四元组带 box）
+         *     - fast: true=cv2.inpaint 毫秒级（须传 boxes）；缺省 false=LaMa
+         *       （boxes 传入=精准抹除 ~6s / 缺省=auto 自动取框）
+         *     → 200 image/png（干净底图）
+         *     400：无图、boxes 非法、fast 无 boxes
+         */
+        post: operations["text_remove_image_text_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/montage/split": {
         parameters: {
             query?: never;
@@ -3126,6 +4307,15 @@ export interface paths {
          *     - image_duration: 图片转静态镜头的时长（秒，默认 3）
          *     - max_duration: 精华时长上限（秒，默认 4.0，≤0 关闭）——超过的镜头截断保留
          *       前 max_duration 秒；合成用剪裁后片段，成片总时长 = 剪裁后各镜头之和（PRD-A-5.1）
+         *     - reuse_essence: 是否走素材库精华子行（默认 true=文案混剪既有语义：命中库内
+         *       精华片段直接复用、分割结果沉淀为精华子行）。**false=拆解模式**（仿视频 imitate，
+         *       2026-10-02 §11-26①② 修复）：绕过库精华命中、不沉淀精华子行，配合
+         *       max_duration=0 返回原片完整时间轴的**绝对源窗**（start_sec/end_sec 为原片
+         *       时间轴位置，非片段内相对窗）
+         *     - fast_mode: 快速模式（2026-11-05）——切片+精华剪裁+入库挂后台后立即返回
+         *       片段；逐镜分析与去重延后（analysis 标 deferred + background_task_id），
+         *       经 GET /montage/split/analysis/{task_id} 轮询补齐。仅 analyze=true 生效；
+         *       与 reuse_essence=false 互斥（400）；图片输入不生效
          *     返回每镜 start_sec/end_sec/shot_index/filename + download_url + [aesthetic_score/shot_analysis]。
          *     片段通过 GET /montage/split/clip/{task_id}/{filename} 下载。
          */
@@ -3215,6 +4405,34 @@ export interface paths {
          * @description 下载镜头分割产物片段（GET /montage/split 返回的 download_url 指向这里）。
          */
         get: operations["split_clip_montage_split_clip__task_id___filename__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/montage/split/analysis/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Split Analysis Pickup
+         * @description 快速模式取件：逐镜分析（美学评分+景别/产品识别）在后台落库后，按片段
+         *     文件名补齐数据（2026-11-05 用户裁决：fast_mode 响应即返片段，分析延后）。
+         *
+         *     数据来源 = 分割任务 result.clips 的 material_id → 素材库分析/评分行
+         *     （analysis_backfill_map，与 /material/list 同源，含同名兄弟行回退）。
+         *     done 判定：result.background_task_id（material_essence_analyze 队列任务）
+         *     到终态（completed/failed/cancelled）即 done=true——**失败也置 done 并透传
+         *     状态**（铁律7：不许静默装完成，也不许让客户端无限轮询）。无状态端点，
+         *     服务重启零影响。建议客户端 3~5s 轮询。
+         */
+        get: operations["split_analysis_pickup_montage_split_analysis__task_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3471,7 +4689,7 @@ export interface paths {
         };
         /**
          * Machine Id
-         * @description 查看本机机器码
+         * @description 查看本机机器码（= sha256(/etc/machine-id)[:16]，重启/换网卡/root 与否都不变，仅重装系统才会变）
          */
         get: operations["machine_id_system_license_machine_id_get"];
         put?: never;
@@ -3577,7 +4795,11 @@ export interface paths {
         };
         /**
          * List Models
-         * @description 返回所有启用提供商的 LLM 模型列表
+         * @description 返回所有启用提供商的 LLM 模型列表——双形状兼容（2026-10-26 统一接口）。
+         *
+         *     ⚠️ deprecated（过渡兼容层）：第三方/harness 请用标准面 GET /v1/models；
+         *     本端点在方言字段（models/providers，setup probe/创作模式/仪表盘消费）
+         *     之上叠加 OpenAI envelope（object/data），两套解析器并存直至客户端迁移收口。
          */
         get: operations["list_models_llm_models_get"];
         put?: never;
@@ -3762,6 +4984,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/llm/vision/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vision Ask
+         * @description 看图问答：主模型/skill 发现 caption 不够用时按需追问视觉模型。
+         *
+         *     失败如实 503（铁律 7），不静默空回。
+         */
+        post: operations["vision_ask_llm_vision_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/images/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Serve Llm Image
+         * @description caption 路由落盘图的只读服务（sha16 白名单，防目录穿越）。
+         */
+        get: operations["serve_llm_image_llm_images__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/llm/chat/completions": {
         parameters: {
             query?: never;
@@ -3774,6 +5038,9 @@ export interface paths {
         /**
          * Chat Completions
          * @description 统一 LLM 多模态接口，根据 model 自动路由到对应提供商或 Ollama 视觉模型。
+         *
+         *     推理门（2026-09-25）：llm_auth.enabled=true 时校验
+         *     loopback 豁免 / X-Internal-Key / Authorization Bearer，超频 429。
          */
         post: operations["chat_completions_llm_chat_completions_post"];
         delete?: never;
@@ -3791,7 +5058,7 @@ export interface paths {
         };
         /**
          * Llm Stats
-         * @description Token 用量汇总统计
+         * @description Token 用量汇总统计（含 quotas：按入口日配额用量快照，2026-11-01）
          */
         get: operations["llm_stats_llm_stats_get"];
         put?: never;
@@ -3817,6 +5084,94 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/keys/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Llm Key Issue
+         * @description 签发 LLM 推理 key（同 machine_id 重复调用=轮换，旧 key 立即失效）。
+         *
+         *     准入：machine_id 必须已登记客户端挂靠（POST /system/license/register），
+         *     未登记机器拒绝——key 只发给挂靠在册的客户端。
+         *     明文 key 仅本次响应返回一次，服务端只存哈希。
+         */
+        post: operations["llm_key_issue_llm_keys_issue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/access-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Access Info
+         * @description 外部客户端接入信息（2026-10-23 用户要求：仪表盘明示地址与接入 key）。
+         *
+         *     OpenAI 兼容面 /v1、扩展面 /v2 的对外地址由仪表盘按访问 origin 拼接展示
+         *     （服务端 IP 可能 DHCP 变化，origin 即实际可达地址）；本端点供 key 值与
+         *     门状态。LAN 信任模型：与 API-GUIDE 文档同源信息，无新增保密面。
+         */
+        get: operations["llm_access_info_llm_access_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Key List
+         * @description key 清单（掩码，无明文无哈希）。
+         */
+        get: operations["llm_key_list_llm_keys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Llm Key Revoke
+         * @description 吊销 key（立即失效）。
+         */
+        delete: operations["llm_key_revoke_llm_keys__key_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3919,6 +5274,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scheduled/tasks/{task_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Task
+         * @description 取消生成任务（§11-59，comfygen v4.25 取消实装的服务端对齐清单①）：
+         *     queued/running → status=cancelled（用户主动，区别于 failed；终态任务 409）。
+         *     协作式语义——running 的 storyboard_generate 在 executor 下一轮轮询自感知后调用
+         *     comfygen cancel 端点（当前镜完成后停止后续，已完成镜产物保留并正常收集）；
+         *     queued 任务不再被认领；其余任务类型当前仅支持排队中取消。
+         */
+        post: operations["cancel_task_scheduled_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scheduled/tasks/batch_delete": {
         parameters: {
             query?: never;
@@ -3950,7 +5329,8 @@ export interface paths {
         get: operations["get_cron_material_cron_get"];
         /**
          * Update Cron
-         * @description 更新定时任务配置（scan/analyze/score 三段: enabled/interval_min/batch_size/shares/media_types）
+         * @description 更新定时任务配置（scan/analyze/score 三段: enabled/interval_min/batch_size/shares/media_types，
+         *     analyze 段含 index_backfill/index_backfill_batch/split_backfill/split_backfill_batch）
          */
         put: operations["update_cron_material_cron_put"];
         post?: never;
@@ -4054,7 +5434,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Batch Delete */
+        /**
+         * Batch Delete
+         * @description 真删除（2026-11-11 语义修正，与 /tasks/batch_delete 对齐）：终止 + 内存移除 +
+         *     删 DB 行 + persist 守卫（挂起线程醒来不得复活已删行）。原实现只 cancel+remove
+         *     内存、DB 行留存——列表从 DB 读，刷新即复活=「删除不真删」。
+         */
         post: operations["batch_delete_material_tasks_batch_delete_post"];
         delete?: never;
         options?: never;
@@ -4126,6 +5511,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audio/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio Library Semantic Search
+         * @description 音频库语义检索（CLAP 文本→音频同一 512 维空间；嵌入库阶段 4，2026-12-02）。
+         *
+         *     - q：检索词（脚本里的音乐/音效描述），必填
+         *     - category：四值枚举（音乐/音效/配音/其它），归一后精确过滤
+         *     - kind：大分类（口播/音效/BGM/音乐/其它）
+         *     - scene/theme/instrument：自动标签命中（分别匹配 scene_tags/themes/instruments）
+         *     - emotion/style/rhythm/vocals/copyright/source：精确过滤
+         *     - bpm_min/bpm_max、duration_min/duration_max：范围过滤（min>max → 400）
+         *     - limit：1..100，默认 20
+         *     → items 含 score + 场景/主题/情绪/风格/BPM/版权/人声/乐器/节奏型等维度
+         *     **只返回排序候选，不承诺"无匹配"**（阶段 0 实测三种分数形态都分不开库外
+         *     查询，见 PRD-嵌入库与分镜匹配 §4.3）。自动标签待人工抽检（PRD §11.4）。
+         */
+        get: operations["audio_library_semantic_search_audio_library_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audio/library/tag_options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio Library Tag Options
+         * @description 音频检索维度标签枚举（仪表盘筛选下拉；与 utils/audio_tags 单一来源）。
+         */
+        get: operations["audio_library_tag_options_audio_library_tag_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audio/categories": {
         parameters: {
             query?: never;
@@ -4163,7 +5599,10 @@ export interface paths {
         get: operations["audio_library_detail_audio_library__audio_id__get"];
         /**
          * Audio Library Update
-         * @description 更新分类/标签/收藏。category 同样归一四值枚举（闭合口径，编辑不得写入野分类）。
+         * @description 更新分类/标签/收藏 + 检索维度人工校正。
+         *
+         *     category 归一四值枚举；copyright/vocals/rhythm 只接受枚举值（防野标签）；
+         *     scene_tags/themes/instruments 接受字符串数组（人工校正自动标签）。
          */
         put: operations["audio_library_update_audio_library__audio_id__put"];
         post?: never;
@@ -4261,6 +5700,7 @@ export interface paths {
          * @description AI 生成 BGM（MusicGen-small）→ 生成即出（本地 /output/audio_gen 可访问）。
          *
          *     body: {"style":"流行|电子|古风|纯音乐|摇滚|嘻哈|爵士|氛围|auto", "mood":"欢快|大气|悲伤|温馨|紧张|平静",
+         *            "prompt":"可选自由描述词 ≤500 字（画布「根据描述生成配乐」，优先于 style/mood 快速档）",
          *            "duration":20(秒,3-30，>30 返回 400——模型上限 30s，超长尾部劣化为噪音)}
          *     style="auto"（或 "auto":true）时按历史评价优选风格（音频d 回流，见 /audio/bgm/style_stats）。
          *     返回 {url, duration, prompt, engine, audio_id?}；文件名格式
@@ -4480,6 +5920,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audio/voice/split-by-shots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Voice Split By Shots
+         * @description 已退役（2026-11-28 用户裁决）：A-roll 改按声音节奏自然分段（切点=自然
+         *     停顿、段长≤20s、服务端拼整条），切分权不再归分镜——本端点连同逐镜任务
+         *     参数（aroll_shot_index/aroll_audio_id）一并退役。保留路由返回 410 + 指引
+         *     （铁律 7：失败暴露、给行动指引，不静默）。
+         */
+        post: operations["voice_split_by_shots_audio_voice_split_by_shots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/product-library/init": {
         parameters: {
             query?: never;
@@ -4509,7 +5972,11 @@ export interface paths {
         };
         /**
          * List Items
-         * @description 获取全部产品（支持搜索/筛选/分页，全局共享）
+         * @description 获取全部产品（支持搜索/筛选/分页，全局共享；six_view_counts=当前页产品已绑视图数徽标）。
+         *
+         *     §11-69 续（2026-10-14 用户裁决）：in_stock 缺省 True——补档后产品库为全量
+         *     档案目录（约 1.58 万条，多数零库存），列表默认只看有库存的；库存数值始终
+         *     以 ERP 同步刷新的 available_num 为准（本地不自造）。
          */
         get: operations["list_items_api_product_library_items_get"];
         put?: never;
@@ -4533,7 +6000,11 @@ export interface paths {
         };
         /**
          * List Items
-         * @description 获取全部产品（支持搜索/筛选/分页，全局共享）
+         * @description 获取全部产品（支持搜索/筛选/分页，全局共享；six_view_counts=当前页产品已绑视图数徽标）。
+         *
+         *     §11-69 续（2026-10-14 用户裁决）：in_stock 缺省 True——补档后产品库为全量
+         *     档案目录（约 1.58 万条，多数零库存），列表默认只看有库存的；库存数值始终
+         *     以 ERP 同步刷新的 available_num 为准（本地不自造）。
          */
         get: operations["list_items_api_product_library_clients__machine_id__items_get"];
         put?: never;
@@ -4557,7 +6028,8 @@ export interface paths {
         };
         /**
          * Get Item
-         * @description 获取单个产品
+         * @description 获取单个产品（2026-10-10 起 item.six_views 内嵌六视图 + six_views_missing——
+         *     客户端产品资料页免二跳；视图详情/候选池仍走 GET /items/{id}/views）
          */
         get: operations["get_item_api_product_library_items__item_id__get"];
         /**
@@ -4585,7 +6057,8 @@ export interface paths {
         };
         /**
          * Get Item
-         * @description 获取单个产品
+         * @description 获取单个产品（2026-10-10 起 item.six_views 内嵌六视图 + six_views_missing——
+         *     客户端产品资料页免二跳；视图详情/候选池仍走 GET /items/{id}/views）
          */
         get: operations["get_item_api_product_library_clients__machine_id__items__item_id__get"];
         /**
@@ -4599,6 +6072,142 @@ export interface paths {
          * @description 删除产品（全局共享）
          */
         delete: operations["delete_item_api_product_library_clients__machine_id__items__item_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/{item_id}/views/assemble": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assemble Product Views
+         * @description 触发六视图组装（异步任务，§11-60 三源链：已有不动 → 库内 CLIP → 网络补缺
+         *     （allow_web）→ AI 生成（allow_ai，主图锚=已填充视图，只补 missing）。
+         *     轮询 GET /tasks/unified/{task_id}；结果含 views/missing/web/ai 明细。
+         */
+        post: operations["assemble_product_views_api_product_library_items__item_id__views_assemble_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/views/assemble-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assemble Batch Views
+         * @description 批量六视图组装（§11-60）：对指定产品（product_ids，或 q/category/brand 筛选
+         *     结果）逐个提交组装任务；已有全视图的自动跳过。单产品上限 200/次。
+         */
+        post: operations["assemble_batch_views_api_product_library_items_views_assemble_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/views/backfill-angles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Backfill View Angles Api
+         * @description 存量产品图方位回填（§11-73，2026-10-16 用户指令"重新扫描产品图"）：对素材库
+         *     有品牌/型号但缺 view_angle 的图跑视觉模型补方位标注（none/失败跳过不落库，
+         *     宁缺毋错）。异步任务，轮询 GET /tasks/unified/{task_id}，结果
+         *     {"scanned","filled","skipped"}。
+         *     - product_ids 给定 → 仅回填这些产品候选簇（忽略 visual_types）
+         *     - 缺省 → 全库存量（新→旧）至多 limit 张；visual_types（如 ["产品","外观"]）
+         *       按 visual_type 前缀过滤，跳过图表/文字等明显非产品图省算力
+         *     - limit 上限 20000/次；跑完再调即续跑（已标的自动跳过）
+         */
+        post: operations["backfill_view_angles_api_api_product_library_views_backfill_angles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/{item_id}/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Product Views
+         * @description 六视图现状：每视图 material 引用/URL/来源/置信度 + 缺视图清单 + 候选池大小。
+         *
+         *     candidates=0 表示素材库无该型号产品图（先跑素材 AI 分析补 material_ai_analysis）。
+         */
+        get: operations["get_product_views_api_product_library_items__item_id__views_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/{item_id}/views/{view}/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Product View
+         * @description 客户端上传/替换单张六视图（§11-61）：六视图是完整集合，**任何一张都可手动
+         *     替换**——用户上传=权威真值（不过闸），入库素材库（client_product_view，同时
+         *     成为同型号后续组装的库内候选）+ 覆盖该角度槽（source=client，重新上传即换图），
+         *     其余五张不动。auto_assemble=true 才自动提交组装补缺（缺省 false=纯替换；
+         *     补缺/生成平时走 assemble 端点）。400=视图名非法/空文件/解析失败；404=条目不存在
+         */
+        post: operations["upload_product_view_api_product_library_items__item_id__views__view__upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/{item_id}/views/{view}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Product View
+         * @description 删除单视图记录（纠错入口；重跑 assemble 会重新适配）。
+         */
+        delete: operations["delete_product_view_api_product_library_items__item_id__views__view__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4638,6 +6247,47 @@ export interface paths {
          * @description 批量 upsert（仓库同步 / Excel 导入，全局共享）
          */
         post: operations["batch_upsert_api_product_library_clients__machine_id__upsert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Template
+         * @description 下载 Excel 导入模板（表头 + 示例 + 填写说明）
+         */
+        get: operations["import_template_api_product_library_import_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Products
+         * @description Excel 批量导入（非 ERP 产品资料）：服务端 openpyxl 解析 → 行级校验 →
+         *     批量 upsert（按 规格编码 或 品牌+型号 去重）。返回新增/更新/失败行明细。
+         */
+        post: operations["import_products_api_product_library_import_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5004,6 +6654,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/product-library/mine/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mine Stop
+         * @description 请求停止进行中的 AI 挖掘（协作式：当前条目完成后停止，不打断线程）
+         */
+        post: operations["mine_stop_api_product_library_mine_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/clients/{machine_id}/mine/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mine Stop
+         * @description 请求停止进行中的 AI 挖掘（协作式：当前条目完成后停止，不打断线程）
+         */
+        post: operations["mine_stop_api_product_library_clients__machine_id__mine_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/features/normalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Features Normalize
+         * @description 存量 features 排版归一（2026-11-15 统一收口，重挖无料行的确定性兜底）：
+         *     列表/异表头表格 → 统一 | 参数项 | 参数值 | 表格，键名走品类字典 alias。
+         *     dry_run=True 只报告不改库；重挖轮次跑完后对 no_source 残留行收口用。
+         */
+        post: operations["features_normalize_api_product_library_features_normalize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/clients/{machine_id}/features/normalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Features Normalize
+         * @description 存量 features 排版归一（2026-11-15 统一收口，重挖无料行的确定性兜底）：
+         *     列表/异表头表格 → 统一 | 参数项 | 参数值 | 表格，键名走品类字典 alias。
+         *     dry_run=True 只报告不改库；重挖轮次跑完后对 no_source 残留行收口用。
+         */
+        post: operations["features_normalize_api_product_library_clients__machine_id__features_normalize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/product-library/mine/status": {
         parameters: {
             query?: never;
@@ -5122,7 +6856,7 @@ export interface paths {
         get: operations["get_schedule_api_product_library_schedule_get"];
         /**
          * Put Schedule
-         * @description 保存定时更新配置（enabled/time/sync/mine；非法时间回退 12:00）
+         * @description 保存定时更新配置（enabled/time/sync/mine/views；非法时间回退 12:00）
          */
         put: operations["put_schedule_api_product_library_schedule_put"];
         post?: never;
@@ -5144,6 +6878,83 @@ export interface paths {
          * @description 全局统计
          */
         get: operations["library_stats_api_product_library_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/items/{item_id}/keywords/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Item Keywords
+         * @description AI 生成单个产品的关键词（覆盖该产品 keywords，产品资料可再手动编辑）。
+         */
+        post: operations["generate_item_keywords_api_product_library_items__item_id__keywords_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/clients/{machine_id}/items/{item_id}/keywords/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Item Keywords
+         * @description AI 生成单个产品的关键词（覆盖该产品 keywords，产品资料可再手动编辑）。
+         */
+        post: operations["generate_item_keywords_api_product_library_clients__machine_id__items__item_id__keywords_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/keywords/generate-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keywords Generate Batch
+         * @description 批量生成产品关键词（后台线程；进度查 /keywords/generate-batch/status）。
+         */
+        post: operations["keywords_generate_batch_api_product_library_keywords_generate_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/product-library/keywords/generate-batch/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Keywords Generate Batch Status */
+        get: operations["keywords_generate_batch_status_api_product_library_keywords_generate_batch_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5246,6 +7057,131 @@ export interface paths {
         };
         /** 下载指定结果文件 */
         get: operations["get_result_file_product_image_result__task_id___filename__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze
+         * @description ① 上传视频（file）或素材库素材（material_id）→ 异步拆解分析。
+         */
+        post: operations["analyze_video_replace_analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Task
+         * @description ① 拆解结果：{status, shots[], objects[], fail_reason}（PRD §3.2）。
+         */
+        get: operations["get_task_video_replace_tasks__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/tasks/{task_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plan
+         * @description ② 逐镜状态 + 整体聚合（partial_failed/cancelled 语义见纯逻辑层）。
+         */
+        get: operations["get_plan_video_replace_tasks__task_id__plan_get"];
+        put?: never;
+        /**
+         * Submit Plan
+         * @description ② 提交换物计划：{replacements:[{object_id,shot_names,operation,
+         *     ref:{product_id}|{six_view_material_ids:[..]}}]}。校验拒绝带原因（铁律 7）。
+         */
+        post: operations["submit_plan_video_replace_tasks__task_id__plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/tasks/{task_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel
+         * @description ②/③ 协作式取消（§11-59）：队列任务 cancel + done 镜产物保留。
+         */
+        post: operations["cancel_video_replace_tasks__task_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/tasks/{task_id}/assemble": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assemble
+         * @description ③ 回填组装：换后片段按源序 concat（缺失段回退原片段，成片不缺段）。
+         */
+        post: operations["assemble_video_replace_tasks__task_id__assemble_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/video-replace/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tasks
+         * @description 任务域列表（仪表盘面板用）。
+         */
+        get: operations["list_tasks_video_replace_tasks_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5604,7 +7540,8 @@ export interface paths {
          * Draft From Task
          * @description 把已完成的成片任务结果一键转为可编辑草稿（M4 智能混剪→草稿）。
          *
-         *     支持：montage_concat（混剪合成）、editor_render / template / auto（含 project 的成片）。
+         *     支持：montage_concat（混剪合成）、editor_render / template / auto（含 project 的成片）、
+         *     storyboard_generate（E-1.2 桥：videos/all 完成 → 逐镜素材/字幕/口播还原草稿）。
          */
         post: operations["draft_from_task_editor_drafts_from_task__task_id__post"];
         delete?: never;
@@ -6180,6 +8117,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/voice/samples/{sid}/generate_normalize_rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Normalize Rules
+         * @description 从样本音频自动生成归一化规则（whisper 转写 → 比较 ASR 和参照文本）。
+         *
+         *     2026-09-22 用户裁决：归一化样本的纠正来源是**音频实际读法** vs 参照文本的
+         *     差异——whisper 转写音频得到 ASR 文本，与参照文本比较，提取读法规则。
+         *     返回 {"ok": true, "normalize_rules": {...}, "generated": N, "asr": "转写文本"}
+         */
+        post: operations["generate_normalize_rules_voice_samples__sid__generate_normalize_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/normalize-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Global Rules
+         * @description 归一化规则列表（全局规则 + 样本级规则合并返回）。
+         *
+         *     2026-09-22 用户裁决：归一化样本来源可以是声音样本（样本参照文本自动生成）
+         *     也可以是手动添加——两个来源合并展示，客户端统一消费。
+         */
+        get: operations["list_global_rules_voice_normalize_rules_get"];
+        put?: never;
+        /**
+         * Create Global Rule
+         * @description 添加全局归一化规则（type/key/reading）。
+         */
+        post: operations["create_global_rule_voice_normalize_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/normalize-rules/{rid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Global Rule
+         * @description 编辑全局归一化规则。
+         */
+        put: operations["update_global_rule_voice_normalize_rules__rid__put"];
+        post?: never;
+        /**
+         * Delete Global Rule
+         * @description 删除全局归一化规则。
+         */
+        delete: operations["delete_global_rule_voice_normalize_rules__rid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/three-view/check": {
         parameters: {
             query?: never;
@@ -6317,7 +8329,7 @@ export interface paths {
         put?: never;
         /**
          * Split Batch
-         * @description 批量：扫描素材库，所有未分割的长视频（≥min_duration 秒）逐条分割。
+         * @description 批量：扫描素材库，所有未分割长视频（≥分割门槛，缺省 120s）逐条分割。
          */
         post: operations["split_batch_material_auto_split_run_post"];
         delete?: never;
@@ -6458,7 +8470,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/text_templates/keywords": {
+    "/web-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Web Search
+         * @description Bing 中文网页搜索并抓取正文 → {query, results, context}。
+         *
+         *     context 为拼接好的资料全文（含来源标记），可直接作为 LLM 输入；
+         *     检索失败 502（铁律 7 显式暴露，不静默空结果）。
+         */
+        post: operations["web_search_web_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/text_templates/keywords/builtin": {
         parameters: {
             query?: never;
             header?: never;
@@ -6466,16 +8501,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Common Keywords
-         * @description 全局常用关键词列表（V-FANCY-3 决策3/10：纯文本词表）。
+         * Get Builtin Keywords
+         * @description 内置命中词表（只读，2026-09-19 产品关键词库 tab 展示用）。
+         *
+         *     _FANCY_KEYWORDS（内置卖点词）+ _KEYWORD_SYNONYMS（语义命中同义表）。
+         *     与 /text_templates/keywords（可维护自定义词库）互补，本端点只读不写。
          */
-        get: operations["get_common_keywords_text_templates_keywords_get"];
+        get: operations["get_builtin_keywords_text_templates_keywords_builtin_get"];
         put?: never;
-        /**
-         * Save Common Keywords
-         * @description 全量保存全局常用关键词（覆盖旧值）。
-         */
-        post: operations["save_common_keywords_text_templates_keywords_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6596,43 +8630,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/text_templates/match": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Match Keywords Preview
-         * @description **独立的关键词命中判定**（不建任务/不出片/不碰队列；2026-09-11 用户需求）。
-         *
-         *     使用场景：声音克隆完成后、合成之前——拿当次字幕自查命中情况：
-         *     「这个视频命中几个关键词、命中哪些词、合成时会加几个文字模板动画」。
-         *     与 `/montage/concat` 的命中模式**共用 plan_match_selection** → 预览所见即合成所做。
-         *
-         *     请求：POST /text_templates/match
-         *       {"subtitle_rows":[{"text":"只要199元","start":8.5,"end":10.0}, ...]}   ← 或 {"srt": "..."}
-         *       {"keywords":["快充"], "density":"high", "llm_fill":false}
-         *     返回：
-         *       {"lines":[{"index","start","end","text","hit","matched_keywords","phrase",
-         *                  "hit_by","selected","source"}],
-         *        "summary":{"total_lines","hit_lines","matched_keywords","target","will_animate",
-         *                   "llm_added","fallback_added","thinned_out","span","density","capped",
-         *                   "phrases":[...]},
-         *        "events":[[t0,t1,**短语**]...]}
-         *     **2026-09-12 口径**：① 命中 = 语义命中（`semantic=true` 默认，LLM 判定意思相近，
-         *     失败自动回退离线同义词匹配）；② 事件/短语产出的是**短语**（关键词式），不是整句字幕。
-         */
-        post: operations["match_keywords_preview_text_templates_match_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/text_templates/render-preview": {
         parameters: {
             query?: never;
@@ -6653,6 +8650,26 @@ export interface paths {
          *     越界入参一律 400（不静默夹取）。
          */
         post: operations["render_preview_text_templates_render_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/jianying_presets/text_v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Text V2 Pack
+         * @description 剪映文字预设整包（.textpreset + 预览 jpeg，zip 原样打包）。
+         */
+        get: operations["text_v2_pack_jianying_presets_text_v2_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6731,6 +8748,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/copywriting/platforms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Platforms
+         * @description 平台字典（客户端下拉数据源）：default + 各平台风格指引 + 缺省时长（§11-72）。
+         */
+        get: operations["platforms_copywriting_platforms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/copywriting/formulas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Formulas
+         * @description 写法字典（客户端下拉数据源）：default（空=自动）+ 各写法结构骨架。
+         */
+        get: operations["formulas_copywriting_formulas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/interfaces/request": {
         parameters: {
             query?: never;
@@ -6793,6 +8850,29 @@ export interface paths {
         patch: operations["update_request_status_interfaces_requests__request_id__patch"];
         trace?: never;
     };
+    "/api/storyboard/scripts/{script_id}/fx-tiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Fx Tiles
+         * @description Remotion 轨道瓦片回填（客户端渲染完成后调用）：整体替换 fx_track.tiles
+         *     （轨道视图 + 逐镜 shots[i].fx 镜像同步），不 bump version（沿帧端点裁决，
+         *     2026-10-02）；track 级字段与 meta 既有键保留。**渲染责任在客户端**——本端点
+         *     只做存储回绑。
+         */
+        put: operations["update_fx_tiles_api_storyboard_scripts__script_id__fx_tiles_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/storyboard/scripts": {
         parameters: {
             query?: never;
@@ -6802,7 +8882,7 @@ export interface paths {
         };
         /**
          * List Scripts
-         * @description 分镜脚本列表摘要。
+         * @description 分镜脚本列表摘要（source_material_id：这条爆款已仿过哪些脚本）。
          */
         get: operations["list_scripts_api_storyboard_scripts_get"];
         put?: never;
@@ -6810,9 +8890,34 @@ export interface paths {
          * Save Script
          * @description 保存分镜脚本（同一 topic 重复保存视为更新，返回版本号）。
          *
-         *     保存前自动为未绑定素材的镜头补素材：本地素材库优先 → 在线素材（Pexels/Pixabay）兜底。
+         *     2026-11-27 用户裁决：保存**不再自动配素材**——载荷原样落库（客户端有素材
+         *     保留，没有就不配）。此前逐镜本地+在线候选收集在在线源限流/故障时 40 镜
+         *     单次保存磨 7-22 分钟，A-roll 预置第一步 300s 假失败。检索能力仍在独立
+         *     面（/material/search、/stock_search 等），客户端按需自取。
          */
         post: operations["save_script_api_storyboard_scripts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/quality-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quality Overview
+         * @description 质量趋势聚合（批5 看板）：脚本三档案（baseline/report/gap）+ L2 成片分单行摘要。
+         *
+         *     回答"系统在变好还是变坏"——跨脚本最新 N 条，缺档案字段为 null（N/A 不算 0）。
+         */
+        get: operations["quality_overview_api_storyboard_scripts_quality_overview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6828,12 +8933,18 @@ export interface paths {
         };
         /**
          * Get Script
-         * @description 读取完整分镜脚本。
+         * @description 读取完整分镜脚本。含口播音频引用（voice_audio_id/voice_dur_sec 根级 +
+         *     voice_audio 解析对象；引用失效时 voice_audio=None 断链可见，2026-09-30）。
          */
         get: operations["get_script_api_storyboard_scripts__script_id__get"];
         /**
          * Update Script
-         * @description 整体替换分镜脚本内容（版本+1），保存前同样自动收集本地+在线候选素材。
+         * @description 整体替换分镜脚本内容（版本+1）。2026-11-27 用户裁决：保存不再自动配素材
+         *     （载荷原样落库，理由同 POST 保存口）。
+         *
+         *     C1（PRD-仿视频质量优化 批3）：duration 预取整到 H3 帧网格（length≡5 mod 17，
+         *     24fps）——脚本侧与 comfygen 帧对齐公式同口径，成片节奏不再逐镜漂移；
+         *     total_duration 同步重算。
          */
         put: operations["update_script_api_storyboard_scripts__script_id__put"];
         post?: never;
@@ -6842,6 +8953,646 @@ export interface paths {
          * @description 删除分镜脚本。
          */
         delete: operations["delete_script_api_storyboard_scripts__script_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/shots/{name}/frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Shot Frames
+         * @description 分镜帧手动替换/确认（仿视频流程规范 §5.3 HumanGate② 数据面）。
+         *
+         *     - 上传 first/last PNG → 落 server/library/frames/{sid}/，写
+         *       gen.first_frame/last_frame = {path, source:"manual"}；**手动替换不自动确认**
+         *       （替换后退回 generated，需重新确认——与 AI 重生成同语义）
+         *     - confirmed=true → 该镜 frames_status=confirmed
+         */
+        put: operations["put_shot_frames_api_storyboard_scripts__script_id__shots__name__frames_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/draft/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Confirm Storyboard Draft
+         * @description 九宫粗稿整体确认（v4.3 两段化 HumanGate②a）：全部 generate 镜
+         *     draft_status: generated → confirmed，解锁 stage=frames 高清精稿。
+         *
+         *     - 整体不合格**不调本端点**——直接重新提交 stage=storyboard 整体再生成
+         *     - 裁决 A 同精神：确认流数据不算用户编辑，**不 bump version**（不打炸运行中任务）
+         */
+        put: operations["confirm_storyboard_draft_api_storyboard_scripts__script_id__draft_confirm_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/distribute-voiceover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Distribute Voiceover To Shots
+         * @description 新文案按镜自动铺旁白（档一，2026-10-05 用户裁决——取代客户端手动粘贴）。
+         *
+         *     body: {"text": "整段新文案"}（可选，缺省取 meta.imitate.voiceover 文案主稿）
+         *     → 中文句边界切分 + 每镜 duration 配额分配**整句**（不拆半句），写回各镜
+         *     shot.audio；句数不足时后段镜置空。首次覆盖前把原旁白快照进 shot.orig_audio
+         *     （原片拆解稿服务端持久，客户端 seed 机制并存兼容——先到先得）。
+         *     不 bump version（向导流数据，帧通道裁决 A 同精神——不打炸运行中生成任务的
+         *     回填守卫）。下游自动就位：TTS/口播主稿、A-roll 音频驱动、±15% 对轨校验。
+         */
+        post: operations["distribute_voiceover_to_shots_api_storyboard_scripts__script_id__distribute_voiceover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/rewrite-visuals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rewrite Script Visuals
+         * @description （body 整体可缺省——空 POST 合法：text 缺省取 meta.imitate.voiceover；
+         *     2026-10-08 实弹：客户端空 body 调用被 422 拒，画面跟随从未执行）
+         */
+        post: operations["rewrite_script_visuals_api_storyboard_scripts__script_id__rewrite_visuals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/detailed-prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regen Detailed Prompts
+         * @description 逐镜详细提示词（重）生成（2026-12-03 用户要求）：gen.detailed_prompt =
+         *     按画面生成的详版中文提示词，Seedance 类后端可直接用（与 comfygen 回传的
+         *     gen.prompt_zh 分开留痕，互不覆盖）。
+         *
+         *     拆解/rewrite 已自动生成，本端点用于：①存量脚本补打 ②客户端改 visual 后刷新。
+         *     body: {"only_missing": true}（可选）只补缺 detailed_prompt 的镜，已有不动
+         *     （缺省整批重生成，覆盖画面编辑后的陈旧版）。
+         *     返回 {ok, source: llm|rule_fallback, generated, shots:[{name, detailed_prompt}]}。
+         *     不 bump version（派生展示数据，distribute/rewrite 同精神）；LLM 一次批量，
+         *     抖动回退机械中文不 502（字段保证有内容，降级源在 source 可见）。
+         */
+        post: operations["regen_detailed_prompts_api_storyboard_scripts__script_id__detailed_prompts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/adopt-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adopt Copy
+         * @description 确认文案编排（2026-10-11 用户裁决：确认文案=一个调用，消除采纳链多请求
+         *     被冻结窗口/网络打断的整链失败模式）：主稿落库 → 按镜铺旁白 → LLM 画面跟随。
+         *
+         *     body: {"text": 确认的文案（缺省取 meta.imitate.voiceover）,
+         *            "rewrite_visuals": true(缺省)|false}
+         *     返回 {ok, steps:{save,distribute,rewrite}, shots:[{name,audio}]}——
+         *     rewrite 失败不整单失败（旁白是关键交付），可单独重试 rewrite-visuals。
+         *     不 bump version（向导流数据，distribute 同精神）。
+         */
+        post: operations["adopt_copy_api_storyboard_scripts__script_id__adopt_copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/storyboard-pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Storyboard Pack
+         * @description Seedance 交付包（2026-10-05 用户裁决收口）：**九宫格图（一张）+ 逐镜 prompt_zh
+         *     = 给 Seedance 类后端生成视频用**；逐镜首尾帧/视频 = comfygen 轨道（stage=frames/videos，
+         *     另一套接口）。一次取全：grid_url + 逐镜 prompt_zh/seed_base/camera_zh/duration/粗稿帧 URL。
+         */
+        get: operations["get_storyboard_pack_api_storyboard_scripts__script_id__storyboard_pack_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/storyboard-grid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Storyboard Grid
+         * @description 九宫图总览 PNG（2026-10-05 用户定案：九宫格图返回客户端，脚本扩展数据）——
+         *     stage=storyboard 完成后 worker 下载 comfygen 拼版图落 FRAMES_ROOT/{sid}/storyboard.png
+         *     + 回填脚本 meta.storyboard_grid={path, source}。客户端 GET 本端点直取展示。
+         */
+        get: operations["get_storyboard_grid_api_storyboard_scripts__script_id__storyboard_grid_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/six-view/file/{view}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Six View File
+         * @description 六视图产物取图（批7 §11-51；2026-10-08 客户端实弹反馈 404 补齐）——
+         *     GET /{sid}/six-view/file/{view}（view ∈ front/left/right/back/top/bottom，
+         *     白名单防路径穿越），读 library/frames/{sid}/six_view/{view}.png。
+         */
+        get: operations["get_six_view_file_api_storyboard_scripts__script_id__six_view_file__view__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/shots/{name}/frames/{which}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Shot Frame
+         * @description 取分镜帧 PNG（客户端九宫格视图展示）。which ∈ {first, last, draft_first, draft_last}——
+         *     draft_* 为 v4.3 九宫粗稿低清帧（stage=storyboard 产物）。
+         */
+        get: operations["get_shot_frame_api_storyboard_scripts__script_id__shots__name__frames__which__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/shots/{name}/refine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refine Shot Spec
+         * @description 分镜帧中文细化批注（流程规范 §4-5 细化循环）。
+         *
+         *     body: {"note": "这帧暗一点、桌面换成大理石"} → LLM（agent.chat_model）merge 进
+         *     该镜 scene_en/end_scene_en（英文，gen_spec ASCII 校验把关）→ 回存脚本（帧通道
+         *     不 bump version）→ 客户端随后按 name 重出该帧（stage=frames only_shots=[name]）。
+         */
+        post: operations["refine_shot_spec_api_storyboard_scripts__script_id__shots__name__refine_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/product-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Product Upload
+         * @description 客户端本地产品图上传（§11-74 需求③）：multipart files=图片（1~8 张）。
+         *
+         *     → 200 {paths: [服务端绝对路径...]}——路径直接可用作 storyboard_generate
+         *     的 params.product_images（本地路径读取通道）。
+         *     校验：图片扩展名白名单、单图 ≤20MB、1~8 张（与生成侧 8 张上限同口径，
+         *     提前拦截不烧 GPU）。
+         */
+        post: operations["product_upload_api_storyboard_scripts_product_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/extend-video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend Video
+         * @description 视频延长（§11-76 P2-C，comfygen 4.28 type=extend）：源视频+续接秒数 →
+         *     尾帧续接 i2v → 拼接（音轨 apad 全覆盖）。
+         *
+         *     body: {video: 服务端视频路径, duration: 续接秒数(0<d≤15), seed?: int}
+         *     → 202 {task_id, poll: /tasks/unified/{task_id}}；完成 result =
+         *     {output_path, duration_sec, engine, job_id}。
+         *     已知行为（comfygen 4.28）：源片有烧录字幕 → 续接段幻演同类文字——
+         *     先走 /vsr/remove 去字幕再 extend 即免。
+         */
+        post: operations["extend_video_api_storyboard_scripts_extend_video_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/imitate/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Imitate Upload
+         * @description 仿视频原视频预上传（客户端本地文件→服务端的第①步）。
+         *
+         *     multipart 视频文件 → **入素材库**（NAS+materials 表，source=imitate_upload，
+         *     file_hash 去重幂等）→ {material_id, material}——客户端以此作 imitate 的
+         *     video 入参（material://{id}，通道零改动衔接）。
+         *     存储决策（2026-10-02）：素材库是全系统素材归一化收口（A-roll/AI 产物同走
+         *     ingest）；split 片段将挂 parent 关系；NAS 存储不占本机盘；可检索可复用。
+         *     例外（2026-11-29 用户裁决）：**生成的 A-roll 不入素材库**——属单个脚本、生成后
+         *     即用，落脚本目录 A-roll/{sid}/，经 GET {sid}/aroll/file/{name} 取（实拍直绑
+         *     source=material 仍是素材库素材，不在此列）。
+         */
+        post: operations["imitate_upload_api_storyboard_scripts_imitate_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/imitate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Imitate Import
+         * @description 仿视频 Part 1 入口（仿视频流程规范 §4）：原视频 → 分析 → 仿拍脚本。
+         *
+         *     body: {"video": "material://{id}" | http url | 本地路径（必填）,
+         *            "products"?: [产品引用], "options"?: {ratio, fidelity, max_shots},
+         *            "reference_mode"?: "style_anchor"|"scene_refs"|"video_replace"（缺省 scene_refs，
+         *            拆解期存入 meta.imitate 供文案生成/生成阶段参考）}
+         *     异步任务（客户端队列 c_），进度轮询 GET /tasks/unified/{task_id}，
+         *     完成后 result = {script_id, version, shot_count}——shots 全部 source=generate
+         *     带 gen 块，人工审核（HumanGate①）后再进 Part 2。
+         */
+        post: operations["imitate_import_api_storyboard_scripts_imitate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/bind_sfx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind Sfx
+         * @description 批量给脚本镜头匹配音效并写回（sfx_id/sfx_path）。
+         *
+         *     body: {"pool": [{audio_id, filename, tags, emotion, duration_s, energy,
+         *                      top_labels}]}（音效池，缺省=服务端音频库 audio_kind='音效'）
+         *     返回: {"ok": true, "bound": N, "total": M, "shots": [...]}
+         */
+        post: operations["bind_sfx_api_storyboard_scripts__script_id__bind_sfx_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/six-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Six View
+         * @description 触发六视图编排（§11-51）：comfygen view_jobs 生成（缺省机械六视图）→
+         *     产物落 library/frames/{sid}/six_view/ + 逐张入素材库（source=ai_six_view，
+         *     views[view].material_id，2026-11-29 补做）+ meta.six_view 回填；
+         *     comfygen 失败自动降级三视图合成（需脚本选品含 brand/model）；双失败任务 FAILED。
+         */
+        post: operations["create_six_view_api_storyboard_scripts__script_id__six_view_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/six-view/{view}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Six View
+         * @description 删除单张六视图（2026-10-09 用户需求：错图可删）——meta.views 删键+物理删文件
+         *     +撤下素材库记录，删后 videos 阶段 products 自动少一张（错图不再误导 R2V 参考）。
+         */
+        delete: operations["delete_six_view_api_storyboard_scripts__script_id__six_view__view__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/{script_id}/aroll/file/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Aroll File
+         * @description A-roll 产物取文件（2026-11-29 用户裁决：生成 A-roll 不入素材库，落脚本目录
+         *     A-roll/{sid}/）——GET /api/storyboard/scripts/{sid}/aroll/file/{name}
+         *     （name ∈ full.mp4 | rhythmNN.mp4，白名单防路径穿越），经存储后端流式回传，
+         *     支持 Range 拖拽播放；未生成 404。
+         */
+        get: operations["get_aroll_file_api_storyboard_scripts__script_id__aroll_file__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/scripts/six-view/result/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Six View Result
+         * @description 轮询六视图编排结果（task_queue 通用面，同 /three-view/result）。
+         */
+        get: operations["six_view_result_api_storyboard_scripts_six_view_result__task_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/suggest-type": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Type Endpoint
+         * @description 类型建议（②选文案时调用）：规则预分类优先（零 LLM），命中不足 LLM 分类一次。
+         *     → {type, confidence, hits, source}；source ∈ rules/llm/fallback。
+         */
+        post: operations["suggest_type_endpoint_api_storyboard_suggest_type_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storyboard/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Storyboard
+         * @description 提交分镜生成任务（异步，c_ 队列统一轮询）：文案+类型 → 分镜拆解 → 逐镜
+         *     工业级提示词 → 落脚本库。轮询 /tasks/unified/{task_id}，result 含
+         *     script_id / shot_count / prompt_gen 汇总（generated/failed 逐镜暴露，铁律 7）。
+         */
+        post: operations["generate_storyboard_api_storyboard_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/generate/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Image
+         * @description 文生图（语义化，单张）：prompt → 排队生成，202 轮询取产物。
+         *
+         *     完成态 result：{output_path, output_url, width, height, seed_used,
+         *     engine, job_id}。多张由调用方拆多次任务（PRD §3.1 v1 限制）。
+         */
+        post: operations["generate_image_generate_image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/generate/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Video
+         * @description 文生视频（语义化，单段）：prompt → 排队生成，202 轮询取产物。
+         *
+         *     duration 缺省=引擎默认（实测 ≈5s）；合法域 1~10 秒（引擎契约实测标定）。
+         *     resolution 720p/1080p 默认 1080p（引擎侧 1080p 禁并发，排队属正常现象）。
+         *     engine 可选（PRD §11/§12，多引擎分层）：auto 缺省=引擎侧自动路由（h3↔wan
+         *     容灾在引擎内完成）；h3/wan=显式档；dreamina=即梦档（客户端机器执行，异步/
+         *     离线位）。完成态 result：{output_path, output_url, duration_sec, width,
+         *     height, seed_used, engine, job_id}（dreamina 档为 output_path+engine+
+         *     dreamina_task_id，产物落素材库）；引擎侧降级发生时 result 另带 fallback_from。
+         */
+        post: operations["generate_video_generate_video_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/generate/i2i": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate I2I
+         * @description 图生图/指令编辑（语义化，单张）：images（第 1 张=底图）+ prompt → 排队生成，
+         *     202 轮询取产物。承载画布打光/编辑/带图创作（MCP create_image mode=i2i 承载面，
+         *     画布创作能力实施文档 §4）。
+         *
+         *     keep 约束：输出保持底图结构/主体身份/构图，只改 prompt 所述项（§2.2-4 总则）。
+         *     mask（透明区=重绘区）/markup（标注层，服务端合成进底图）二选一。
+         *     版本闸未达标 → 400 明确报错（过渡期语义 §4.5，不静默降级）。
+         *     完成态 result：{output_path, output_url, width, height, seed_used, engine,
+         *     job_id, mode:"i2i"}。
+         */
+        post: operations["generate_i2i_generate_i2i_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/generate/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Cover
+         * @description 封面图生图（语义化，单张）：参考图 + 文案 → 封面底图。
+         *
+         *     参考图来源三选一（script_id / images / material_ids，≤8 张）；可选
+         *     subject=person（人物出镜档：images 恰 1 张正脸，引擎 4.37 人脸身份保持，
+         *     版本闸 fail-fast）/ style_image+style_weight（风格注入）/ scene 枚举兜底。
+         *     pose_strategy（1113 用户裁决,人物姿态编辑路由,仅 subject=person）:
+         *     auto 缺省=即梦客户端活跃(10 分钟内有领取/回传)时优先走即梦 image_edit,产出过
+         *     ArcFace 门(config generate.person_face_min_sim)交付,不过门自动重排,耗尽回退
+         *     comfygen 原路线;native=仅 comfygen 生成保脸;dreamina=显式即梦(客户端不在线
+         *     也入队等待)。完成态 result：{output_path, output_url, width, height, seed_used,
+         *     engine, job_id, prompt_en, refs_used, style_mode}；person 模式另附 subject +
+         *     face_similarity{score,threshold,pass}（客户端验收关）+ face_similarity_mode。
+         *     dreamina 路线 result 另带 strategy="dreamina" + face_similarity 分值。
+         *     标题/卖点默认不画进画面（引擎画中文不可靠）——要标题排版走 /templates/render
+         *     封面模板，或客户端后期叠加。
+         */
+        post: operations["generate_cover_generate_cover_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6867,32 +9618,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/prompt/video": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Video Prompt
-         * @description 视频 → 高水平生视频提示词（风格/运镜/光线/转场）。
-         *
-         *     与 /templates/analyze-script 同一套能力：时间框选段 + 镜头分割 + 逐镜头反推。
-         *     客户端可传 start_sec/end_sec 时间框；返回分镜头结构（shots[]）+ 整体提示词。
-         *
-         *     异步：提交任务立即返回 {task_id, poll}，客户端轮询 /tasks/unified/{task_id} 取结果。
-         *     （同步实现会阻塞 20-60s 多轮视觉调用，客户端表现为"处理中"；异步不再阻塞。）
-         */
-        post: operations["video_prompt_prompt_video_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/dreamina/tasks": {
         parameters: {
             query?: never;
@@ -6909,6 +9634,9 @@ export interface paths {
         /**
          * Submit Task
          * @description 提交/新增即梦定时任务（pending 入队）。
+         *     kind=image_edit（1113 用户裁决，人物姿态编辑/封面人物主路线）: params 必带
+         *     ref_url（参考照，客户端 CLI 经服务端拉取上送即梦）；产物同样以 video_path
+         *     字段回传（历史命名，通用产物槽）。
          */
         post: operations["submit_task_dreamina_tasks_post"];
         delete?: never;
@@ -8793,7 +11521,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agent/tasks": {
+    "/agent/memory": {
         parameters: {
             query?: never;
             header?: never;
@@ -8801,334 +11529,25 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Agent Task List
-         * @description 编排任务列表。默认只列根任务（parent_task_id IS NULL）；
-         *     root_only=false 列全部；status/parent_task_id 可过滤。
+         * List Memory
+         * @description 列记忆（scope=user|session；kind=preference|fact|summary 可选过滤）。
          */
-        get: operations["agent_task_list_agent_tasks_get"];
+        get: operations["list_memory_agent_memory_get"];
         put?: never;
         /**
-         * Agent Task Create
-         * @description 登记编排任务（父任务或子任务）。
-         *
-         *     两种模式：
-         *     - `mode=execute`（S2）：提交 plan，服务端校验后创建父任务 + 每步一个子任务。
-         *       `auto_start=false` 时只建草稿（父任务 pending_approval，不建子任务、不启动），
-         *       等待 POST .../approve 授权；缺省立即启动执行器，响应含 `execution: "started"`。
-         *     - 默认：手动登记单个任务（客户端/调试用）。
-         *
-         *     body: {goal?, capability?, params?, plan?, parent_task_id?, status?, mode?, auto_start?}
-         *     - capability 若给则必须是注册表已登记能力
-         *     - parent_task_id 若给则必须已存在
+         * Put Memory
+         * @description 写入记忆。body: {scope:"user"|"session", kind:"preference"|"fact"|"summary",
+         *     content, user_key?, session_id?(scope=session 必填), source?,
+         *     cursor_message_id?(kind=summary 压缩游标：摘要覆盖到哪条消息，P1-4)}。400=校验失败。
          */
-        post: operations["agent_task_create_agent_tasks_post"];
+        post: operations["put_memory_agent_memory_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/agent/tasks/{task_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent Task Detail
-         * @description 编排任务详情 + 子任务树（children 嵌套，derived_status 由子任务聚合推导）。
-         */
-        get: operations["agent_task_detail_agent_tasks__task_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Agent Task Update
-         * @description 更新任务状态/进度/结果（S2 执行器与客户端共用）。
-         *     body: {status?, progress?, result?, error_msg?, params?}
-         */
-        patch: operations["agent_task_update_agent_tasks__task_id__patch"];
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Cancel
-         * @description 取消编排任务：自身置 cancelled，未开始的后代（queued/waiting_user_input/paused）
-         *     级联取消；running 后代留给执行器（S2）自行收尾。
-         */
-        post: operations["agent_task_cancel_agent_tasks__task_id__cancel_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Confirm
-         * @description S4 人工确认/决策提交：waiting_user_input → queued 恢复执行。
-         *
-         *     - 旧式布尔确认（无 body 或无 decision_id）：needs_user_input 步骤直接恢复
-         *     - 决策点步骤：body {"decision_id","choice":["..."]}——校验 choice ∈ choices
-         *       （single_choice 限 1 项），非法 422 并提示合法值；通过后注入父 plan
-         *       step.params[param_key]（执行器从 plan 解析参数）；
-         *       或 {"decision_id","action":"reject","reason":"..."}——按 decision.on_reject：
-         *       use_default 注入默认值续跑 / abort 步骤失败。
-         *     决策留痕 step_meta.decision_history；非 waiting_user_input/重复提交 → 409。
-         */
-        post: operations["agent_task_confirm_agent_tasks__task_id__confirm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Approve
-         * @description 计划任务审批：pending_approval → running，补建子任务并启动执行器。
-         *
-         *     原子守卫（UPDATE ... WHERE status='pending_approval'）防止双击审批、
-         *     以及与 cancel 的竞态——状态变更只有一个请求能成功，其余 409。
-         *     approve=父任务级授权启动，与 confirm（步骤级恢复 waiting_user_input）语义不同。
-         */
-        post: operations["agent_task_approve_agent_tasks__task_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/pause": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Pause
-         * @description 暂停 plan：父任务 running → paused，执行器在当前层收尾后停住。
-         */
-        post: operations["agent_task_pause_agent_tasks__task_id__pause_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Resume
-         * @description 恢复 plan：paused → running；若执行器协程已不在（如重启后），重新拉起断点续跑。
-         */
-        post: operations["agent_task_resume_agent_tasks__task_id__resume_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Task Retry
-         * @description 重试失败/取消的 plan：failed/cancelled 子任务重置为 queued（completed 保留为断点，
-         *     结果直接复用），父任务回 running 并重新拉起执行器续跑剩余步骤。
-         *     重试前可先 PATCH 修正失败子任务的 params。
-         */
-        post: operations["agent_task_retry_agent_tasks__task_id__retry_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/artifacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Artifact Register
-         * @description 手动登记子任务产物（执行器的自动钩子之外的补充入口）。
-         *     body: {task_id, kind(audio|video|image|text|json|other), file_ref, meta?}
-         */
-        post: operations["artifact_register_agent_artifacts_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/tasks/{task_id}/artifacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Task Artifacts
-         * @description 查询任务登记的中间产物列表（执行器自动登记 + 手动登记）。
-         */
-        get: operations["task_artifacts_agent_tasks__task_id__artifacts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Chat
-         * @description 智能体对话：自然语言 → 工具循环 → 最终回复（JSON 或 SSE）。
-         *
-         *     支持两种请求体：
-         *     - JSON（默认）：{"message", "history", "stream", "model", ...}
-         *     - multipart：文件附件 + 各字段（message/history/... 走表单字段），
-         *       附件落盘 agent_attachments/ 并在消息里注入【附件】file_ref=xxx 上下文。
-         *
-         *     mode=chat（默认）：即时工具循环（LLM 现场决定调工具）。
-         *     mode=agent：拆解为 plan → 编排器自动执行，返回 task_id 供轮询。
-         *     mode=plan：拆解为计划任务草稿（pending_approval）→ 返回 confirm 路径，
-         *       客户端 POST /agent/tasks/{id}/approve 确认后才执行。
-         *     兜底：编排档 + 本次上传附件 → 判定不一致，自动降级 chat 回答并附使用提示
-         *       （响应带 mode_fallback 字段）。
-         *
-         *     会话：传 session_id 续接服务端持久化的对话历史；不传则新建会话（返回 session_id）。
-         *     machine_id 用于多租户隔离（会话归属该机器码，跨机器码不可访问）。
-         */
-        post: operations["agent_chat_agent_chat_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent List
-         * @description V2 可对用户开放的智能体清单（客户端切换用）。
-         *     all=true 附带未暴露岗位（operator V3，exposed=false），管理端完整岗位视图。
-         */
-        get: operations["agent_list_agent_agents_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/delegate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Agent Delegate Endpoint
-         * @description 委派子智能体（capability `agent_delegate` 的 HTTP 入口，供编排器/外部调用）。
-         *
-         *     body: {"agent_id":"montage_agent","task":"...","context":"?"}
-         *     返回 {ok, agent_id, reply, tool_events, rounds, artifacts}。
-         */
-        post: operations["agent_delegate_endpoint_agent_delegate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent Sessions
-         * @description 会话列表：按 machine_id 隔离（含归属该客户端的微信/IM 会话，machine_id 前缀匹配）。
-         */
-        get: operations["agent_sessions_agent_sessions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/agent/sessions/{session_id}": {
+    "/agent/memory/{memory_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -9139,16 +11558,16 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Agent Session Delete
-         * @description 删除会话（带 machine_id 时校验归属）。
+         * Delete Memory
+         * @description 删除记忆（user_key 校验防跨用户误删）；404=不存在。
          */
-        delete: operations["agent_session_delete_agent_sessions__session_id__delete"];
+        delete: operations["delete_memory_agent_memory__memory_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/agent/sessions/{session_id}/attachments": {
+    "/mcp": {
         parameters: {
             query?: never;
             header?: never;
@@ -9156,42 +11575,31 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Session Attachments
-         * @description 会话素材池列表。
+         * Mcp Get
+         * @description 无 server→client SSE 流：按 Streamable HTTP 规范以 405 拒绝。
          */
-        get: operations["session_attachments_agent_sessions__session_id__attachments_get"];
+        get: operations["mcp_get_mcp_get"];
         put?: never;
-        /**
-         * Session Attachments Add
-         * @description 素材入池：multipart 上传附件 或 material_id 引用素材库。
-         *
-         *     入池后贯穿本会话所有后续消息（服务端自动注入），客户端无需每轮重新提交；
-         *     明确不再使用时调用 DELETE 删除。
-         */
-        post: operations["session_attachments_add_agent_sessions__session_id__attachments_post"];
+        /** Mcp Post */
+        post: operations["mcp_post_mcp_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/agent/sessions/{session_id}/attachments/{key}": {
+    "/.well-known/mcp.json": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Mcp Discovery */
+        get: operations["mcp_discovery__well_known_mcp_json_get"];
         put?: never;
         post?: never;
-        /**
-         * Session Attachments Remove
-         * @description 从会话素材池移除素材（key = file_ref 或 material_id）。
-         *
-         *     移除后后续消息不再自动注入该素材；附件文件同时删除（若为本地上传附件）。
-         */
-        delete: operations["session_attachments_remove_agent_sessions__session_id__attachments__key__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9214,7 +11622,7 @@ export interface paths {
          * Skill Register
          * @description 登记客户端技能（executor=client_tool，服务端不执行，仅多端可见/编排可引用）。
          *
-         *     body: {skill_id?, name, description?, instruction?, machine_id?, version?}
+         *     body: {skill_id?, name, description?, instruction?, when_to_use?, machine_id?, version?}
          */
         post: operations["skill_register_skills_post"];
         delete?: never;
@@ -9243,494 +11651,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/viral/clone/analyze": {
+    "/skills/{skill_id}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Clone Analyze
-         * @description 拆解爆款：下载(链接) 或 本地文件 → 镜头切分 + 逐镜视觉描述 + ASR 文案 + 节奏 → 结构 JSON。
+         * Skill Download
+         * @description 技能包 zip 下载（§11-74 需求⑤：仪表盘每技能下载按钮，客户端在线安装）。
          *
-         *     输入（三选一）：
-         *     - url：外部爆款链接 → 服务端下载（B站/YouTube yt-dlp；抖音完整浏览器，需登录）→ 拆解
-         *     - material_id：素材库（WebDAV 自动下载到本地）→ 拆解
-         *     - video_path：上传/下载区（server/output）内的本地文件 → 拆解
-         *     抖音未登录/风控时返回 need_login / captcha（客户端先走扫码/滑块验证再重试）。
-         *     source（可选）：{"type":"client","machine_id"} 或 {"type":"im","im_session_id"}；
-         *       绑定客户端在线 → 下发客户端下载（异步 {task_id, poll}），不在线 → 服务端兜底。
-         *     用户业务端点（仿爆款 V2-4）。
+         *     有包目录（skills/{skill_id}/）→ 整目录打包；纯登记（仅元数据）→ 生成最小包
+         *     （SKILL.md 含名称/描述/执行指引）。两形态都附 skill.json（登记元数据）——
+         *     客户端解压后按包内 INSTALL 说明注册/使用。
          */
-        post: operations["clone_analyze_viral_clone_analyze_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Run
-         * @description 一键仿爆款闭环（2026-09-02）：拆解 → 复刻规划 → 仿制 → 成片任务。
-         *
-         *     异步：拆解+规划为分钟级重活，提交后台任务（c_ 前缀）立即返回 task_id 轮询。
-         *     body: {material_id|video_path|url, product_info（必填）, mode: material（默认，素材拼接）|ai（替换管道）,
-         *            aspect?, shot_videos?（AI 生成片段入链）, pipeline 相关参数...}
-         *     任务 result = {ok, mode, structure_summary, script, montage_task_id|pipeline_task_id, poll}。
-         *     成片：material 路 montage 端点自带自动审查；ai 路完成后可调 /viral/clone/review 对比。
-         */
-        post: operations["clone_run_viral_clone_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/plan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Plan
-         * @description 复刻规划：拆解结构 + 本店产品 → 复刻脚本（LLM 保留结构/替换产品文案）。
-         *
-         *     structure（inline）/ structure_id（库中，analyze 产物）二选一；
-         *     返回带 script_id + confirmation（pending 决策卡：确认后才能 generate/pipeline）。
-         */
-        post: operations["clone_plan_viral_clone_plan_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/confirm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Confirm
-         * @description 复刻脚本确认/拒绝（CAS）：approve|reject × pending，重复/终态迁移 409。
-         *
-         *     body: {"script_id", "action": "approve|reject", "by"?, "reason"?}
-         *     确认后 generate/pipeline（script_id 路径）放行；拒绝后执行 403。
-         */
-        post: operations["clone_confirm_viral_clone_confirm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/scripts/{script_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Clone Get Script
-         * @description 复刻脚本详情（决策卡展示：脚本 + 状态 + 拆解结构）。
-         */
-        get: operations["clone_get_script_viral_clone_scripts__script_id__get"];
+        get: operations["skill_download_skills__skill_id__download_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/flow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Flow
-         * @description 仿爆款全链：下载 → 拆解 → 复刻规划（一条调用）。
-         *
-         *     body: {"url":"https://v.douyin.com/xxx" 或 material_id/video_path,
-         *            "product_info":"本店产品",
-         *            "source": 可选 {"type":"client","machine_id":..} 或 {"type":"im","im_session_id":..}}
-         *     - 有 url + 绑定客户端在线 → **下发客户端下载**（异步，返回 {task_id, poll}，客户端领取→上传→服务端自动拆解+复刻）
-         *     - 客户端不在线/无绑定 → 服务端兜底（B站/YouTube yt-dlp；抖音 real-browser），同步返回 {ok, structure, script}
-         */
-        post: operations["clone_flow_viral_clone_flow_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/generate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Generate
-         * @description 三替换素材生成 v1：复刻脚本 → 旁白/口播/换人/产品片段。
-         *
-         *     body: {"script": {...复刻脚本} 或 "script_id": "vp_x"（库中，须 confirmed）,
-         *            "mode": ["voice","person_lips","person_action","product"],
-         *            "person_image_path": "目标人物图（口型层/动作层需要）",
-         *            "source_video_path": "爆款原视频本地路径（动作层需要）",
-         *            "dry_run": false}
-         *     - script_id 路径 = 确认闸门：pending → 409 ConfirmRequired，rejected → 403，confirmed → 用库中脚本
-         *     - inline script 路径保持原语义（API 直调用户全权）
-         *     - voice：每镜文案 → IndexTTS TTS 旁白（本地实测链路）
-         *     - person_lips：人物图 + 拼接旁白 → InfiniteTalk 口播（提交云端，异步 poll）
-         *     - person_action / product：当前缺口 → skipped + reason（失败暴露）
-         *     dry_run=true 只返回计划不执行。
-         */
-        post: operations["clone_generate_viral_clone_generate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/montage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Montage
-         * @description 复刻成片组装 v1：复刻脚本(+generate 旁白) → 素材检索 + 旁白/字幕/BGM → 引擎渲染。
-         *
-         *     body: {"script": {...复刻脚本}, "narrations": [{"index":1,"path":"..."}](可选，generate 产物),
-         *            "aspect": "9:16", "bgm": "", "title": ""}
-         *     渲染走 PostgreSQL scheduled 串行队列（editor_render），返回 {id, poll, warnings, review_status}。
-         *     素材检索/旁白/BGM 复用 auto_pipeline 组件；运镜 camera → Ken Burns 生效。
-         */
-        post: operations["clone_montage_viral_clone_montage_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/review": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Review
-         * @description 复刻 vs 爆款对比报告：结构还原度（时长/镜头数/BPM）+ 成片多维评价。
-         *
-         *     body: {"structure": {...爆款拆解结构} 或 "structure_id"（库中）,
-         *            "video_path": "/path/复刻成片.mp4", "wait": false}
-         *     wait=false → 评价任务异步提交（返回 eval_task_id，轮询 /evaluate/result/{id}）；
-         *     wait=true  → 等服务端评价完成（评价含模型加载，预算 8 分钟）一并返回维度总分。
-         */
-        post: operations["clone_review_viral_clone_review_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/viral/clone/pipeline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clone Pipeline
-         * @description 替换管道串联：按定序逐步执行（前一步产物 → 下一步输入），后台任务 + poll。
-         *
-         *     body: {"source_video_path": "爆款原视频(必填)",
-         *            "script": {...复刻脚本（可选）} 或 "script_id": "vp_x"（库中，执行须 confirmed——烧钱主闸门）,
-         *            "narration_text": "整段口播文案（可选，无 script 时的轻量配音）",
-         *            "person_image_path": "", "product_image_path": "",
-         *            "product_prompt": "", "background_prompt": "",
-         *            "modes": ["voice","background","person_action","lipsync","product"]（默认全）,
-         *            "dry_run": false}
-         *     **拆解非必须，但声音必须换**：script 可选（可用 narration_text 单段文案代替），
-         *     但执行替换必须提供口播文案——换了产品/人物，声音必须一起换并对口型（不留原音）。
-         *     script_id 路径：pending → 409 ConfirmRequired，rejected → 403；dry_run 免确认（零额度预览）。
-         *     执行 → {"task_id", "poll": "/tasks/unified/{id}"}；单步失败不炸链（跳过，链吃最近成功产物）。
-         */
-        post: operations["clone_pipeline_viral_clone_pipeline_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Im Config
-         * @description 读取 IM 平台配置（隐藏密钥字段，仅返回是否已配置）。
-         */
-        get: operations["im_config_im_config_get"];
-        /**
-         * Im Config Save
-         * @description 保存 IM 平台配置（config.yaml im.{platform}）。
-         *
-         *     body: {feishu: {...}, weixin: {...}, qqbot: {...}} — 各平台任意字段
-         *     空值不覆盖已有配置（避免误清密钥）。
-         */
-        put: operations["im_config_save_im_config_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/platforms": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Im Platforms
-         * @description 已登记 IM 平台 + 配置状态。
-         */
-        get: operations["im_platforms_im_platforms_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/{platform}/webhook": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Im Webhook
-         * @description 平台 webhook 入口：握手或消息事件 → 智能体。
-         */
-        post: operations["im_webhook_im__platform__webhook_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/{platform}/message": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Im Message
-         * @description 测试/调试：注入一条消息（无真实 IM 时验证链路）。
-         */
-        post: operations["im_message_im__platform__message_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/poll/{platform}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Im Poll Once
-         * @description 手动触发一次轮询（微信已由独立层自管理，此处仅返回状态；QQ 走 poll_once）。
-         */
-        post: operations["im_poll_once_im_poll__platform__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/weixin/login/qr": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Weixin Login Qr
-         * @description 微信：获取扫码登录二维码（用于配置引导，免手填 token）。
-         */
-        get: operations["weixin_login_qr_im_weixin_login_qr_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/weixin/login/qr.png": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Weixin Login Qr Png
-         * @description 微信：生成二维码图片（供前端 <img> 显示）。
-         *
-         *     qrcode: get_login_qr 返回的 hex token（扫码内容为 iLink liteapp URL）。
-         */
-        get: operations["weixin_login_qr_png_im_weixin_login_qr_png_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/weixin/login/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Weixin Login Status
-         * @description 微信：轮询扫码登录状态。登录成功时把账号归属到指定客户端 machine_id。
-         */
-        get: operations["weixin_login_status_im_weixin_login_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/weixin/account/bind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Weixin Account Bind
-         * @description 手动设置微信账号归属客户端（不用重新扫码）。
-         *
-         *     body: {account_id, owner_machine_id}
-         *     - owner_machine_id 非空 → 绑定到该客户端（会话归属，客户端可查）
-         *     - owner_machine_id 为空 → 解绑（会话独立，不归属任何客户端）
-         */
-        post: operations["weixin_account_bind_im_weixin_account_bind_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Im Gateway Status
-         * @description IM 网关运行状态（仪表盘顶部展示）。
-         */
-        get: operations["im_gateway_status_im_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/im/restart": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Im Gateway Restart
-         * @description 重启 IM 网关（停止全部轮询 → 按当前配置重新启动）。
-         */
-        post: operations["im_gateway_restart_im_restart_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9854,6 +11792,24 @@ export interface paths {
          */
         get: operations["ops_review_records_ops_review_records_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/storage/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Paths */
+        get: operations["get_paths_system_storage_paths_get"];
+        /** Put Paths */
+        put: operations["put_paths_system_storage_paths_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10128,7 +12084,10 @@ export interface paths {
         put?: never;
         /**
          * System Restart
-         * @description 重启服务进程（os.execv 原地替换进程，PID 不变）
+         * @description 重启服务进程（os.execv 原地替换进程，PID 不变）。
+         *
+         *     业务护栏（2026-10-26 用户裁决：重启权在用户）：三套队列有执行中业务
+         *     （或队列状态无法确认）→ 409 拒绝；确认可打断时 ?force=true 显式放行。
          */
         post: operations["system_restart_system_restart_post"];
         delete?: never;
@@ -10328,16 +12287,89 @@ export interface components {
              * @default 50
              */
             limit: number;
+            /** Min Duration */
+            min_duration?: number | null;
+        };
+        /** BackfillAnglesIn */
+        BackfillAnglesIn: {
             /**
-             * Min Duration
-             * @default 10
+             * Product Ids
+             * @default []
              */
-            min_duration: number;
+            product_ids: string[];
+            /**
+             * Limit
+             * @default 200
+             */
+            limit: number;
+            /** Visual Types */
+            visual_types?: string[] | null;
         };
         /** BatchProductImageRequest */
         BatchProductImageRequest: {
             /** Items */
             items: components["schemas"]["ProductImageRequest"][];
+        };
+        /** BatchSearchBody */
+        BatchSearchBody: {
+            /**
+             * Script Id
+             * @default
+             */
+            script_id: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+            /**
+             * Shots
+             * @default []
+             */
+            shots: components["schemas"]["BatchShot"][];
+            /**
+             * Ratio
+             * @default
+             */
+            ratio: string;
+            /**
+             * Product
+             * @default
+             */
+            product: string;
+            /** Fusion */
+            fusion?: boolean | null;
+            /** Judge */
+            judge?: boolean | null;
+        };
+        /** BatchShot */
+        BatchShot: {
+            /** Shot Index */
+            shot_index: number;
+            /**
+             * Visual
+             * @default
+             */
+            visual: string;
+            /**
+             * Audio
+             * @default
+             */
+            audio: string;
+            /**
+             * Duration
+             * @default 0
+             */
+            duration: number;
+            /** Prompt Struct */
+            prompt_struct?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Query Source
+             * @default
+             */
+            query_source: string;
         };
         /** Body_analyze_beat_templates_analyze_beat_post */
         Body_analyze_beat_templates_analyze_beat_post: {
@@ -10392,6 +12424,16 @@ export interface components {
             /** Material Id */
             material_id?: number | null;
         };
+        /** Body_analyze_video_replace_analyze_post */
+        Body_analyze_video_replace_analyze_post: {
+            /** File */
+            file?: string | null;
+            /**
+             * Material Id
+             * @default
+             */
+            material_id: string;
+        };
         /** Body_analyze_video_templates_analyze_video_post */
         Body_analyze_video_templates_analyze_video_post: {
             /** File */
@@ -10405,7 +12447,7 @@ export interface components {
             file: string;
             /**
              * Interval
-             * @default 1
+             * @default 0.5
              */
             interval: number;
             /**
@@ -10436,6 +12478,45 @@ export interface components {
              * @default h
              */
             direction: string;
+        };
+        /** Body_aroll_rhythm_preview_digital_human_aroll_rhythm_preview_post */
+        Body_aroll_rhythm_preview_digital_human_aroll_rhythm_preview_post: {
+            /** Script Id */
+            script_id: string;
+        };
+        /** Body_aroll_segment_submit_digital_human_aroll_segment_post */
+        Body_aroll_segment_submit_digital_human_aroll_segment_post: {
+            /** Script Id */
+            script_id: string;
+            /** Arseq */
+            arseq: string;
+        };
+        /** Body_aroll_upload_generate_digital_human_aroll_post */
+        Body_aroll_upload_generate_digital_human_aroll_post: {
+            /** Image */
+            image?: string;
+            /** Audio */
+            audio?: string;
+            /**
+             * Script Id
+             * @default
+             */
+            script_id: string;
+            /**
+             * Mode
+             * @default
+             */
+            mode: string;
+            /**
+             * Shot Indexes
+             * @default
+             */
+            shot_indexes: string;
+            /**
+             * Arseq
+             * @default
+             */
+            arseq: string;
         };
         /** Body_audio_bgm_upload_audio_bgm_upload_post */
         Body_audio_bgm_upload_audio_bgm_upload_post: {
@@ -10618,6 +12699,11 @@ export interface components {
         Body_create_sample_voice_samples_post: {
             /** File */
             file: string;
+            /**
+             * Normalize Rules
+             * @default {}
+             */
+            normalize_rules: string;
             /** Name */
             name: string;
             /** Text */
@@ -10629,7 +12715,7 @@ export interface components {
             file: string;
             /**
              * Interval
-             * @default 1
+             * @default 0.5
              */
             interval: number;
         };
@@ -10683,10 +12769,20 @@ export interface components {
             /** File Ref */
             file_ref?: string | null;
         };
+        /** Body_imitate_upload_api_storyboard_scripts_imitate_upload_post */
+        Body_imitate_upload_api_storyboard_scripts_imitate_upload_post: {
+            /** File */
+            file: string;
+        };
         /** Body_import_jianying_editor_import_jianying_post */
         Body_import_jianying_editor_import_jianying_post: {
             /** File */
             file?: string | null;
+        };
+        /** Body_import_products_api_product_library_import_post */
+        Body_import_products_api_product_library_import_post: {
+            /** File */
+            file: string;
         };
         /** Body_import_templates_fancy_templates_post */
         Body_import_templates_fancy_templates_post: {
@@ -10778,6 +12874,11 @@ export interface components {
              * @default 0.3
              */
             transition_duration: number;
+            /**
+             * Shot Transitions
+             * @default
+             */
+            shot_transitions: string;
             /**
              * Width
              * @default 1080
@@ -10957,9 +13058,16 @@ export interface components {
             text_template_match_selling_points: string;
             /**
              * Text Template Match Id
+             * @description ⚠ 历史兼容（match 接口已移除 2026-09-19）：在途客户端的存档回执，TTL 7 天；新集成请改传 text_template_match_events
              * @default
              */
             text_template_match_id: string;
+            /**
+             * Text Template Match Events
+             * @description 客户端本地命中事件直传（方案 A，2026-09-19）：JSON 数组字符串 [{"word":"大容量","start":1.0,"end":2.5,"template_id":"jy_x"?}, ...]；传入后按事件烧制、跳过服务端命中（词源=客户端产品关键词）
+             * @default
+             */
+            text_template_match_events: string;
             /**
              * Text Template Match Binds
              * @default
@@ -11040,6 +13148,30 @@ export interface components {
             /** File */
             file?: string;
         };
+        /** Body_product_upload_api_storyboard_scripts_product_upload_post */
+        Body_product_upload_api_storyboard_scripts_product_upload_post: {
+            /** Files */
+            files: string[];
+        };
+        /** Body_put_shot_frames_api_storyboard_scripts__script_id__shots__name__frames_put */
+        Body_put_shot_frames_api_storyboard_scripts__script_id__shots__name__frames_put: {
+            /**
+             * First
+             * @description 首帧 PNG（手动替换）
+             */
+            first?: string | null;
+            /**
+             * Last
+             * @description 尾帧 PNG（手动替换）
+             */
+            last?: string | null;
+            /**
+             * Confirmed
+             * @description 标记全帧确认（HumanGate②，解锁阶段 D）
+             * @default false
+             */
+            confirmed: boolean;
+        };
         /** Body_remove_subtitle_vsr_remove_post */
         Body_remove_subtitle_vsr_remove_post: {
             /** File */
@@ -11089,6 +13221,11 @@ export interface components {
              * @default 100
              */
             sttn_max_load_num: number;
+            /**
+             * Backend
+             * @default
+             */
+            backend: string;
         };
         /** Body_render_beat_templates_render_beat_post */
         Body_render_beat_templates_render_beat_post: {
@@ -11201,13 +13338,6 @@ export interface components {
              */
             frame_at: number;
         };
-        /** Body_session_attachments_add_agent_sessions__session_id__attachments_post */
-        Body_session_attachments_add_agent_sessions__session_id__attachments_post: {
-            /** File */
-            file?: string | null;
-            /** Material Id */
-            material_id?: number | null;
-        };
         /** Body_split_video_montage_split_post */
         Body_split_video_montage_split_post: {
             /** File */
@@ -11262,6 +13392,36 @@ export interface components {
              * @default 4
              */
             max_duration: number;
+            /**
+             * Reuse Essence
+             * @default true
+             */
+            reuse_essence: boolean;
+            /**
+             * Fast Mode
+             * @default false
+             */
+            fast_mode: boolean;
+        };
+        /** Body_text_remove_image_text_remove_post */
+        Body_text_remove_image_text_remove_post: {
+            /** File */
+            file?: string | null;
+            /**
+             * Image Path
+             * @default
+             */
+            image_path: string;
+            /**
+             * Boxes
+             * @default
+             */
+            boxes: string;
+            /**
+             * Fast
+             * @default false
+             */
+            fast: boolean;
         };
         /** Body_transcribe_whisper_transcribe_post */
         Body_transcribe_whisper_transcribe_post: {
@@ -11282,11 +13442,47 @@ export interface components {
              * @default
              */
             task_id: string;
+            /**
+             * Mode
+             * @default
+             */
+            mode: string;
+            /**
+             * Subtitle
+             * @default false
+             */
+            subtitle: boolean;
+            /**
+             * Subtitle Text
+             * @default
+             */
+            subtitle_text: string;
+            /**
+             * Fontsize
+             * @default 0
+             */
+            fontsize: number;
+            /**
+             * Width
+             * @default 1080
+             */
+            width: number;
+            /**
+             * Tempo
+             * @default 1
+             */
+            tempo: number;
         };
         /** Body_transcriptions_v1_audio_transcriptions_post */
         Body_transcriptions_v1_audio_transcriptions_post: {
             /** File */
             file: string;
+            /** Model */
+            model?: string;
+            /** Language */
+            language?: string;
+            /** Response Format */
+            response_format?: string;
         };
         /** Body_upgrade_template_assets_text_templates_templates__template_id__assets_post */
         Body_upgrade_template_assets_text_templates_templates__template_id__assets_post: {
@@ -11328,6 +13524,11 @@ export interface components {
              */
             kind: string;
         };
+        /** Body_upload_product_view_api_product_library_items__item_id__views__view__upload_post */
+        Body_upload_product_view_api_product_library_items__item_id__views__view__upload_post: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_sfx_sfx_upload_post */
         Body_upload_sfx_sfx_upload_post: {
             /** File */
@@ -11353,31 +13554,25 @@ export interface components {
             /** File */
             file: string;
         };
-        /** Body_video_prompt_prompt_video_post */
-        Body_video_prompt_prompt_video_post: {
-            /** File */
-            file?: string | null;
-            /** Material Id */
-            material_id?: number | null;
-            /** Local Path */
-            local_path?: string | null;
-            /** File Ref */
-            file_ref?: string | null;
-            /**
-             * Start Sec
-             * @default 0
-             */
-            start_sec: number;
-            /**
-             * End Sec
-             * @default 0
-             */
-            end_sec: number;
-        };
         /** CategoriesIn */
         CategoriesIn: {
             /** Categories */
             categories: unknown[];
+        };
+        /** ChatMessage */
+        ChatMessage: {
+            /** Role */
+            role: string;
+            /** Content */
+            content?: string | {
+                [key: string]: unknown;
+            }[] | null;
+            /** Tool Call Id */
+            tool_call_id?: string | null;
+            /** Tool Calls */
+            tool_calls?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** CheckIn */
         CheckIn: {
@@ -11426,6 +13621,33 @@ export interface components {
              * @default 8188
              */
             port: number;
+        };
+        /**
+         * ComfygenConfig
+         * @description 弹窗表单形态（2026-11-05 用户裁定）：地址 + comfygen 端口 + comfyui 端口分开编辑；
+         *     base_url 形态向后兼容。
+         */
+        ComfygenConfig: {
+            /**
+             * Host
+             * @default
+             */
+            host: string;
+            /**
+             * Comfygen Port
+             * @default 0
+             */
+            comfygen_port: number;
+            /**
+             * Comfyui Port
+             * @default 0
+             */
+            comfyui_port: number;
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
         };
         /** CoverRequest */
         CoverRequest: {
@@ -11535,26 +13757,22 @@ export interface components {
         DreaminaTaskIn: {
             /**
              * Prompt
-             * @description 生视频提示词
+             * @description 生成提示词
              */
             prompt: string;
             /**
              * Params
-             * @description aspect_ratio/duration/model 等
+             * @description aspect_ratio/duration/model 等;kind=image_edit 时必带 ref_url
              */
             params?: {
                 [key: string]: unknown;
             };
-        };
-        /** EmbeddingRequest */
-        EmbeddingRequest: {
             /**
-             * Model
-             * @default chinese-clip-vit-base
+             * Kind
+             * @description 任务类型:video(缺省)|image_edit(图片编辑,1113)
+             * @default video
              */
-            model: string;
-            /** Input */
-            input: string | string[];
+            kind: string;
         };
         /** EncodeRequest */
         EncodeRequest: {
@@ -11602,6 +13820,80 @@ export interface components {
              */
             sid: string;
         };
+        /** FeatureNormalizeRequest */
+        FeatureNormalizeRequest: {
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /**
+             * Limit
+             * @default 20000
+             */
+            limit: number;
+        };
+        /** FxTilesBody */
+        FxTilesBody: {
+            /**
+             * Tiles
+             * @description 整轨 tiles（覆盖式回填；全片级/逐镜片都放这里，逐镜片按 anchor.shot=shot_NN 镜像回该镜 fx）
+             */
+            tiles?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** GenerateBody */
+        GenerateBody: {
+            /**
+             * Copy
+             * @description 口播文案全文
+             */
+            copy: string;
+            /**
+             * Ratio
+             * @default 9:16
+             */
+            ratio: string;
+            /**
+             * Video Type
+             * @description 视频类型（prompt_styles 注册 id；空=服务端自动建议）
+             * @default
+             */
+            video_type: string;
+            /**
+             * Topic
+             * @default
+             */
+            topic: string;
+            /**
+             * Product
+             * @description {brand,model,category,name} 产品真值
+             */
+            product?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Brand
+             * @default
+             */
+            brand: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
         /** GenerateRequest */
         GenerateRequest: {
             /** Template Id */
@@ -11623,26 +13915,23 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** ImMessageIn */
-        ImMessageIn: {
+        /** IndexShotsBody */
+        IndexShotsBody: {
             /**
-             * Text
-             * @description 用户消息
-             * @default
+             * Parent Ids
+             * @default []
              */
-            text: string;
+            parent_ids: number[];
             /**
-             * Sender
-             * @description 发送者 id（会话键）
-             * @default debug_user
+             * Rescan
+             * @default false
              */
-            sender: string;
+            rescan: boolean;
             /**
-             * Chat Id
-             * @description 群/会话 id（可空=单聊）
-             * @default
+             * Rebuild
+             * @default false
              */
-            chat_id: string;
+            rebuild: boolean;
         };
         /** IndexTTSRequest */
         IndexTTSRequest: {
@@ -11703,6 +13992,16 @@ export interface components {
              * @default
              */
             instruct: string;
+            /**
+             * Target Duration
+             * @default 0
+             */
+            target_duration: number;
+            /**
+             * Script Id
+             * @default
+             */
+            script_id: string;
         };
         /** InterfaceRequestIn */
         InterfaceRequestIn: {
@@ -11807,12 +14106,17 @@ export interface components {
              * Features
              * @default
              */
-            features: string;
+            features: string | unknown[];
             /**
              * Selling Points
              * @default
              */
-            selling_points: string;
+            selling_points: string | unknown[];
+            /**
+             * Keywords
+             * @default []
+             */
+            keywords: string[];
         };
         /** ItemUpdate */
         ItemUpdate: {
@@ -11839,14 +14143,60 @@ export interface components {
             /** Notes */
             notes?: string | null;
             /** Features */
-            features?: string | null;
+            features?: string | unknown[] | null;
             /** Selling Points */
-            selling_points?: string | null;
-        };
-        /** KeywordsBody */
-        KeywordsBody: {
+            selling_points?: string | unknown[] | null;
             /** Keywords */
-            keywords: string[];
+            keywords?: string[] | null;
+        };
+        /** KeyIssueRequest */
+        KeyIssueRequest: {
+            /**
+             * Machine Id
+             * @default
+             */
+            machine_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+        };
+        /** KeywordGenBatchBody */
+        KeywordGenBatchBody: {
+            /**
+             * Model
+             * @default deepseek-v4-flash
+             */
+            model: string;
+            /**
+             * Count
+             * @default 12
+             */
+            count: number;
+            /**
+             * Only Empty
+             * @default true
+             */
+            only_empty: boolean;
+            /**
+             * Limit
+             * @default 20
+             */
+            limit: number;
+        };
+        /** KeywordGenBody */
+        KeywordGenBody: {
+            /**
+             * Model
+             * @default deepseek-v4-flash
+             */
+            model: string;
+            /**
+             * Count
+             * @default 12
+             */
+            count: number;
         };
         /** LabelSave */
         LabelSave: {
@@ -12033,70 +14383,6 @@ export interface components {
              */
             duration: number;
         };
-        /**
-         * MatchIn
-         * @description 关键词命中预览入参（合成之前自查："这个视频命中几个关键词/会有几个动画"）。
-         */
-        MatchIn: {
-            /**
-             * Subtitle Rows
-             * @description 字幕行 [{"text","start","end"}]（与 srt 二选一）
-             */
-            subtitle_rows?: {
-                [key: string]: unknown;
-            }[] | null;
-            /**
-             * Srt
-             * @description SRT 文本（与 subtitle_rows 二选一）
-             * @default
-             */
-            srt: string;
-            /**
-             * Keywords
-             * @description 本次关键词（缺省用服务端「常用关键词」库）
-             */
-            keywords?: string[] | null;
-            /**
-             * Density
-             * @description low/mid/high（每 30 秒 3/6/10，保底 3）
-             * @default high
-             */
-            density: string;
-            /**
-             * Duration
-             * @description 时长（秒）；缺省取字幕末行 t1
-             */
-            duration?: number | null;
-            /**
-             * Llm Fill
-             * @description 是否按合成口径用 LLM 补足到保底数量（默认 false=只看关键词命中）
-             * @default false
-             */
-            llm_fill: boolean;
-            /**
-             * Semantic
-             * @description 命中判定用 LLM 语义（意思相近即命中，2026-09-12 起）；false=仅离线同义词匹配
-             * @default true
-             */
-            semantic: boolean;
-            /**
-             * Selling Points
-             * @description 产品卖点（2026-09-12 起）：命中词表与保底挑行都围绕它；缺省时保底会让 LLM 先从字幕归纳卖点
-             */
-            selling_points?: string[] | null;
-            /**
-             * Template Ids
-             * @description 候选文字模板 id（与合成 `text_template_match_ids` 同源）：返回的 textfx_clips 会按序轮换标注 template_id；合成时每个事件从候选里随机取一个模板
-             */
-            template_ids?: string[] | null;
-            /**
-             * Binds
-             * @description 事件级模板绑定（2026-09-15 用户裁决：一个关键词绑一支模板）：[{"text":"大容量","template_id":"jy_xxx"}, ...]——事件短语与 text 一致 → 渲染固定用该模板（不随机）；未绑定回退候选池随机。随 match_id 一并存档，合成复用时绑定关系不丢
-             */
-            binds?: {
-                [key: string]: unknown;
-            }[] | null;
-        };
         /** MatchRequest */
         MatchRequest: {
             /** Tags */
@@ -12119,6 +14405,31 @@ export interface components {
              * @default deepseek-v4-flash
              */
             model: string;
+            /**
+             * Limit
+             * @default 0
+             */
+            limit: number;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+        };
+        /** NodeConfigBody */
+        NodeConfigBody: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
+            /** Internal Key */
+            internal_key?: string | null;
         };
         /** OCRLine */
         OCRLine: {
@@ -12146,6 +14457,20 @@ export interface components {
         OllamaSourceRequest: {
             /** Base Url */
             base_url: string;
+        };
+        /** ProductDetailOut */
+        ProductDetailOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            item: components["schemas"]["ProductItemOut"];
+            /**
+             * Six Views Missing
+             * @default []
+             */
+            six_views_missing: string[];
         };
         /** ProductImageRequest */
         ProductImageRequest: {
@@ -12195,6 +14520,130 @@ export interface components {
              */
             machine_id: string;
         };
+        /** ProductItemOut */
+        ProductItemOut: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /**
+             * Brand
+             * @default
+             */
+            brand: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Goods No
+             * @default
+             */
+            goods_no: string;
+            /**
+             * Spec No
+             * @default
+             */
+            spec_no: string;
+            /**
+             * Spec Name
+             * @default
+             */
+            spec_name: string;
+            /**
+             * Barcode
+             * @default
+             */
+            barcode: string;
+            /**
+             * Stock Num
+             * @default
+             */
+            stock_num: string;
+            /**
+             * Available Num
+             * @default
+             */
+            available_num: string;
+            /**
+             * Warehouse
+             * @default
+             */
+            warehouse: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Features
+             * @default
+             */
+            features: string;
+            /**
+             * Selling Points
+             * @default
+             */
+            selling_points: string;
+            /**
+             * Keywords
+             * @default []
+             */
+            keywords: string[];
+            /**
+             * Created At
+             * @default 0
+             */
+            created_at: number;
+            /**
+             * Updated At
+             * @default 0
+             */
+            updated_at: number;
+            /** Six Views */
+            six_views?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ProductListOut */
+        ProductListOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Items */
+            items: components["schemas"]["ProductItemOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Page
+             * @default 1
+             */
+            page: number;
+            /**
+             * Page Size
+             * @default 50
+             */
+            page_size: number;
+            /**
+             * Six View Counts
+             * @default {}
+             */
+            six_view_counts: {
+                [key: string]: number;
+            };
+        };
         /**
          * ProductRef
          * @description 脚本绑定的产品（品牌/型号/品类），供检索素材时带产品上下文。
@@ -12220,6 +14669,32 @@ export interface components {
              * @default
              */
             name: string;
+        };
+        /** ProductSearchOut */
+        ProductSearchOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Items */
+            items: components["schemas"]["ProductItemOut"][];
+        };
+        /** ProductWriteOut */
+        ProductWriteOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            item?: components["schemas"]["ProductItemOut"] | null;
+            /** Updated At */
+            updated_at?: number | null;
         };
         /** PullRequest */
         PullRequest: {
@@ -12385,6 +14860,10 @@ export interface components {
             name?: string | null;
             /** Text */
             text?: string | null;
+            /** Normalize Rules */
+            normalize_rules?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ScheduleBody */
         ScheduleBody: {
@@ -12393,6 +14872,8 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /** Keywords */
+            keywords?: boolean | null;
             /**
              * Time
              * @default 12:00
@@ -12408,6 +14889,14 @@ export interface components {
              * @default true
              */
             mine: boolean;
+            /** Views */
+            views?: boolean | null;
+            /** Views Feeder */
+            views_feeder?: boolean | null;
+            /** Views Allow Web */
+            views_allow_web?: boolean | null;
+            /** Views Allow Ai */
+            views_allow_ai?: boolean | null;
         };
         /** ScriptIn */
         ScriptIn: {
@@ -12416,6 +14905,43 @@ export interface components {
              * @description 选题名称
              */
             topic: string;
+            /**
+             * Meta
+             * @description 脚本级规格：style/atmosphere/rhythm/bgm_type/guidance（方案A 2026-09-22：与成片模板同轨，生成即落库）
+             */
+            meta?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Style
+             * @default
+             */
+            style: string;
+            /**
+             * Atmosphere
+             * @default
+             */
+            atmosphere: string;
+            /**
+             * Rhythm
+             * @default
+             */
+            rhythm: string;
+            /**
+             * Bgm Type
+             * @default
+             */
+            bgm_type: string;
+            /**
+             * Guidance
+             * @default
+             */
+            guidance: string;
+            /**
+             * Products
+             * @description 多产品绑定（一对多，2026-09-22）
+             */
+            products?: components["schemas"]["ProductRef"][];
             /**
              * Ratio
              * @default 9:16
@@ -12460,8 +14986,79 @@ export interface components {
              * @default
              */
             name: string;
+            /**
+             * Voice Audio Id
+             * @description 绑定的口播音频（audio_library.id）；0=未绑定
+             * @default 0
+             */
+            voice_audio_id: number;
+            /**
+             * Voice Dur Sec
+             * @description 口播音频时长（秒）
+             * @default 0
+             */
+            voice_dur_sec: number;
+            /**
+             * Aroll
+             * @description 口播 A-roll 底层视频（整片不分割，数字人/实拍）
+             */
+            aroll?: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
+        };
+        /** SearchShotsBody */
+        SearchShotsBody: {
+            /**
+             * Query
+             * @default
+             */
+            query: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+            /** Min Duration S */
+            min_duration_s?: number | null;
+            /** Max Duration S */
+            max_duration_s?: number | null;
+            /** Min Score */
+            min_score?: number | null;
+            /**
+             * Exclude Parent Ids
+             * @default []
+             */
+            exclude_parent_ids: number[];
+            /**
+             * Include Sources
+             * @default []
+             */
+            include_sources: string[];
+            /**
+             * Ratio
+             * @default
+             */
+            ratio: string;
+            /**
+             * Product
+             * @default
+             */
+            product: string;
+            /** Prompt Struct */
+            prompt_struct?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Query Source
+             * @default
+             */
+            query_source: string;
+            /** Fusion */
+            fusion?: boolean | null;
+            /** Judge */
+            judge?: boolean | null;
         };
         /**
          * Shot
@@ -12525,6 +15122,57 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SixViewIn */
+        SixViewIn: {
+            /**
+             * Product Images
+             * @default []
+             */
+            product_images: string[];
+            /**
+             * Views
+             * @default []
+             */
+            views: string[];
+        };
+        /** SliceBody */
+        SliceBody: {
+            /** Shot Id */
+            shot_id?: number | null;
+            /** Material Id */
+            material_id?: number | null;
+            /** Start Ms */
+            start_ms?: number | null;
+            /** End Ms */
+            end_ms?: number | null;
+            /** Handle S */
+            handle_s?: number | null;
+            /**
+             * Format
+             * @default mp4
+             */
+            format: string;
+            /**
+             * Return Url
+             * @default false
+             */
+            return_url: boolean;
+        };
+        /** SliceTaskBody */
+        SliceTaskBody: {
+            /**
+             * Shots
+             * @default []
+             */
+            shots: components["schemas"]["TaskShot"][];
+            /**
+             * Script Id
+             * @default
+             */
+            script_id: string;
+            /** Handle S */
+            handle_s?: number | null;
+        };
         /** StockSearchRequest */
         StockSearchRequest: {
             /**
@@ -12554,6 +15202,35 @@ export interface components {
              * @default
              */
             prefer: string;
+            /**
+             * Orientation
+             * @description landscape | portrait | square | 空=不过滤（画布横竖筛选，实施文档 §6 R6）
+             * @default
+             */
+            orientation: string;
+            /**
+             * Exclude Ids
+             * @description 已绑定素材 id 排除列表（2026-12-04 同脚本跨镜去重：命中 id 整条剔除；全源剔除后与既有空结果语义一致；不传=行为零变化）
+             */
+            exclude_ids?: string[];
+        };
+        /** StrataConfigRequest */
+        StrataConfigRequest: {
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
+        };
+        /** StrataProfileRequest */
+        StrataProfileRequest: {
+            /** Profile */
+            profile: string;
+        };
+        /** StrataStartRequest */
+        StrataStartRequest: {
+            /** Profile */
+            profile?: string | null;
         };
         /** StyleBlockIn */
         StyleBlockIn: {
@@ -12615,20 +15292,49 @@ export interface components {
              */
             media?: string[] | null;
         };
+        /** SuggestTypeBody */
+        SuggestTypeBody: {
+            /**
+             * Copy
+             * @description 口播文案
+             */
+            copy: string;
+        };
         /** TTSRequest */
         TTSRequest: {
             /**
              * Model
-             * @default indextts-2.5
+             * @default tintin-tts
              */
             model: string;
             /** Input */
             input: string;
             /**
              * Voice
-             * @default default
+             * @default
              */
             voice: string;
+            /**
+             * Response Format
+             * @default mp3
+             */
+            response_format: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+        };
+        /** TaskShot */
+        TaskShot: {
+            /** Shot Id */
+            shot_id?: number | null;
+            /** Material Id */
+            material_id?: number | null;
+            /** Start Ms */
+            start_ms?: number | null;
+            /** End Ms */
+            end_ms?: number | null;
         };
         /** TextRequest */
         TextRequest: {
@@ -12662,6 +15368,71 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** ViewsAssembleIn */
+        ViewsAssembleIn: {
+            /**
+             * Allow Web
+             * @default false
+             */
+            allow_web: boolean;
+            /**
+             * Allow Ai
+             * @default true
+             */
+            allow_ai: boolean;
+            /** Views */
+            views?: string[] | null;
+        };
+        /** ViewsBatchIn */
+        ViewsBatchIn: {
+            /**
+             * Product Ids
+             * @default []
+             */
+            product_ids: string[];
+            /**
+             * Q
+             * @default
+             */
+            q: string;
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /**
+             * Brand
+             * @default
+             */
+            brand: string;
+            /**
+             * Allow Web
+             * @default true
+             */
+            allow_web: boolean;
+            /**
+             * Allow Ai
+             * @default true
+             */
+            allow_ai: boolean;
+            /** Views */
+            views?: string[] | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+        };
+        /** VisionAskRequest */
+        VisionAskRequest: {
+            /** Image */
+            image: string;
+            /**
+             * Question
+             * @default 详细描述这张图片
+             */
+            question: string;
+        };
         /** VoiceoverIn */
         VoiceoverIn: {
             /**
@@ -12672,16 +15443,68 @@ export interface components {
             product_desc: string;
             /**
              * Duration S
-             * @description 目标时长（秒）
-             * @default 30
+             * @description 目标时长（秒）；不传 → 按平台缺省时长（§11-72：抖音30/小红书45/B站120/公众号60，GET /copywriting/platforms 查字典）
              */
-            duration_s: number;
+            duration_s?: number | null;
             /**
              * Hint
              * @description 补充要求（可选）
              * @default
              */
             hint: string;
+            /**
+             * Skill Id
+             * @description 创作方法技能 id（GET /skills 查列表，可选）——有则把技能 instruction 织入提示词作参考方向（2026-10-03）
+             * @default
+             */
+            skill_id: string;
+            /**
+             * Platform
+             * @description 目标平台（可选，缺省抖音；小红书/公众号，GET /copywriting/platforms 查字典）——平台口播风格指引织入提示词
+             * @default
+             */
+            platform: string;
+            /**
+             * Formula
+             * @description 文案写法（可选，缺省空=自动选择；痛点式/开箱实测式/测评对比式/反常识式/价格冲击式/成分背书式/清单盘点式/用户见证式/干货教程式/剧情植入式，GET /copywriting/formulas 查字典）——写法骨架织入提示词
+             * @default
+             */
+            formula: string;
+            /**
+             * Script Id
+             * @description 仿视频脚本 id（可选，§11-65：video_replace 模式时自动挂 video-copy-imitation skill，剥离老卖点平移新卖点）
+             * @default
+             */
+            script_id: string;
+        };
+        /** WebSearchBody */
+        WebSearchBody: {
+            /** Query */
+            query: string;
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number | null;
+            /**
+             * Fetch Top
+             * @default 2
+             */
+            fetch_top: number | null;
+        };
+        /** WebSearchRequest */
+        WebSearchRequest: {
+            /**
+             * Query
+             * @description 搜索词
+             */
+            query: string;
+            /**
+             * Count
+             * @description 结果条数 ≤10
+             * @default 5
+             */
+            count: number;
         };
         /** WholeDim */
         WholeDim: {
@@ -12752,7 +15575,7 @@ export interface components {
              */
             model: string;
             /** Messages */
-            messages: components["schemas"]["utils__llm_proxy__ChatMessage"][];
+            messages: components["schemas"]["ChatMessage"][];
             /**
              * Max Tokens
              * @default 4096
@@ -12851,40 +15674,6 @@ export interface components {
              * @default
              */
             task_id: string;
-        };
-        /** ChatMessage */
-        api__openai_compat__ChatMessage: {
-            /** Role */
-            role: string;
-            /** Content */
-            content?: string | {
-                [key: string]: unknown;
-            }[] | null;
-        };
-        /** ChatRequest */
-        api__openai_compat__ChatRequest: {
-            /**
-             * Model
-             * @default qwen3-vl:8b
-             */
-            model: string;
-            /** Messages */
-            messages: components["schemas"]["api__openai_compat__ChatMessage"][];
-            /**
-             * Max Tokens
-             * @default 2048
-             */
-            max_tokens: number | null;
-            /**
-             * Temperature
-             * @default 0.7
-             */
-            temperature: number | null;
-            /**
-             * Stream
-             * @default false
-             */
-            stream: boolean;
         };
         /** RunRequest */
         api__runninghub__RunRequest: {
@@ -13028,21 +15817,6 @@ export interface components {
             ext_params?: {
                 [key: string]: unknown;
             };
-        };
-        /** ChatMessage */
-        utils__llm_proxy__ChatMessage: {
-            /** Role */
-            role: string;
-            /** Content */
-            content?: string | {
-                [key: string]: unknown;
-            }[] | null;
-            /** Tool Call Id */
-            tool_call_id?: string | null;
-            /** Tool Calls */
-            tool_calls?: {
-                [key: string]: unknown;
-            }[] | null;
         };
     };
     responses: never;
@@ -13358,6 +16132,445 @@ export interface operations {
             };
         };
     };
+    ollama_ping_ollama_ping_get: {
+        parameters: {
+            query?: {
+                base_url?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_strata_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    start_strata_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrataStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_strata_stop_post: {
+        parameters: {
+            query?: {
+                timeout_s?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_profile_strata_profile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrataProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_strata_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    strata_get_config_strata_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    strata_set_config_strata_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StrataConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    strata_ping_strata_ping_get: {
+        parameters: {
+            query?: {
+                base_url?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    arbiter_status_arbiter_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    node_status_inference_node_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    node_config_inference_node_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    node_config_save_inference_node_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    node_ping_inference_node_ping_get: {
+        parameters: {
+            query: {
+                base_url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    node_model_action_inference_node_model__model_id___action__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    node_action_inference_node__action__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_clip_health_get: {
         parameters: {
             query?: never;
@@ -13519,6 +16732,41 @@ export interface operations {
             };
         };
     };
+    orchestrate_api_api_orchestrate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_wemm_health_get: {
         parameters: {
             query?: never;
@@ -13573,6 +16821,46 @@ export interface operations {
         };
     };
     models_status_models_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    model_route_table_models_route_table_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    router_metrics_models_metrics_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -13771,7 +17059,77 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["api__openai_compat__ChatRequest"];
+                "application/json": components["schemas"]["api__llm__ChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    responses_api_v1_responses_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    images_generations_v1_images_generations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
             };
         };
         responses: {
@@ -13797,43 +17155,6 @@ export interface operations {
     };
     transcriptions_v1_audio_transcriptions_post: {
         parameters: {
-            query?: {
-                model?: string;
-                language?: string;
-                response_format?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    embeddings_v1_embeddings_post: {
-        parameters: {
             query?: never;
             header?: never;
             path?: never;
@@ -13841,7 +17162,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EmbeddingRequest"];
+                "multipart/form-data": components["schemas"]["Body_transcriptions_v1_audio_transcriptions_post"];
             };
         };
         responses: {
@@ -14107,9 +17428,11 @@ export interface operations {
                 background_type?: string;
                 use_case?: string;
                 source?: string;
+                visual_type?: string;
                 cursor?: string;
                 search_mode?: string;
                 dup?: boolean;
+                purpose?: string;
             };
             header?: never;
             path?: never;
@@ -14151,6 +17474,37 @@ export interface operations {
                 };
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_visual_types_material_visual_types_get: {
+        parameters: {
+            query?: {
+                media_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -14397,6 +17751,41 @@ export interface operations {
             };
         };
     };
+    material_logs_delete_material_logs_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_score_material_score_get: {
         parameters: {
             query: {
@@ -14493,6 +17882,41 @@ export interface operations {
         };
     };
     ab_label_material_ab_label_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    material_usage_report_material_usage_report_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14683,6 +18107,41 @@ export interface operations {
             };
         };
     };
+    rebuild_thumbnails_material_rebuild_thumbnails_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mark_origin_material_mark_origin_post: {
         parameters: {
             query?: never;
@@ -14695,6 +18154,253 @@ export interface operations {
                 "application/json": {
                     [key: string]: unknown;
                 };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shots_status_material_shots_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    index_shots_material_index_shots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexShotsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shot_thumb_material_shot_thumb__shot_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shot_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_shots_material_search_shots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchShotsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_shots_batch_material_search_shots_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchSearchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    material_slice_material_slice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SliceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    material_slice_file_material_slice_file__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    material_slice_task_material_slice_task_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SliceTaskBody"];
             };
         };
         responses: {
@@ -15582,6 +19288,71 @@ export interface operations {
             };
         };
     };
+    web_search_get_search_web_get: {
+        parameters: {
+            query: {
+                query: string;
+                count?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    web_search_post_search_web_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     web_download_platforms_material_web_download_platforms_get: {
         parameters: {
             query?: never;
@@ -16359,6 +20130,37 @@ export interface operations {
             };
         };
     };
+    dh_result_workflows_dh_result__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_nodes_workflow_nodes_get: {
         parameters: {
             query?: {
@@ -16664,6 +20466,105 @@ export interface operations {
             };
         };
     };
+    aroll_segment_submit_digital_human_aroll_segment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_aroll_segment_submit_digital_human_aroll_segment_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    aroll_rhythm_preview_digital_human_aroll_rhythm_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_aroll_rhythm_preview_digital_human_aroll_rhythm_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    aroll_upload_generate_digital_human_aroll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_aroll_upload_generate_digital_human_aroll_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_batch_digital_human_batch_post: {
         parameters: {
             query?: never;
@@ -16928,6 +20829,37 @@ export interface operations {
             };
         };
     };
+    unified_task_events_tasks_unified__task_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tasks_tasks_get: {
         parameters: {
             query?: {
@@ -17054,6 +20986,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    store_health_tasks_store_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -17261,6 +21213,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfyui_ping_comfyui_ping_get: {
+        parameters: {
+            query?: {
+                host?: string;
+                port?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -17756,6 +21740,283 @@ export interface operations {
             };
         };
     };
+    comfygen_get_config_comfygen_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfygen_set_config_comfygen_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComfygenConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comfygen_ping_comfygen_ping_get: {
+        parameters: {
+            query: {
+                base_url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comfygen_health_comfygen_health_get: {
+        parameters: {
+            query?: {
+                base_url?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comfygen_restart_comfygen_restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfygen_busy_comfygen_busy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfygen_stop_comfygen_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfygen_start_comfygen_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    comfygen_gen_tasks_comfygen_gen_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comfygen_jobs_comfygen_jobs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comfygen_enums_comfygen_enums_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     remove_subtitle_vsr_remove_post: {
         parameters: {
             query?: never;
@@ -17937,6 +22198,39 @@ export interface operations {
             };
         };
     };
+    text_remove_image_text_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_text_remove_image_text_remove_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     split_video_montage_split_post: {
         parameters: {
             query?: never;
@@ -18073,6 +22367,37 @@ export interface operations {
             path: {
                 task_id: string;
                 filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_analysis_pickup_montage_split_analysis__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
             };
             cookie?: never;
         };
@@ -18837,6 +23162,70 @@ export interface operations {
             };
         };
     };
+    vision_ask_llm_vision_ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisionAskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    serve_llm_image_llm_images__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_completions_llm_chat_completions_post: {
         parameters: {
             query?: never;
@@ -18907,11 +23296,116 @@ export interface operations {
                 client_ip?: string;
                 provider?: string;
                 model_id?: string;
+                key_id?: string;
                 hours?: number;
                 limit?: number;
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_key_issue_llm_keys_issue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyIssueRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_access_info_llm_access_info_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    llm_key_list_llm_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    llm_key_revoke_llm_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -19149,6 +23643,37 @@ export interface operations {
         };
     };
     delete_task_scheduled_tasks__task_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_task_scheduled_tasks__task_id__cancel_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -19565,6 +24090,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audio_library_semantic_search_audio_library_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                category?: string;
+                kind?: string;
+                scene?: string;
+                theme?: string;
+                emotion?: string;
+                style?: string;
+                bpm_min?: number | null;
+                bpm_max?: number | null;
+                duration_min?: number | null;
+                duration_max?: number | null;
+                copyright?: string;
+                source?: string;
+                vocals?: string;
+                instrument?: string;
+                rhythm?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audio_library_tag_options_audio_library_tag_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -20071,6 +24663,41 @@ export interface operations {
             };
         };
     };
+    voice_split_by_shots_audio_voice_split_by_shots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_init_api_product_library_init_post: {
         parameters: {
             query?: never;
@@ -20102,6 +24729,8 @@ export interface operations {
                 brand?: string;
                 page?: number;
                 page_size?: number;
+                /** @description 只看有库存（ERP 可用库存>0，缺省开启）；false=全量含零库存档案货品 */
+                in_stock?: boolean;
             };
             header?: never;
             path?: never;
@@ -20115,7 +24744,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductListOut"];
                 };
             };
             /** @description Validation Error */
@@ -20148,7 +24777,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductWriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -20173,6 +24802,8 @@ export interface operations {
                 brand?: string;
                 page?: number;
                 page_size?: number;
+                /** @description 只看有库存（ERP 可用库存>0，缺省开启）；false=全量含零库存档案货品 */
+                in_stock?: boolean;
             };
             header?: never;
             path?: never;
@@ -20186,7 +24817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductListOut"];
                 };
             };
             /** @description Validation Error */
@@ -20219,7 +24850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductWriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -20250,7 +24881,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -20285,7 +24916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductWriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -20347,7 +24978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -20382,7 +25013,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductWriteOut"];
                 };
             };
             /** @description Validation Error */
@@ -20402,6 +25033,208 @@ export interface operations {
             header?: never;
             path: {
                 item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assemble_product_views_api_product_library_items__item_id__views_assemble_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ViewsAssembleIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assemble_batch_views_api_product_library_items_views_assemble_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ViewsBatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backfill_view_angles_api_api_product_library_views_backfill_angles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillAnglesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_product_views_api_product_library_items__item_id__views_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_product_view_api_product_library_items__item_id__views__view__upload_post: {
+        parameters: {
+            query?: {
+                auto_assemble?: boolean;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+                view: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_product_view_api_product_library_items__item_id__views__view__upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_product_view_api_product_library_items__item_id__views__view__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+                view: string;
             };
             cookie?: never;
         };
@@ -20470,6 +25303,59 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpsertBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_template_api_product_library_import_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    import_products_api_product_library_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_products_api_product_library_import_post"];
             };
         };
         responses: {
@@ -20679,7 +25565,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductSearchOut"];
                 };
             };
             /** @description Validation Error */
@@ -20711,7 +25597,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ProductSearchOut"];
                 };
             };
             /** @description Validation Error */
@@ -20973,6 +25859,112 @@ export interface operations {
             };
         };
     };
+    mine_stop_api_product_library_mine_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    mine_stop_api_product_library_clients__machine_id__mine_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    features_normalize_api_product_library_features_normalize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FeatureNormalizeRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    features_normalize_api_product_library_clients__machine_id__features_normalize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FeatureNormalizeRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mine_status_api_product_library_mine_status_get: {
         parameters: {
             query?: never;
@@ -21179,6 +26171,129 @@ export interface operations {
             };
         };
     };
+    generate_item_keywords_api_product_library_items__item_id__keywords_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordGenBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_item_keywords_api_product_library_clients__machine_id__items__item_id__keywords_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordGenBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keywords_generate_batch_api_product_library_keywords_generate_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeywordGenBatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keywords_generate_batch_status_api_product_library_keywords_generate_batch_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     generate_product_image_generate_post: {
         parameters: {
             query?: never;
@@ -21335,6 +26450,231 @@ export interface operations {
                 task_id: string;
                 filename: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_video_replace_analyze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_analyze_video_replace_analyze_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_task_video_replace_tasks__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_plan_video_replace_tasks__task_id__plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_plan_video_replace_tasks__task_id__plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_video_replace_tasks__task_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assemble_video_replace_tasks__task_id__assemble_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tasks_video_replace_tasks_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -23069,6 +28409,160 @@ export interface operations {
             };
         };
     };
+    generate_normalize_rules_voice_samples__sid__generate_normalize_rules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_global_rules_voice_normalize_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    create_global_rule_voice_normalize_rules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_global_rule_voice_normalize_rules__rid__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_global_rule_voice_normalize_rules__rid__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     check_existing_three_view_check_get: {
         parameters: {
             query: {
@@ -23516,27 +29010,7 @@ export interface operations {
             };
         };
     };
-    get_common_keywords_text_templates_keywords_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    save_common_keywords_text_templates_keywords_post: {
+    web_search_web_search_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -23545,7 +29019,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["KeywordsBody"];
+                "application/json": components["schemas"]["WebSearchBody"];
             };
         };
         responses: {
@@ -23565,6 +29039,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_builtin_keywords_text_templates_keywords_builtin_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -23798,39 +29292,6 @@ export interface operations {
             };
         };
     };
-    match_keywords_preview_text_templates_match_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MatchIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     render_preview_text_templates_render_preview_post: {
         parameters: {
             query?: {
@@ -23864,6 +29325,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    text_v2_pack_jianying_presets_text_v2_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -24001,6 +29482,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    platforms_copywriting_platforms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    formulas_copywriting_formulas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
@@ -24168,11 +29689,48 @@ export interface operations {
             };
         };
     };
+    update_fx_tiles_api_storyboard_scripts__script_id__fx_tiles_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FxTilesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_scripts_api_storyboard_scripts_get: {
         parameters: {
             query?: {
                 /** @description 按选题筛选 */
                 topic?: string;
+                /** @description 按仿拍原视频素材反查（2026-10-02 绑定） */
+                source_material_id?: number;
                 page?: number;
                 page_size?: number;
             };
@@ -24217,6 +29775,37 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quality_overview_api_storyboard_scripts_quality_overview_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24332,16 +29921,19 @@ export interface operations {
             };
         };
     };
-    image_prompt_prompt_image_post: {
+    put_shot_frames_api_storyboard_scripts__script_id__shots__name__frames_put: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                script_id: string;
+                name: string;
+            };
             cookie?: never;
         };
         requestBody?: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_image_prompt_prompt_image_post"];
+                "multipart/form-data": components["schemas"]["Body_put_shot_frames_api_storyboard_scripts__script_id__shots__name__frames_put"];
             };
         };
         responses: {
@@ -24365,7 +29957,860 @@ export interface operations {
             };
         };
     };
-    video_prompt_prompt_video_post: {
+    confirm_storyboard_draft_api_storyboard_scripts__script_id__draft_confirm_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    distribute_voiceover_to_shots_api_storyboard_scripts__script_id__distribute_voiceover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rewrite_script_visuals_api_storyboard_scripts__script_id__rewrite_visuals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regen_detailed_prompts_api_storyboard_scripts__script_id__detailed_prompts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adopt_copy_api_storyboard_scripts__script_id__adopt_copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_storyboard_pack_api_storyboard_scripts__script_id__storyboard_pack_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_storyboard_grid_api_storyboard_scripts__script_id__storyboard_grid_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_six_view_file_api_storyboard_scripts__script_id__six_view_file__view__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+                view: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_shot_frame_api_storyboard_scripts__script_id__shots__name__frames__which__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+                name: string;
+                which: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refine_shot_spec_api_storyboard_scripts__script_id__shots__name__refine_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    product_upload_api_storyboard_scripts_product_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_product_upload_api_storyboard_scripts_product_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extend_video_api_storyboard_scripts_extend_video_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    imitate_upload_api_storyboard_scripts_imitate_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_imitate_upload_api_storyboard_scripts_imitate_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    imitate_import_api_storyboard_scripts_imitate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bind_sfx_api_storyboard_scripts__script_id__bind_sfx_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_six_view_api_storyboard_scripts__script_id__six_view_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SixViewIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_six_view_api_storyboard_scripts__script_id__six_view__view__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+                view: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_aroll_file_api_storyboard_scripts__script_id__aroll_file__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                script_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    six_view_result_api_storyboard_scripts_six_view_result__task_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_type_endpoint_api_storyboard_suggest_type_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestTypeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_storyboard_api_storyboard_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_image_generate_image_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_video_generate_video_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_i2i_generate_i2i_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_cover_generate_cover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    image_prompt_prompt_image_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -24374,7 +30819,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_video_prompt_prompt_video_post"];
+                "multipart/form-data": components["schemas"]["Body_image_prompt_prompt_image_post"];
             };
         };
         responses: {
@@ -27653,12 +34098,13 @@ export interface operations {
             };
         };
     };
-    agent_task_list_agent_tasks_get: {
+    list_memory_agent_memory_get: {
         parameters: {
             query?: {
-                status?: string;
-                parent_task_id?: string;
-                root_only?: boolean;
+                scope?: string;
+                kind?: string;
+                session_id?: string;
+                user_key?: string;
                 limit?: number;
             };
             header?: never;
@@ -27687,7 +34133,7 @@ export interface operations {
             };
         };
     };
-    agent_task_create_agent_tasks_post: {
+    put_memory_agent_memory_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -27722,12 +34168,14 @@ export interface operations {
             };
         };
     };
-    agent_task_detail_agent_tasks__task_id__get: {
+    delete_memory_agent_memory__memory_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                user_key?: string;
+            };
             header?: never;
             path: {
-                task_id: string;
+                memory_id: string;
             };
             cookie?: never;
         };
@@ -27753,296 +34201,7 @@ export interface operations {
             };
         };
     };
-    agent_task_update_agent_tasks__task_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_cancel_agent_tasks__task_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_confirm_agent_tasks__task_id__confirm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_approve_agent_tasks__task_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_pause_agent_tasks__task_id__pause_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_resume_agent_tasks__task_id__resume_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_task_retry_agent_tasks__task_id__retry_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    artifact_register_agent_artifacts_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    task_artifacts_agent_tasks__task_id__artifacts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_chat_agent_chat_post: {
+    mcp_get_mcp_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -28062,38 +34221,7 @@ export interface operations {
             };
         };
     };
-    agent_list_agent_agents_get: {
-        parameters: {
-            query?: {
-                all?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_delegate_endpoint_agent_delegate_post: {
+    mcp_post_mcp_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -28113,12 +34241,9 @@ export interface operations {
             };
         };
     };
-    agent_sessions_agent_sessions_get: {
+    mcp_discovery__well_known_mcp_json_get: {
         parameters: {
-            query?: {
-                machine_id?: string;
-                limit?: number;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -28132,152 +34257,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_session_delete_agent_sessions__session_id__delete: {
-        parameters: {
-            query?: {
-                machine_id?: string;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_attachments_agent_sessions__session_id__attachments_get: {
-        parameters: {
-            query?: {
-                machine_id?: string;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_attachments_add_agent_sessions__session_id__attachments_post: {
-        parameters: {
-            query?: {
-                machine_id?: string;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_session_attachments_add_agent_sessions__session_id__attachments_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    session_attachments_remove_agent_sessions__session_id__attachments__key__delete: {
-        parameters: {
-            query?: {
-                machine_id?: string;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -28368,152 +34347,12 @@ export interface operations {
             };
         };
     };
-    clone_analyze_viral_clone_analyze_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_run_viral_clone_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_plan_viral_clone_plan_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_confirm_viral_clone_confirm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_get_script_viral_clone_scripts__script_id__get: {
+    skill_download_skills__skill_id__download_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                script_id: string;
+                skill_id: string;
             };
             cookie?: never;
         };
@@ -28535,511 +34374,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_flow_viral_clone_flow_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_generate_viral_clone_generate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_montage_viral_clone_montage_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_review_viral_clone_review_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_pipeline_viral_clone_pipeline_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    im_config_im_config_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    im_config_save_im_config_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    im_platforms_im_platforms_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    im_webhook_im__platform__webhook_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                platform: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    im_message_im__platform__message_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                platform: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ImMessageIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    im_poll_once_im_poll__platform__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                platform: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    weixin_login_qr_im_weixin_login_qr_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    weixin_login_qr_png_im_weixin_login_qr_png_get: {
-        parameters: {
-            query?: {
-                qrcode?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    weixin_login_status_im_weixin_login_status_get: {
-        parameters: {
-            query: {
-                qrcode: string;
-                owner_machine_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    weixin_account_bind_im_weixin_account_bind_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    im_gateway_status_im_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    im_gateway_restart_im_restart_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };
@@ -29244,6 +34578,61 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_paths_system_storage_paths_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    put_paths_system_storage_paths_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -29660,7 +35049,9 @@ export interface operations {
     };
     system_restart_system_restart_post: {
         parameters: {
-            query?: never;
+            query?: {
+                force?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29674,6 +35065,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
