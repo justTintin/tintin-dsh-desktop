@@ -60,9 +60,10 @@ function useHostAgents(): HostAgent[] | null {
   return agents;
 }
 
-/** The person's own agents (the app's AGENTS), in the roster's order. */
-const OWN: readonly HostAgentId[] = ['codex', 'claude', 'copilot', 'cursor', 'opencode', 'codebuddy', 'qwen', 'kimi', 'minimax', 'deepseek', 'antigravity'];
-const MORE_ORDER: Partial<Record<HostAgentId, number>> = { antigravity: 0, deepseek: 1 };
+/** The person's own agents (the app's AGENTS), in the roster's order. TinTin 自有名册行 tintin-agent
+ *  一并计入(2026-12-04 用户裁决: 默认=TinTin智能体)——不进来会被整行丢弃, 设置页只剩 DeepSeek Harness。 */
+const OWN: readonly HostAgentId[] = ['tintin-agent', 'codex', 'claude', 'copilot', 'cursor', 'opencode', 'codebuddy', 'qwen', 'kimi', 'minimax', 'deepseek', 'antigravity'];
+const MORE_ORDER: Partial<Record<HostAgentId, number>> = { 'tintin-agent': 0, antigravity: 1, deepseek: 2 };
 /** whose maker's mark is its company's */
 function AgentMark({ id }: { id: HostAgentId }) {
   return id === 'byok' ? <KeyRound size={16} /> : <ProviderMark id={agentMark(id)} size={17} />;

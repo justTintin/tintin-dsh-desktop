@@ -603,10 +603,12 @@ export function installTinTinMainHook(): void {
   // Settings → Agents(阶段 2; 2026-10-30 新增「TinTin智能体」行并置首)。
   // 2026-11-01 用户裁决: TinTin智能体=服务端编排智能体观察期, 行禁用不可选; 默认改回 deepseek 置首。
   // 2026-11-23 用户裁决: TinTin智能体可选(观察期结束, disabled 摘除) —— deepseek=客户端模型链路, tintin-agent=服务端模型链路(详见 docs/tintin-openfilm-port.md §16.43)。
-  let filmAgentsShown = true
+  // 2026-12-04 用户裁决: 默认=TinTin智能体(连接 TinTin 服务器的服务端链路置首=聊天名册首行即默认);
+  // DeepSeek Harness 保留可显示可连接, 置后。shown 按行记忆(单一全局开关会「关默认行连带藏其余行」)。
+  const filmAgentsShown = new Map<string, boolean>()
   const filmAgentRows = (): Array<Record<string, unknown>> => [
-    { id: 'deepseek', name: 'DeepSeek Harness', shown: filmAgentsShown, status: dshBinExists() ? 'ready' : 'missing', install: 'https://github.com/deepseek-ai/deepseek-harness' },
-    { id: 'tintin-agent', name: 'TinTin智能体', shown: filmAgentsShown, status: dshBinExists() ? 'ready' : 'missing', install: null },
+    { id: 'tintin-agent', name: 'TinTin智能体', shown: filmAgentsShown.get('tintin-agent') ?? true, status: dshBinExists() ? 'ready' : 'missing', install: null },
+    { id: 'deepseek', name: 'DeepSeek Harness', shown: filmAgentsShown.get('deepseek') ?? true, status: dshBinExists() ? 'ready' : 'missing', install: 'https://github.com/deepseek-ai/deepseek-harness' },
   ]
   const notifyFilmAgents = (): void => {
     try { studioView?.webContents.send(OPENFILM_AGENT_CHANGED, filmAgentRows()) } catch { /* 视图未开 */ }
@@ -619,7 +621,8 @@ export function installTinTinMainHook(): void {
   })
   ipcMain.handle(OPENFILM_AGENT_DISCONNECT, () => { notifyFilmAgents(); return { ok: true } })
   ipcMain.handle(OPENFILM_AGENT_SET_SHOWN, (_event, payload: unknown) => {
-    filmAgentsShown = (payload as { shown?: unknown } | null)?.shown !== false
+    const body = (payload as { id?: unknown; shown?: unknown } | null) ?? {}
+    if (typeof body.id === 'string' && body.id) filmAgentsShown.set(body.id, body.shown !== false)
     notifyFilmAgents()
     return { ok: true }
   })

@@ -44,7 +44,8 @@ export const MARKS: Record<string, { viewBox: string; d: string; parts?: { d: st
 };
 
 /** An agent drawn with its maker's mark (Settings → Agents). The own key has a key, not a mark. */
-export const AGENT_MARK: Readonly<Record<string, string>> = { codex: 'openai' };
+/* TinTin智能体跟 openfilm 同标(聊天弹层 ModelPopover 的 ChatAgentIcon 同款口径; 2026-12-04 用户裁决)。 */
+export const AGENT_MARK: Readonly<Record<string, string>> = { codex: 'openai', 'tintin-agent': 'openfilm' };
 
 /** The mark an agent is drawn with: its own, or its maker's. */
 export const agentMark = (id: string): string => AGENT_MARK[id] ?? id;
