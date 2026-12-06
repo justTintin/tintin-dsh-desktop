@@ -720,3 +720,20 @@ export function voiceGapsAroundAroll(
   if (total - cursor > 10_000) gaps.push({ startUs: cursor, durUs: total - cursor, srcStartUs: cursor })
   return gaps
 }
+
+/** BGM 自动匹配查询（2026-12-06 用户裁决「选择背景音乐时自动匹配、默认选中相应音乐」）：
+ *  从激活分镜逐镜收集查询文本——旁白/台词优先（情绪与节奏的直接载体），无旁白镜取
+ *  画面描述兜底；镜序拼接、折叠空白、截断 120 字（音频语义检索的实效长度）。
+ *  无任何文案线索返回空串（调用方回退既有默认列表行为）。 */
+export function bgmAutoQueryOf(
+  shots: ReadonlyArray<{ audio?: unknown; visual?: unknown } | null | undefined> | null | undefined,
+): string {
+  const lines: string[] = []
+  for (const s of shots || []) {
+    if (!s) continue
+    const audio = String(s.audio ?? '').trim()
+    const visual = String(s.visual ?? '').trim()
+    lines.push(audio || visual)
+  }
+  return lines.filter(Boolean).join('；').replace(/\s+/gu, ' ').slice(0, 120).trim()
+}

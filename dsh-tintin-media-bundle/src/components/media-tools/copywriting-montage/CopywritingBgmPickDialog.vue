@@ -11,10 +11,11 @@ import TButton from '@/components/common/TButton.vue'
 import TSelect from '@/components/common/TSelect.vue'
 import { useAudioGen } from '@/composables/useAudioGen'
 import { copywritingMontageShellKey } from './copywritingMontageUiContext'
+import { bgmAutoQueryOf } from '@/composables/copywritingMontageLogic'
 import { pathBasename } from '@/composables/copywritingMontageLogic'
 
 const shell = inject(copywritingMontageShellKey)!
-const { setRowBgm, bgmPath, bgmName, downloadLibraryBgm, applyLibraryBgm } = shell.s
+const { setRowBgm, bgmPath, bgmName, downloadLibraryBgm, applyLibraryBgm, activeStoryboard } = shell.s
 
 /** 本地路径 → 可播放 URL：统一走 utils/fileUrl 的 toFileUrl（polyfill 环境
  *  经宿主 /tintin/media 流式供给，不再 file:/// 直出——2026-09-24 修复） */
@@ -69,12 +70,16 @@ function openBgmPickDlg(target = ''): void {
   // 仅在打开弹窗时置分类并刷新，不影响音频生成页自身默认「全部」）；
   // 2026-09-24：打开时顺带刷新分类字典（/audio/categories，随库增长变化）
   void refreshKindOptions()
-  if (listKind.value !== 'music') {
-    listKind.value = 'music'
-    doSearch()
-  } else if (!listRows.value.length && !listLoading.value) {
-    doSearch()
-  }
+  // 2026-12-06 用户裁决「选择背景音乐时自动匹配、默认选中相应音乐」：打开弹窗即以
+  // 激活分镜文案派生语义查询（旁白优先/画面兜底，截 120 字）搜索，并把第一条默认
+  // 预选——用户可试听/改选后「确定」；无文案线索（仿视频等场景）回退既有默认列表。
+  const autoQuery = bgmAutoQueryOf(activeStoryboard.value?.shots ?? [])
+  if (autoQuery) listQuery.value = autoQuery
+  if (listKind.value !== 'music') listKind.value = 'music'
+  void (async () => {
+    await doSearch()
+    if (!bgmPickDlg.value.pickedMid) bgmPickDlg.value.pickedMid = listRows.value[0]?.mid ?? ''
+  })()
   void loadBgmTags()
 }
 function confirmBgmPick(): void {
