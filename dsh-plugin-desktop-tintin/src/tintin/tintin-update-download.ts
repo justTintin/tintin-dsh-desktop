@@ -1,4 +1,4 @@
-/** Headless, confirmation-gated downloads for TinTin GitHub-release installers. */
+/** Headless, confirmation-gated downloads for TinTin Gitea-release installers (历史 GitHub 链接仍兼容). */
 
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { lstat, open, rename, unlink } from 'node:fs/promises'
@@ -18,7 +18,7 @@ export type TintinDownloadErrorCode = UpdateDownloadError['code']
 export interface TintinDownloadOptions {
   /** Download platform; only Windows installers are published today. */
   readonly platform: 'win32'
-  /** Absolute installer URL resolved from the GitHub release. */
+  /** Absolute installer URL resolved from the Gitea release. */
   readonly url: string
   /** Absolute installer path selected by the user. */
   readonly destinationPath: string
@@ -48,7 +48,7 @@ const PE_OFFSET_POSITION = 0x3c
 const PE_MAGIC = Buffer.from([0x50, 0x45, 0x00, 0x00])
 
 /**
- * Resolve the installer of one exact TinTin version from GitHub Releases.
+ * Resolve the installer of one exact TinTin version from Gitea Releases.
  * @param version - release version to resolve (the tag without its leading `v`).
  * @param request - fetch-compatible request adapter.
  * @param signal - caller-owned cancellation signal.
@@ -82,7 +82,7 @@ export async function downloadTintinUpdateArtifact(options: TintinDownloadOption
     throw new UpdateDownloadError('invalid-options', `Unsupported tintin update download platform: ${String(options.platform)}`)
   }
   if (options.url.length === 0 || !isTintinDownloadUrl(options.url)) {
-    throw new UpdateDownloadError('invalid-options', 'The tintin update asset URL is not an HTTPS GitHub release link.')
+    throw new UpdateDownloadError('invalid-options', 'The tintin update asset URL is not an HTTPS release asset link (Gitea/GitHub).')
   }
   const destinationPath = validatedArtifactPath(options.destinationPath)
   const expectedSha256 = normalizedExpectedDigest(options.expectedSha256)
@@ -347,7 +347,7 @@ async function unlinkIfPresent(filename: string): Promise<void> {
   }
 }
 
-/** Require a usable HTTPS GitHub asset URL before any byte is requested. */
+/** Require a usable HTTPS release-asset URL (内网自建 Gitea 公网域名或历史 GitHub 域) before any byte is requested. */
 function isTintinDownloadUrl(value: string): boolean {
   let parsed: URL
   try {
@@ -358,6 +358,7 @@ function isTintinDownloadUrl(value: string): boolean {
   return parsed.protocol === 'https:'
     && !parsed.username
     && !parsed.password
-    && (parsed.hostname.toLowerCase() === 'github.com'
+    && (parsed.hostname.toLowerCase() === 'tintin-gitea.tocmcc.cn'
+      || parsed.hostname.toLowerCase() === 'github.com'
       || parsed.hostname.toLowerCase().endsWith('.githubusercontent.com'))
 }

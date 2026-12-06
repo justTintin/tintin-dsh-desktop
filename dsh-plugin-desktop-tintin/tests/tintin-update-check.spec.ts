@@ -6,8 +6,10 @@ import {
   parseTintinReleaseVersion,
   resolveTintinInstallerRelease,
   selectTintinInstallerRelease,
+  TINTIN_GITEA_BASE,
   TINTIN_RELEASES_ATOM_ENDPOINT,
   TINTIN_RELEASES_ENDPOINT,
+  TINTIN_RELEASES_REPO,
 } from '../src/tintin/tintin-update-check.ts'
 import type { UpdateRequest } from '../src/update-checker.ts'
 
@@ -15,7 +17,7 @@ const INSTALLER_DIGEST = 'a'.repeat(64)
 const SIDECAR_DIGEST = 'b'.repeat(64)
 
 function assetUrl(tag: string, name: string): string {
-  return `https://github.com/justTintin/tintin-dsh-desktop/releases/download/${tag}/${name}`
+  return `${TINTIN_GITEA_BASE}/${TINTIN_RELEASES_REPO}/releases/download/${tag}/${name}`
 }
 
 function installerAsset(tag: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -60,10 +62,11 @@ function listingRequest(
 }
 
 function atomFeed(...tags: readonly string[]): string {
+  // Gitea 的条目 id 形状: <id>67: <base>/<repo>/releases/tag/v0.0.0-smoke</id>
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<feed xmlns="http://www.w3.org/2005/Atom">',
-    ...tags.map(tag => `<entry><id>tag:github.com,2008:Repository/1395953060/${tag}</id></entry>`),
+    ...tags.map((tag, index) => `<entry><id>${String(index + 1)}: ${TINTIN_GITEA_BASE}/${TINTIN_RELEASES_REPO}/releases/tag/${tag}</id></entry>`),
     '</feed>',
   ].join('\n')
 }
@@ -159,7 +162,7 @@ describe('release selection', () => {
     expect(withSidecar?.digestSidecar?.name).toBe(sidecarName)
   })
 
-  it('ignores assets outside the GitHub release hosts and malformed entries', () => {
+  it('ignores assets outside the release asset hosts and malformed entries', () => {
     const release = selectTintinInstallerRelease([
       releaseEntry('v0.2.2-rc.1-20261112-2217', {
         assets: [
@@ -223,7 +226,7 @@ describe('atom rate-limit fallback', () => {
   })
 
   it('resolves a download asset from the tag and the artifact-name contract', async () => {
-    const sidecarUrl = 'https://github.com/justTintin/tintin-dsh-desktop/releases/download/v0.2.2-rc.1-20261112-2217/TinTin-0.2.2-rc.1-20261112-2217-x64-Setup.exe.sha256'
+    const sidecarUrl = assetUrl('v0.2.2-rc.1-20261112-2217', 'TinTin-0.2.2-rc.1-20261112-2217-x64-Setup.exe.sha256')
     const resolved = await resolveTintinInstallerRelease(
       '0.2.2-rc.1-20261112-2217',
       listingRequest([], { [sidecarUrl]: 'c'.repeat(64) }, 200, { apiStatus: 403, atomFeed: OLDER }),

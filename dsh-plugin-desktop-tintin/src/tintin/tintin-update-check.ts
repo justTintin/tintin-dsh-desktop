@@ -1,4 +1,4 @@
-/** TinTin-channel update checks against the GitHub Releases of this repository. */
+/** TinTin-channel update checks against the Gitea Releases of the build repository. */
 
 import {
   compareSemVerVersions,
@@ -10,23 +10,33 @@ import {
 import { diagnosticLog } from '../developer-logging.ts'
 
 /**
- * GitHub repository that publishes TinTin Desktop installers. The channel-only
- * override exists so a fork can point its update checks at its own releases.
+ * Gitea repository that publishes TinTin Desktop installers. 2026-12-06 用户裁决:
+ * 更新源从 GitHub 切到自建 Gitea 的公网域名(https://tintin-gitea.tocmcc.cn)——
+ * 发布侧已改落内网 Gitea(build 工程的 publish-gitea-release.mjs),GitHub 清单不再
+ * 更新;且用户机器不在内网/tailzero,必须走公网域名。The channel-only override
+ * exists so a fork can point its update checks at its own releases.
  */
-export const TINTIN_RELEASES_REPO = process.env.TINTIN_UPDATE_REPO ?? 'justTintin/tintin-dsh-desktop'
+export const TINTIN_RELEASES_REPO = process.env.TINTIN_UPDATE_REPO ?? 'gitea/tintin-dsh-build'
 
-/** Releases listing returning the newest TinTin installers, newest release first. */
-export const TINTIN_RELEASES_ENDPOINT = `https://api.github.com/repos/${TINTIN_RELEASES_REPO}/releases?per_page=20`
+/** Gitea site base; env override kept for forks/self-hosted variants. */
+export const TINTIN_GITEA_BASE = process.env.TINTIN_GITEA_BASE ?? 'https://tintin-gitea.tocmcc.cn'
 
 /**
- * GitHub Releases Atom feed (github.com main site, not the REST API). It does
- * not share the API's per-IP anonymous rate limit, so it stays reachable when
- * the API returns 403 `rate limit exceeded` — which is exactly what happens
- * behind shared proxy exit addresses (2026-11-13 实测: 应用走 PAC 代理时 API 恒 403,
- * 同一代理路径下 atom 200). The feed carries no assets, so the download path
- * reconstructs asset URLs from the release tag and the artifact-name contract.
+ * Releases listing returning the newest TinTin installers, newest release first.
+ * Gitea API v1 与 GitHub Releases 清单同构(tag_name/draft/assets[].browser_download_url/
+ * size),且匿名读没有 GitHub 的 60/h per-IP 配额。
  */
-export const TINTIN_RELEASES_ATOM_ENDPOINT = `https://github.com/${TINTIN_RELEASES_REPO}/releases.atom`
+export const TINTIN_RELEASES_ENDPOINT = `${TINTIN_GITEA_BASE}/api/v1/repos/${TINTIN_RELEASES_REPO}/releases?per_page=20`
+
+/**
+ * Gitea Releases Atom feed (实测 /releases.atom 存在): it shares no API quota, so
+ * it stays reachable when the API path fails for any transport reason. The feed
+ * carries no assets, so the download path reconstructs asset URLs from the
+ * release tag and the artifact-name contract. NOTE: Gitea 的条目 id 形如
+ * `67: <base>/<repo>/releases/tag/v0.0.0-smoke`,与 GitHub 的
+ * `tag:github.com,2008:Repository/<id>/<tag>` 不同——解析器两种形状都认。
+ */
+export const TINTIN_RELEASES_ATOM_ENDPOINT = `${TINTIN_GITEA_BASE}/${TINTIN_RELEASES_REPO}/releases.atom`
 
 /** User agent that GitHub's REST API requires on every request. */
 export const TINTIN_RELEASE_USER_AGENT = 'tintin-dsh-desktop-updates'
@@ -95,8 +105,8 @@ export type TintinReleaseSource = 'api' | 'atom'
 /** Trailing `-YYYYMMDD[-.]HHmm` stamp accepted on TinTin release tags. */
 const TINTIN_STAMP_PATTERN = /-([0-9]{8})[.\-]([0-9]{3,4})$/u
 
-/** Asset hosts that GitHub release downloads resolve against. */
-const TINTIN_ASSET_HOSTS = new Set(['github.com', 'objects.githubusercontent.com'])
+/** Asset hosts that release downloads resolve against (Gitea 公网域名;历史 GitHub 域保留兼容旧发布). */
+const TINTIN_ASSET_HOSTS = new Set(['tintin-gitea.tocmcc.cn', 'github.com', 'objects.githubusercontent.com'])
 
 /* 铁律 3:检查更新的每个失败分支必须打点(2026-11-13 实测教训——失败分支静默,
    用户弹「未能获取更新信息」时日志查无证据)。developer:false 无条件落盘。 */
@@ -148,14 +158,21 @@ export function compareTintinVersions(left: string, right: string): number | nul
  */
 export function parseTintinReleaseFeed(xml: string): string[] {
   const tags: string[] = []
-  const pattern = /<id>tag:github\.com,2008:Repository\/[0-9]+\/([^<]+)<\/id>/gu
-  for (const match of xml.matchAll(pattern)) {
-    const tag = match[1]!
-      .replace(/&amp;/gu, '&')
-      .replace(/&lt;/gu, '<')
-      .replace(/&gt;/gu, '>')
-      .replace(/&quot;/gu, '"')
-    if (parseTintinReleaseVersion(tag) !== null && !tags.includes(tag)) tags.push(tag)
+  // Gitea: <id>67: http://…/gitea/tintin-dsh-build/releases/tag/v0.0.0-smoke</id>
+  // GitHub(历史兼容): <id>tag:github.com,2008:Repository/1395953060/v0.2.2-…</id>
+  const patterns = [
+    /<id>[^<]*\/releases\/tag\/([^<]+)<\/id>/gu,
+    /<id>tag:github\.com,2008:Repository\/[0-9]+\/([^<]+)<\/id>/gu,
+  ]
+  for (const pattern of patterns) {
+    for (const match of xml.matchAll(pattern)) {
+      const tag = match[1]!
+        .replace(/&amp;/gu, '&')
+        .replace(/&lt;/gu, '<')
+        .replace(/&gt;/gu, '>')
+        .replace(/&quot;/gu, '"')
+      if (parseTintinReleaseVersion(tag) !== null && !tags.includes(tag)) tags.push(tag)
+    }
   }
   return tags
 }
@@ -164,7 +181,7 @@ export function parseTintinReleaseFeed(xml: string): string[] {
  * Select the newest release that carries a Windows installer from a parsed
  * releases listing. Drafts and releases without a parseable tag are skipped;
  * prerelease flags are not filtered, because every TinTin build ships as one.
- * @param releases - decoded GitHub releases listing response.
+ * @param releases - decoded releases listing response (Gitea API v1 同构 GitHub).
  * @returns the newest installer release, or undefined when none qualifies.
  */
 export function selectTintinInstallerRelease(releases: unknown): TintinInstallerRelease | undefined {
@@ -204,7 +221,7 @@ async function requestNewestTintinRelease(
   const init: RequestInit = {
     method: 'GET',
     headers: {
-      Accept: 'application/vnd.github+json',
+      Accept: 'application/json',
       'User-Agent': TINTIN_RELEASE_USER_AGENT,
     },
     cache: 'no-store',
@@ -335,7 +352,7 @@ export async function resolveTintinInstallerRelease(
   const init: RequestInit = {
     method: 'GET',
     headers: {
-      Accept: 'application/vnd.github+json',
+      Accept: 'application/json',
       'User-Agent': TINTIN_RELEASE_USER_AGENT,
     },
     cache: 'no-store',
@@ -414,7 +431,7 @@ function reconstructedAssetCandidates(version: string): TintinReleaseAsset[] {
   for (const name of names) {
     let url: URL
     try {
-      url = new URL(`https://github.com/${TINTIN_RELEASES_REPO}/releases/download/v${version}/${name}`)
+      url = new URL(`${TINTIN_GITEA_BASE}/${TINTIN_RELEASES_REPO}/releases/download/v${version}/${name}`)
     } catch {
       continue
     }
@@ -506,9 +523,9 @@ function selectDigestSidecar(assets: readonly unknown[], installerName: string):
 }
 
 /**
- * Require a usable HTTPS asset URL. Public releases publish
- * `github.com/...` download links that redirect to the asset store, and the
- * download path re-checks the settled URL after following those redirects.
+ * Require a usable HTTPS asset URL. Gitea serves release assets directly from
+ * the public domain (实测 browser_download_url 为同域 200 直连、无跳转);历史
+ * GitHub 链接会跳到资产域,download 侧在跟随重定向后复查落点 URL。
  */
 function isTintinAssetUrl(value: string): boolean {
   let parsed: URL
