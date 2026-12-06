@@ -1196,10 +1196,10 @@ function exportMultiToDraft({ videoPaths, videoTrackKinds = null, videoDurations
     //    口播 wav 独立成音频轨，对应素材段自动静音（与成片「配音替换原声」混音口径一致）；
     //    无口播的素材段保留原声
     const transitionSpecs = normalizeTransitions(transitions, clips.length - 1)
-    // 1126 四轨制：四条命名视频轨（A-Roll→素材→AI生成→在线搜索，同分镜瓦片序）——
+    // 1126 四轨制+1206 第五轨：五条命名视频轨（A-Roll→素材→AI生成→在线搜索→Remotion，同分镜瓦片序）——
     // 剪映同类型多轨合法（各轨指定 name）；每镜只落自己轨时间窗（轨间无重叠）；
     // 未传 videoTrackKinds（旧调用方）=单素材轨原口径；转场仅同轨相邻片段生效
-    const JY_SEQ = { aroll: 'A-Roll', material: '素材', gen: 'AI生成', stock: '在线搜索' }
+    const JY_SEQ = { aroll: 'A-Roll', material: '素材', gen: 'AI生成', stock: '在线搜索', remotion: 'Remotion' }
     const kindsOk = Array.isArray(videoTrackKinds) && videoTrackKinds.length === clips.length
     const segKinds = kindsOk ? videoTrackKinds.map((k) => (k in JY_SEQ ? String(k) : 'material')) : clips.map(() => 'material')
     const videoTracks = Object.entries(kindsOk ? JY_SEQ : { material: '' }).map(([kind, name]) => { const tr = newTrack('video'); tr.name = name; tr.is_default_name = !!name; return { kind, track: tr } })

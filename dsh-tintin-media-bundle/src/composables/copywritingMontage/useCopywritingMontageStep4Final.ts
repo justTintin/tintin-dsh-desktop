@@ -898,6 +898,8 @@ async function exportAllToJianyingDraft(): Promise<void> {
           const sp = String(s.serverPath || '')
           const trackKind = sp.startsWith('track:gen') ? 'gen'
             : sp.startsWith('track:stock') ? 'stock'
+            // 第五轨（2026-12-06 用户裁决）：动效产物行 serverPath=track:remotion
+            : sp.startsWith('track:remotion') ? 'remotion'
             // 2026-11-30 修复：A-Roll 补位行（serverPath=track:aroll）原被误判为 material——
             // 既没进 A-Roll 轨/口型保护，也被整片静音吃掉自带音轨
             : sp.startsWith('track:aroll') ? 'aroll'

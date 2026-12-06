@@ -362,3 +362,20 @@ describe('exportMultiToDraft track alignment (2026-09-29 regression)', () => {
     expect(content.duration).toBe(US(3.0))
   })
 })
+
+describe('第五轨 Remotion（2026-12-06 用户裁决：动效产物独立轨，轨名「Remotion」）', () => {
+  it('remotion 片段落独立「Remotion」视频轨，与素材/在线搜索轨互不混排', () => {
+    const content = exportAndRead({
+      durationsSec: [1.0, 1.0, 1.0],
+      videoTrackKinds: ['material', 'stock', 'remotion'],
+    })
+    const names = content.tracks.filter((t: any) => t.type === 'video').map((t: any) => t.name)
+    expect(names).toEqual(expect.arrayContaining(['素材', '在线搜索', 'Remotion']))
+    const remotionTrack = content.tracks.find((t: any) => t.type === 'video' && t.name === 'Remotion')
+    expect(remotionTrack.segments).toHaveLength(1)
+    expect(remotionTrack.segments[0].target_timerange.start).toBe(US(2.0))
+    expect(remotionTrack.segments[0].target_timerange.duration).toBe(US(1.0))
+    // 素材/在线搜索轨仍各自独立存在（remotion 不借道搜索轨——1206 报障回归）
+    expect(content.tracks.find((t: any) => t.type === 'video' && t.name === '在线搜索')).toBeTruthy()
+  })
+})

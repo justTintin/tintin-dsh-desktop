@@ -595,7 +595,7 @@ export function useCopywritingMontage() {
     rewriteTemp,
     voiceBusy, rewriteBusy,
     copyShots, copyShotsStale, shotClipGroup, bindShotMaterial, removeShotClipAt, unbindShotMaterial, genStoryboard, storyboardBusy, scriptSaving, saveStoryboard,
-    shotMatBusy: shotMat.busy, shotMatMsg: shotMat.msg, shotMatMsgs: shotMat.groupMsgs, genShotMaterial: shotMat.generate, addOnlineShotMaterial: shotMat.addOnline,
+    shotMatBusy: shotMat.busy, shotMatMsg: shotMat.msg, shotMatMsgs: shotMat.groupMsgs, genShotMaterial: shotMat.generate, addOnlineShotMaterial: shotMat.addOnline, bindRemotionShotMaterial: shotMat.bindRemotionShotMaterial,
     shotMatActiveGroup: shotMat.activeGroup, // 停止按钮只出现在跑批组（2026-11-27 用户裁决）
     // 服务端镜头命中/素材库镜头项写该镜 stock 轨（自动绑定 §B/§D，数据层拼 URL）
     bindStockShotSlot: shotMat.bindStockShotSlot,

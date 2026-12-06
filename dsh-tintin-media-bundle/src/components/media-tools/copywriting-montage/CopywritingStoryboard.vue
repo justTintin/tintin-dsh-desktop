@@ -59,7 +59,7 @@ const {
   splitResolution,
   shotMatMsg, addOnlineShotMaterial,
   shotGenActiveOf, shotGenStateOf,
-  bindStockShotSlot,
+  bindStockShotSlot, bindRemotionShotMaterial,
 } = shell.s
 
 const shotOnlineIdx = ref(-1)
@@ -89,15 +89,12 @@ function onRemotionTileClick(i: number): void {
 }
 function onRemotionBind(p: { url: string; templateId: string; taskId: string; durSec: number }): void {
   const idx = remotionIdx.value
-  const shot = copyShots.value[idx]
-  if (!shot) return
-  shot.slots = { ...(shot.slots || {}), remotion: { url: p.url, templateId: p.templateId, taskId: p.taskId, durSec: p.durSec } }
-  // 2026-12-06 用户裁决「remotion 生成默认绑定后勾选」: 动效产物默认绑定为该镜搜索轨
-  // 素材(下载落缓存 → slots.stock{url,local,onlineId=rm_<taskId>}),素材勾选打上——
-  // 进入合成/导出范围;remotion 槽保持就地预览回显。
-  shot.markMaterial = true
+  if (idx < 0) return
+  // 2026-12-06 用户裁决修正（不再借道搜索轨——会冲掉该镜已绑定素材）：动效产物绑定
+  // 到**独立 Remotion 第五轨**（下载落缓存 → slots.remotion{url,local,…}）+ markRemotion
+  // 勾选——resolveShotTrack 勾选最优先，合成/导出经第五轨走自己的剪映轨「Remotion」。
+  void bindRemotionShotMaterial(idx, p)
   remotionIdx.value = -1
-  void addOnlineShotMaterial(idx, { url: p.url, id: `rm_${p.taskId}`, type: 'video', provider: 'Remotion', duration_sec: p.durSec || undefined })
 }
 function onShotOnlineAdd(items: OnlineItem[]): void {
   const i = shotOnlineIdx.value
@@ -124,9 +121,11 @@ function onShotLibAdd(pick: LibPick): void {
 
 // ── 四源四轨（2026-11-26 用户裁决重申：三复选互不影响多选——1126 单选裁决仅指
 //    在线搜索弹窗结果选择；产物各归各轨占位）──
-const TRACK_KEYS = ['gen', 'stock'] as const
-function setMark(shot: StoryboardShot, kind: 'material' | 'ai', on: boolean): void {
+// 第五轨（2026-12-06 用户裁决）：+remotion——states/进度/有货判据与 gen/stock 同构
+const TRACK_KEYS = ['gen', 'stock', 'remotion'] as const
+function setMark(shot: StoryboardShot, kind: 'material' | 'ai' | 'remotion', on: boolean): void {
   if (kind === 'material') shot.markMaterial = on || undefined
+  else if (kind === 'remotion') shot.markRemotion = on || undefined
   else shot.markAI = on || undefined
 }
 function slotLocal(i: number, track: 'gen' | 'stock'): string {
@@ -184,7 +183,7 @@ function onSbDivDown(e: MouseEvent): void {
 }
 // ── 素材状态行（2026-11-26 用户裁决：显示该镜生效源——A-Roll/AI生成/在线素材/
 //    实拍素材/未绑定素材，单行不换行；与合成取用同一解析 resolveShotTrack）──
-const TRACK_LABEL: Record<ShotTrack, string> = { gen: 'AI生成', stock: '在线素材', material: '实拍素材' }
+const TRACK_LABEL: Record<ShotTrack, string> = { gen: 'AI生成', stock: '在线素材', material: '实拍素材', remotion: 'Remotion' }
 function trackStatus(i: number): { text: string; none: boolean; material: boolean } {
   const shot = copyShots.value[i]
   const resolved = shot ? resolveShotTrack(shot, boundClips(i).length > 0) : null
@@ -646,9 +645,9 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
                   :class="{ 'rs-tile-open': !remotionSlotSrc(i) }"
                   fallback="点击编辑动效"
                   @click="onRemotionTileClick(i)" />
-                <button v-if="mode === 'material' && !remotionSlotSrc(i)" type="button" class="cell-check" disabled
-                  title="Remotion 动效轨：生成动效后启用勾选（合成/导出接入排期中）"
-                  @click.stop>
+                <button v-if="mode === 'material' && !!remotionSlotSrc(i)" type="button" class="cell-check" :class="{ on: !!copyShots[i]?.markRemotion }"
+                  title="Remotion 动效轨：勾选且动效有产物 → 合成/导出最优先取本轨（生成动效后自动勾选）"
+                  @click.stop="setMark(copyShots[i]!, 'remotion', !copyShots[i]?.markRemotion)">
                   <span class="cell-check-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5 11-11" /></svg></span>
                 </button>
               </div>

@@ -226,6 +226,35 @@ export function useShotMaterialGen(deps: {
       return false
     } finally { busy.value = false }
   }
+  /** Remotion 动效产物绑定（2026-12-06 用户裁决「生成默认绑定后勾选」）：服务端 /mg 产物
+   *  下载落缓存 → 写该镜 remotion 轨（url+local+templateId/taskId/durSec）+ markRemotion
+   *  勾选——第五轨参与合成/导出（resolveShotTrack 勾选优先级最高）；不写 stock 轨（不冲掉
+   *  已绑定素材）。 */
+  async function bindRemotionShotMaterial(idx: number, p: { url: string; templateId: string; taskId: string; durSec: number }): Promise<boolean> {
+    const url = String(p.url || '')
+    if (!url) { msg.value = '动效产物地址缺失'; return false }
+    const k = keyOf(idx, 'remotion')
+    if (active(idx, 'remotion')) return false
+    busy.value = true; msg.value = ''
+    setState(k, { phase: 'downloading', progress: -1, msg: '正在下载动效产物…' })
+    try {
+      const dir = joinPath(await readCacheDir(), 'montage_cache', deps.splitsJobId.value || 'session', 'remotion')
+      const local = joinPath(dir, `remotion_${p.taskId || `${Date.now()}`}.mp4`)
+      const res = await window.tintin.server.downloadResult(url, local)
+      if (res === null) throw new Error('下载通道不可达')
+      if (res && typeof res === 'object' && 'error' in res) throw new Error(String((res as { error: unknown }).error || '下载失败'))
+      setSlot(idx, 'remotion', { url, local, templateId: p.templateId, taskId: p.taskId, durSec: p.durSec })
+      const shot = deps.activeShots()[idx]
+      if (shot) shot.markRemotion = true
+      msg.value = `动效已绑定第 ${idx + 1} 镜 Remotion 轨。`
+      setState(k, { phase: 'done', msg: '已绑定' })
+      return true
+    } catch (e) {
+      msg.value = `动效产物下载失败：${errMsg(e)}`
+      setState(k, { phase: 'failed', msg: `下载失败：${errMsg(e)}` })
+      return false
+    } finally { busy.value = false }
+  }
   /** AI 生成轨（2026-11-26 轨道裁决：产物写 slots.gen，不再入绑定池）：分析镜头画面 →
    *  服务端生成视频 → 统一任务轮询 → 下载 → 写轨。 */
   async function generate(idx: number, shot: StoryboardShot): Promise<boolean> {
@@ -1159,5 +1188,5 @@ export function useShotMaterialGen(deps: {
     }
   }
 
-  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock, arollSegRunStart, bindStockShotSlot, markStockSearch }
+  return { busy, msg, groupMsgs, states, active, stateOf, batchProgressOf, activeGroup, addOnline, generate, batchGenerateAI, stopBatch, arollFlow, arollBusy, generateArollWhole, stopArollWhole, splitArollVoice, generateArollSegments, stopArollSegments, arollSegs, arollSegsBusy, arollSegsMsg, arollSegFlow, arollSegClock, arollSegRunStart, bindStockShotSlot, bindRemotionShotMaterial, markStockSearch }
 }

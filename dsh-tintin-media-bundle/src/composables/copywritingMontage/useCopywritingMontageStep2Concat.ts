@@ -280,7 +280,7 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             // 轨道产物合成行（2026-11-26）：单片段组，clipLocalPath=该轨产物本地路径——
             // plan 级覆盖自动传播到两个导出器（它们只读 plan，不回读 clipGroups）
             const dur = Math.max(1, Number(shot.duration) || 3)
-            const label = resolved.track === 'gen' ? 'AI生成' : '在线搜索'
+            const label = resolved.track === 'gen' ? 'AI生成' : resolved.track === 'remotion' ? 'Remotion' : '在线搜索'
             let clipLocal = resolved.local || ''
             // stock 轨（在线搜索）：引用绑定（2026-12-04 用户裁决：绑引用即可出方案）与在线下载
             // 产物统一经 ensureStockSlotLocal 落成本地文件并回写 local（文件在即复用）。2026-12-05

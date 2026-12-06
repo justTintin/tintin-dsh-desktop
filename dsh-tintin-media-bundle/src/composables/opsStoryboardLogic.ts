@@ -105,6 +105,9 @@ export interface StoryboardShot {
   /** 右列复选标记（素材/AI生成 各自独立勾选；素材勾选=该镜开启按镜手动选择素材） */
   markMaterial?: boolean
   markAI?: boolean
+  /** Remotion 复选（2026-12-06 用户裁决「生成默认绑定后勾选」：动效生成绑定即勾选，
+   *  勾选且动效轨有产物 → 合成/导出最优先取该轨；与素材/AI 复选互不影响） */
+  markRemotion?: boolean
 }
 
 /** 逐轨产物（local=本地落盘路径，合成/预览直接吃；url=远端地址）。

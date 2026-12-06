@@ -1,14 +1,16 @@
 // ═══════════════════════════════════════════════════════════════
-// copywritingMontageTrackLogic.ts — 文案混剪·分镜三轨视频源解析纯逻辑
+// copywritingMontageTrackLogic.ts — 文案混剪·分镜四轨视频源解析纯逻辑
 // （2026-11-28 用户裁决：A-Roll 退役按镜制改整体停顿段制——分镜轨道=素材绑定轨
 //   (clipGroups 既有)/AI生成轨/在线搜索轨；合成时每镜至少一条轨道有内容（"必须有一个"）；
 //   两复选互不影响（markMaterial/markAI），合成时标记轨优先；
 //   无标记按 ai>stock 兜底。纯逻辑层不做任何 IPC/DOM（IRON-06 分层））
+// （2026-12-06 用户裁决第五轨接入：+Remotion 轨（slots.remotion，需求文档 §3.3）——
+//   markRemotion 勾选且动效有产物 → 最优先；无勾选时作末位兜底）
 // ═══════════════════════════════════════════════════════════════
 import type { ShotTrackSlots, StoryboardShot } from './opsStoryboardLogic'
 import type { ShotHit } from './storyboardShotMatchLogic'
 
-export type ShotTrack = 'gen' | 'stock' | 'material'
+export type ShotTrack = 'gen' | 'stock' | 'material' | 'remotion'
 
 /** 轨道解析结果：track=该镜合成采用的轨道；local=非素材轨的本地产物路径 */
 export interface ShotTrackResolve {
@@ -34,16 +36,25 @@ function stockBound(shot: Pick<StoryboardShot, 'slots'>): { local: string } | nu
 }
 
 /** 单镜轨道解析（合成预检与逐镜取用的唯一判据）：
- *  ①标记 AI 且 AI 轨有货 → gen；②素材轨有绑定 → material（现状一镜多片走 clipGroups）；
- *  ③无标记兜底 ai > stock（stock 引用绑定也算，local 空由装配侧就地切片）；
- *  ④全空 → null（合成校验报「必须有一个」） */
-export function resolveShotTrack(shot: Pick<StoryboardShot, 'markAI' | 'slots'>, hasMaterial: boolean): ShotTrackResolve | null {
+ *  ①勾选 Remotion 且动效轨有产物 → remotion（2026-12-06 用户裁决「生成默认绑定后勾选」+
+ *    需求文档 §3.3 优先级建议：动效为按镜生成的确定性成品，勾选即最优先）；
+ *  ②标记 AI 且 AI 轨有货 → gen；③素材轨有绑定 → material（现状一镜多片走 clipGroups）；
+ *  ④无标记兜底 ai > stock > remotion（stock 引用绑定也算，local 空由装配侧就地切片；
+ *    remotion 无 local=产物未下载完成，不兜底）；
+ *  ⑤全空 → null（合成校验报「必须有一个」） */
+export function resolveShotTrack(
+  shot: Pick<StoryboardShot, 'markAI' | 'markRemotion' | 'slots'>,
+  hasMaterial: boolean,
+): ShotTrackResolve | null {
   const gen = slotOf(shot, 'gen')
+  const rem = slotOf(shot, 'remotion')
   const stock = stockBound(shot)
+  if (shot.markRemotion && rem) return { track: 'remotion', local: rem }
   if (shot.markAI && gen) return { track: 'gen', local: gen }
   if (hasMaterial) return { track: 'material' }
   if (gen) return { track: 'gen', local: gen }
   if (stock) return { track: 'stock', local: stock.local }
+  if (rem) return { track: 'remotion', local: rem }
   return null
 }
 

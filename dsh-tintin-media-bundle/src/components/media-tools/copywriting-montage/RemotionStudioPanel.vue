@@ -244,7 +244,7 @@ onMounted(() => {
           <img :src="previewSrc" class="rs-preview-img" alt="Remotion 单帧预览" />
         </div>
         <div v-else class="rs-preview rs-preview--empty">
-          <span class="rs-info">选模板后点「单帧预览」看构图；「生成动效并绑定」渲染产物并默认绑定为该镜搜索轨素材（自动打上素材勾选）</span>
+          <span class="rs-info">选模板后点「单帧预览」看构图；「生成动效并绑定」渲染产物并默认绑定到该镜独立 Remotion 轨（自动勾选，参与合成/导出）</span>
         </div>
       </div>
     </div>

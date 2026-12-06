@@ -245,11 +245,11 @@
 | 渲染通道（§3.3/Q2：客户端宿主 utilityProcess，不经服务端） | **实施走了相反方向：服务端渲染**。面板经 `/mg/templates`（模板列表）、`/mg/preview`（单帧 PNG）、`/mg/generate`+`/mg/status`（任务轮询）完成生成——离线不可用、零安装包增量。Q2 方向被实施取代，**是否追认服务端渲染为正式口径待裁决** |
 | 交互形态（§3.2：第③步分镜卡第四瓦片 + 右栏「视频素材：Remotion」组） | **实施为单镜选取弹窗内编辑器**（RemotionStudioPanel：场景推荐 + 模板列表 + 单帧预览 + 生成绑定；弹窗默认 tab=素材库）；第四瓦片/右栏组未建 |
 | 产物契约（§3.3：`{local, templateId, props?, hasAlpha?}`） | 实际 `slots.remotion = {url, local?, templateId, taskId, durSec}`；`props`/`hasAlpha` 未实现（半透明未做，Q7 未触及） |
-| **默认绑定+勾选（12-06 新裁决，超出本文档）** | 已实现：生成成功默认绑定为该镜**搜索轨**素材（下载落缓存 → `slots.stock{url, local, onlineId=rm_<taskId>}`）+ 素材勾选 `markMaterial` 打上——产物进入合成/导出范围；remotion 槽保持就地预览 |
-| `markRemotion` 第四复选（§3.2/Q3） | 未实现 |
+| **默认绑定+勾选+独立第五轨（12-06 裁决，当日二次修正）** | 已实现：初版曾借道搜索轨（会冲掉已绑定素材，用户当即纠正）——修正为**独立第五轨**：生成产物下载落缓存 → `slots.remotion{url, local, templateId, taskId, durSec}` + `markRemotion` 自动勾选；`resolveShotTrack` 勾选最优先、无勾选作末位兜底；剪映导出第五条轨名「Remotion」（`JY_SEQ` 增项，行数基线 2230 守恒） |
+| `markRemotion` 第四复选（§3.2/Q3） | ✅ 已实现：瓦片复选（有产物启用）+ 生成自动勾选；**落库（Q3）未做**——markRemotion 为客户端态，跨机不保留 |
 | 批量生成（§3.2/§3.5） | 未实现（TrackBatchBar 无 remotion 组） |
-| `resolveShotTrack` remotion 优先级（§3.3） | 未实现 |
-| 剪映第五条 remotion 轨（§2/§3.3） | 未实现（`jianying-exporter.js` 无 remotion 轨） |
+| `resolveShotTrack` remotion 优先级（§3.3） | ✅ 已实现（勾选最优先 + 末位兜底；未下载完成不兜底） |
+| 剪映第五条 remotion 轨（§2/§3.3） | ✅ 已实现（`trackKind='remotion'` → 轨名「Remotion」，行数基线守恒） |
 | 时长拟合规则（§3.4/Q4） | 未实现 |
 | spike S1–S4 | 未执行（渲染已走服务端，S2/S4 部分前提失效；S1 授权问题转移到服务端侧） |
 
@@ -274,7 +274,7 @@
 
 | 批次 | 内容 | 前置 |
 |---|---|---|
-| ①第五轨接入 | `markRemotion` 复选 + `resolveShotTrack` remotion 优先级 + 剪映第五轨（守行数基线）+ 时长拟合规则（Q4） | Q3（mark_remotion 落库）、Q4 裁决；Q2 需先追认服务端渲染口径 |
+| ①第五轨接入 | **✅ 已落地（2026-12-06）**：markRemotion 复选 + resolveShotTrack 优先级 + 剪映第五轨（守 2230 基线）。**未含**：时长拟合规则（Q4，动效产物暂按既有拟合行为）、mark_remotion 落库（Q3） | Q2 服务端渲染口径追认仍待裁决（已实施） |
 | ②统一搜索面 | 需求二 A 档 + 需求三（视频/音频 Tab、过滤、批量编排；来源先素材库/音频库） | 无新依赖，可先落地 |
 | ③直链 B/C 档 | 直链下载 + 服务端下载通道 + source 枚举 | Q5 白名单裁决 |
 | ④半透明 | hasAlpha 契约 + 模板声明 + 下游采认 | Q7（spike S3 前提已因服务端渲染变化，需重估） |

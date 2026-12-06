@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { markedShotIdxs, resolveShotTrack, stockSlotHit, stockSliceFileName, stockWholeNeedSec } from '../src/composables/copywritingMontageTrackLogic'
 import type { StoryboardShot } from '../src/composables/opsStoryboardLogic'
 
-const shot = (over: Partial<Pick<StoryboardShot, 'markAI' | 'slots'>> = {}): StoryboardShot =>
+const shot = (over: Partial<Pick<StoryboardShot, 'markAI' | 'markRemotion' | 'slots'>> = {}): StoryboardShot =>
   ({ index: 1, markAI: undefined, slots: undefined, ...over }) as unknown as StoryboardShot
 
 describe('resolveShotTrack 三轨解析（2026-11-28 A-Roll 退役按镜制）', () => {
@@ -114,5 +114,35 @@ describe('stockWholeNeedSec 整条引用取件时长（备足旁白缩放时间�
     expect(stockWholeNeedSec(0, 2)).toBe(6)
     expect(stockWholeNeedSec(4, Number.NaN)).toBe(4)
     expect(stockWholeNeedSec(2.3333, 1.3)).toBe(3.03)
+  })
+})
+
+describe('resolveShotTrack 第五轨 remotion（2026-12-06 用户裁决）', () => {
+  it('勾选 markRemotion 且动效有产物 → 最优先取 remotion（压过 ai 标记/素材绑定/stock）', () => {
+    const s = shot({
+      markAI: true,
+      markRemotion: true,
+      slots: { remotion: { url: 'https://mg/r.mp4', local: 'r.mp4', templateId: 't1', taskId: 'task_1', durSec: 4 }, gen: { local: 'g.mp4' }, stock: { local: 's.mp4', url: 'u' } },
+    })
+    expect(resolveShotTrack(s, true)).toEqual({ track: 'remotion', local: 'r.mp4' })
+  })
+
+  it('有产物未勾选 → 作末位兜底（ai 标记/gen/素材/stock 都优先于它）', () => {
+    const slots = { remotion: { url: 'https://mg/r.mp4', local: 'r.mp4', templateId: 't1', taskId: 'task_1', durSec: 4 } }
+    expect(resolveShotTrack(shot({ slots: { ...slots, gen: { local: 'g.mp4' } } }), false))
+      .toEqual({ track: 'gen', local: 'g.mp4' })
+    expect(resolveShotTrack(shot({ slots }), false)).toEqual({ track: 'remotion', local: 'r.mp4' })
+  })
+
+  it('勾选但产物未下载完成（无 local，仅 url）→ 不取 remotion，按既有优先级兜底', () => {
+    expect(resolveShotTrack(shot({ markRemotion: true, slots: { remotion: { url: 'https://mg/r.mp4' } } }), false))
+      .toBeNull()
+    // 有素材绑定时不被未就绪的 remotion 拦住
+    expect(resolveShotTrack(shot({ markRemotion: true, slots: { remotion: { url: 'https://mg/r.mp4' }, stock: { local: 's.mp4', url: 'u' } } }), false))
+      .toEqual({ track: 'stock', local: 's.mp4' })
+  })
+
+  it('全空仍 → null', () => {
+    expect(resolveShotTrack(shot({ markRemotion: true }), false)).toBeNull()
   })
 })
