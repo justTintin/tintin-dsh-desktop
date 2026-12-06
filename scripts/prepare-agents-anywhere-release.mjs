@@ -10,6 +10,32 @@ import { prepareInstalledAaRuntime } from './prepare-agents-anywhere-runtime.mjs
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sourceRepository = process.env.DSH_AA_SOURCE_REPOSITORY ?? AA_REPOSITORY
 const sourceRef = process.env.DSH_AA_SOURCE_REF ?? 'main'
+// 2026-12-06 用户裁决「每次拉 GitHub 要检查提示 + 走国内镜像」: GitHub 直连间歇阻断
+// (1012/1113/11-17/11-25/12-06 五次实证)曾让打包死在 AA 拉取(787s 后 curl 18 early
+// EOF)。拉取端点改为候选链: 官方直连优先,失败自动切国内镜像——实测 ghfast.top /
+// gh-proxy.com 均可 ls-remote + 按 commit 浅拉(31MB/33s)。DSH_AA_FETCH_MIRRORS 覆盖
+// 镜像清单(逗号分隔的 gh-proxy 形前缀,如 https://ghfast.top/https://github.com;
+// 置空串=禁用镜像只走直连)。仅当源仓库在 github.com 上时镜像才有意义,其它源忽略。
+const defaultFetchMirrors = ['https://ghfast.top/https://github.com', 'https://gh-proxy.com/https://github.com']
+const fetchMirrors = process.env.DSH_AA_FETCH_MIRRORS !== undefined
+  ? process.env.DSH_AA_FETCH_MIRRORS.split(',').map(entry => entry.trim()).filter(Boolean)
+  : defaultFetchMirrors
+
+/** 拉取端点候选(官方直连在前): 仅 github.com 源支持 gh-proxy 形镜像前缀,其它源忽略镜像。 */
+function fetchEndpointCandidates() {
+  const githubPath = /^https?:\/\/github\.com\/(.+?)(?:\.git)?$/u.exec(sourceRepository)?.[1]
+  const mirrors = githubPath === undefined ? [] : fetchMirrors.map(prefix => `${prefix.replace(/\/$/u, '')}/${githubPath}.git`)
+  const candidates = [sourceRepository, ...mirrors]
+  const labels = candidates.map((candidate, index) => {
+    if (index === 0) return '直连 GitHub'
+    try {
+      return `镜像 ${new URL(candidate).host}`
+    } catch {
+      return `镜像 #${String(index)}`
+    }
+  })
+  return { candidates, labels }
+}
 const vendorRoot = resolve(root, 'vendor/agents-anywhere')
 const provenancePath = join(vendorRoot, 'provenance.json')
 const currentProvenance = existsSync(provenancePath) ? JSON.parse(readFileSync(provenancePath, 'utf8')) : {}
@@ -130,10 +156,21 @@ function sha256(path) {
 
 function resolveCommit() {
   if (/^[0-9a-f]{40}$/iu.test(sourceRef)) return sourceRef.toLowerCase()
-  const result = capture('git', ['ls-remote', '--exit-code', sourceRepository, `refs/heads/${sourceRef}`], root)
-  const commit = result.split(/\s+/u)[0]
-  if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error('AA branch did not resolve to one commit')
-  return commit
+  const { candidates, labels } = fetchEndpointCandidates()
+  let lastError
+  for (const [index, candidate] of candidates.entries()) {
+    console.log(`[aa] 解析上游分支 ${sourceRef}(经 ${labels[index]}): ${candidate}`)
+    try {
+      const result = capture('git', ['ls-remote', '--exit-code', candidate, `refs/heads/${sourceRef}`], root)
+      const commit = result.split(/\s+/u)[0]
+      if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error('AA branch did not resolve to one commit')
+      return commit
+    } catch (error) {
+      lastError = error
+      console.log(`[aa] ${labels[index]} 解析失败(${error instanceof Error ? error.message : String(error)}),试下一个源…`)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'AA upstream unreachable'))
 }
 
 function cloneSource(stagingRoot, commit) {
@@ -141,7 +178,20 @@ function cloneSource(stagingRoot, commit) {
   mkdirSync(checkout)
   run('git', ['init', '--quiet'], checkout)
   run('git', ['remote', 'add', 'origin', sourceRepository], checkout)
-  run('git', ['fetch', '--depth=1', '--no-tags', 'origin', commit], checkout)
+  // 逐候选浅拉(fetch 直连 URL,不经 remote): 直连失败自动切国内镜像,全部失败才抛。
+  const { candidates, labels } = fetchEndpointCandidates()
+  let lastError
+  for (const [index, candidate] of candidates.entries()) {
+    console.log(`[aa] 浅拉上游 commit ${commit.slice(0, 12)}(经 ${labels[index]})…`)
+    try {
+      run('git', ['fetch', '--depth=1', '--no-tags', candidate, commit], checkout)
+      break
+    } catch (error) {
+      lastError = error
+      console.log(`[aa] ${labels[index]} 拉取失败(${error instanceof Error ? error.message : String(error)}),试下一个源…`)
+    }
+  }
+  if (lastError !== undefined) throw lastError instanceof Error ? lastError : new Error(String(lastError))
   run('git', ['checkout', '--detach', 'FETCH_HEAD'], checkout)
   if (capture('git', ['rev-parse', 'HEAD'], checkout) !== commit) throw new Error('AA checkout changed during preparation')
   return checkout
