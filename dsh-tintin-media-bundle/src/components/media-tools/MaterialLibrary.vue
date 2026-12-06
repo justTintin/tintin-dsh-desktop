@@ -463,7 +463,7 @@ const oPreviewKind = computed<'video' | 'image'>(() => (String(oPreview.value?.t
 const oPreviewUrl = computed(() => String(oPreview.value?.url || ''))
 
 async function runOnline(p = 1): Promise<void> {
-  const q = oKw.value.trim()
+  const q = oKw.value.trim().slice(0, 100) // 服务端硬契约 maxLength=100（超长 422）
   if (!q || oLoading.value) return
   const page = Math.max(1, p)
   oLoading.value = true
@@ -477,7 +477,15 @@ async function runOnline(p = 1): Promise<void> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ query: q, kind: oKind.value, page, per: ONLINE_PER }),
     })
-    if (!res.ok) throw new Error(`服务端返回 HTTP ${res.status}`)
+    if (!res.ok) {
+      // 候选耗尽业务态（2026-12-06 服务端契约）：全部在线源被剔光返回 502「无可用在线源」
+      let detail = ''
+      try { detail = String((await res.json())?.detail ?? '') } catch { /* 非 JSON 响应体 */ }
+      if (res.status === 502 && /无可用在线源/u.test(detail)) {
+        throw new Error('该关键词的在线候选已用尽——请换关键词后重试')
+      }
+      throw new Error(`服务端返回 HTTP ${res.status}${detail ? `：${detail.slice(0, 120)}` : ''}`)
+    }
     const body = (await res.json()) as { items?: OnlineItem[]; page?: number }
     const items = Array.isArray(body?.items) ? body.items : []
     oPage.value = page

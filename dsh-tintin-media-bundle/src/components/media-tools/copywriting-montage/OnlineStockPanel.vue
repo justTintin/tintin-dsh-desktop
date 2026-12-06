@@ -8,10 +8,10 @@ import { useOnlineStockPicker } from '@/composables/useOnlineStockPicker'
 import { computed, onMounted, ref } from 'vue'
 import { onlineKey, type OnlineItem } from '@/composables/useOnlineStock'
 
-const props = withDefaults(defineProps<{ initialQuery?: string; single?: boolean }>(), { initialQuery: '', single: false })
+const props = withDefaults(defineProps<{ initialQuery?: string; single?: boolean; excludeIds?: () => string[] }>(), { initialQuery: '', single: false })
 const emit = defineEmits<{ (e: 'add', items: OnlineItem[]): void }>()
 const { oKw, oKind, oItems, oLoading, oError, oMsg, oPage, oHasMore, oSelected, oThumbFailed,
-  oSelectedCount, oToggle, oSelectOnly, oSelectPageAll, oClearSelection, runOnline } = useOnlineStockPicker()
+  oSelectedCount, oToggle, oSelectOnly, oSelectPageAll, oClearSelection, runOnline } = useOnlineStockPicker({ excludeIds: props.excludeIds })
 
 // 播放预览（2026-11-26 用户裁决：点击结果卡即在右侧播放该视频/图片）。
 // 2026-11-26 用户裁决再改：单镜弹窗（single）下结果**单选**——点一条只选这一条

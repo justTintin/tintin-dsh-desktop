@@ -215,7 +215,8 @@ export function useShotMaterialGen(deps: {
       const res = await window.tintin.server.downloadResult(url, local)
       if (res === null) throw new Error('下载通道不可达')
       if (res && typeof res === 'object' && 'error' in res) throw new Error(String((res as { error: unknown }).error || '下载失败'))
-      setSlot(idx, 'stock', { url, local })
+      // onlineId 落槽（2026-12-06 逐镜去重）：单镜在线搜索时按它剔除其它镜已绑定素材
+      setSlot(idx, 'stock', { url, local, onlineId: onlineKey(item) })
       msg.value = `已下载到第 ${idx + 1} 镜搜索轨。`
       setState(k, { phase: 'done', msg: '已下载' })
       return true

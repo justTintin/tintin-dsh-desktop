@@ -5,7 +5,13 @@ import { searchOnlineStock, onlineKey, onlineServerPath, onlineToClipUrl, ONLINE
 import { errText } from './copywritingMontage/context'
 import type { SplitSceneRow } from './copywritingMontageStep1SplitLogic'
 
-export function useOnlineStockPicker() {
+export interface OnlineStockPickerOptions {
+  /** 搜索时要剔除的已绑定在线素材 id（2026-12-06 逐镜去重 exclude_ids）：
+   *  getter 在每次搜索时求值，供单镜弹窗传入「其它镜已绑定集合」。 */
+  excludeIds?: () => string[]
+}
+
+export function useOnlineStockPicker(options: OnlineStockPickerOptions = {}) {
   const oKw = ref('')
   const oKind = ref<'video' | 'image'>('video')
   const oItems = ref<OnlineItem[]>([])
@@ -36,13 +42,19 @@ export function useOnlineStockPicker() {
   }
 
   async function runOnline(p = 1): Promise<void> {
-    // 2026-11-26 服务端契约：query 上限 100 字符（超长 422）——画面描述整段代入时截断
+    // 服务端契约（useOnlineStock 内统一收口）：query ≤100（超长截断）、exclude_ids 剔除
+    // 其它镜已绑定素材（2026-12-06 逐镜去重）；候选全被剔光 → exhausted 业务态友好文案。
     const q = oKw.value.trim().slice(0, 100)
     if (!q) { oError.value = '请输入搜索关键词（支持中文）'; return }
     oLoading.value = true
     oError.value = ''
     try {
-      const out = await searchOnlineStock(q, oKind.value, p)
+      const out = await searchOnlineStock(q, oKind.value, p, undefined, options.excludeIds?.() ?? [])
+      if (out.exhausted) {
+        oItems.value = []
+        oError.value = '该关键词的在线候选已全部被其它镜头使用——请换关键词，或先调整已绑定镜头'
+        return
+      }
       oItems.value = out.items
       oPage.value = p
       oHasMore.value = out.items.length >= ONLINE_STOCK_PER

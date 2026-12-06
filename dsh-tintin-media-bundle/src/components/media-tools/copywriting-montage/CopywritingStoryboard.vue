@@ -18,6 +18,7 @@ import { toFileUrl } from '@/utils/fileUrl'
 import type { StoryboardShot } from '@/composables/opsStoryboardLogic'
 import { ratioToOrient } from '@/composables/opsStoryboardLogic'
 import type { OnlineItem } from '@/composables/useOnlineStock'
+import { collectOnlineIds } from '@/composables/useOnlineStock'
 import { useHostDark } from '@/composables/hostTheme'
 import { resolveShotTrack, type ShotTrack } from '@/composables/copywritingMontageTrackLogic'
 import { clampToRange, formatRangeLabel, hasPlayableRange } from '@/composables/shotRangePlayback'
@@ -67,6 +68,12 @@ const shotOnlineIdx = ref(-1)
  *  在线搜索为辅） */
 const shotOnlineTab = ref<'online' | 'lib'>('lib')
 function openShotOnline(i: number): void { shotOnlineTab.value = 'lib'; shotOnlineIdx.value = i }
+
+/** 单镜在线搜索的 exclude_ids（2026-12-06 逐镜去重）：收集全部分镜 stock 轨已绑定的
+ *  在线素材 id（含当前镜旧绑定——重搜即换新素材），服务端整条剔除并跨源回落。 */
+function shotExcludeIds(): string[] {
+  return collectOnlineIds(copyShots.value.map((shot) => shot?.slots))
+}
 
 // ── Remotion 动效编辑（2026-12-04 用户裁决：占位瓦片点击进编辑器——场景推荐/模板/
 //    参数/预览/生成；产物挂 slots.remotion 就地预览。不参与勾选/合成/导出，第五轨
@@ -704,7 +711,7 @@ const TABS_ONLY_EMPTY_HINT = '还没有文案：先在上面生成或输入文�
             </div>
             <button type="button" class="modal-x" title="关闭" @click="shotOnlineIdx = -1">×</button>
           </div>
-          <OnlineStockPanel v-if="shotOnlineTab === 'online'" :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :single="true" @add="onShotOnlineAdd" />
+          <OnlineStockPanel v-if="shotOnlineTab === 'online'" :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :single="true" :exclude-ids="shotExcludeIds" @add="onShotOnlineAdd" />
           <MaterialLibPickPanel v-else :initial-query="copyShots[shotOnlineIdx]?.visual || ''" :prompt-struct="copyShots[shotOnlineIdx]?.prompt_struct" :product-brief="activeMeta?.productBrief || ''" :prompt-zh="copyShots[shotOnlineIdx]?.prompt_zh || ''" @add="onShotLibAdd" />
         </div>
       </div>

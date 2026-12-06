@@ -110,9 +110,11 @@ export interface StoryboardShot {
 /** 逐轨产物（local=本地落盘路径，合成/预览直接吃；url=远端地址）。
  *  stock 轨扩展（客户端镜头级素材检索接入·自动绑定）：服务端镜头命中/素材库镜头项
  *  写该轨时携带 parentId/startS/endS（整条父源 serve + 裁切时间范围，弹窗按范围播放）；
- *  在线免版权（Pexels/Pixabay）产物不带这三字段，行为不变。 */
+ *  在线免版权（Pexels/Pixabay）产物不带这三字段，行为不变。onlineId=在线素材 id
+ *  （onlineKey，2026-12-06 逐镜去重 exclude_ids 用：单镜在线搜索剔除其它镜已绑定素材，
+ *  客户端态字段不参与合成/导出）。 */
 export interface ShotTrackSlots {
-  stock?: { url: string; local: string; taskId?: string; parentId?: number; startS?: number; endS?: number }
+  stock?: { url: string; local: string; taskId?: string; parentId?: number; startS?: number; endS?: number; onlineId?: string }
   gen?: { local: string; taskId?: string }
   /** Remotion 动效轨（2026-12-04 用户裁决：占位瓦片点击进编辑器，服务端 /mg 渲染产物挂此；
    *  客户端态字段——不入 toServerShot/normalizeShot 白名单，不参与合成/导出（第五轨接入单独批次）） */
