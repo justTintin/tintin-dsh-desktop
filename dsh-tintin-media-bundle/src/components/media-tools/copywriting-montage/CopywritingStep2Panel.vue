@@ -22,7 +22,7 @@ import { copyPreviewText, SHOT_TYPE_COLORS, SHOT_TYPE_LABELS, buildAssignPool } 
 import { buildAssignCandidateSet, buildAssignMatchPrompt, parseAssignMatchResponse, mergeTabAssignment, planShotGroup, prefilterShotCandidates, topUpClipGroups, mergeAssignPools, addShotPoolToScenes } from '@/composables/copywritingMontageAssignLogic'
 import { onServerBaseInvalidated } from '@/utils/serverBaseRefresh'
 import { fetchMaterialGrid, fetchMaterialDistinct, fetchShotPool, requestShotSlice, type PickerItem } from '@/composables/useWorkbenchPickers'
-import { planAutoBind } from '@/composables/autoBindOnlineTrackLogic'
+import { planAutoBind, type AssignedWindow } from '@/composables/autoBindOnlineTrackLogic'
 import { storyboardShotsExpanded } from '@/composables/storyboardShotsState'
 
 import { buildMediaServeUrl, buildMediaThumbUrl } from '@/composables/workbenchChatContext'
@@ -661,6 +661,8 @@ async function runAutoBindOnlineTrack(): Promise<void> {
   autoBindTotal.value = tabs.reduce((n, tb) => n + tb.shots.length, 0)
   let timedOut = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  // 窗口错开（2026-12-06 用户裁决）：跨 tab/跨镜累积已分配窗口，整组镜头互不撞窗
+  const assignedWindows: AssignedWindow[] = []
   const doBind = async (): Promise<void> => {
     let bound = 0
     for (const tab of tabs) {
@@ -683,9 +685,11 @@ async function runAutoBindOnlineTrack(): Promise<void> {
             }],
             { topK: 3, startIdx: 100000 },
           )
-          const [action] = planAutoBind([{ shot, candidates }])
+          // 窗口错开（2026-12-06 用户裁决）：传跨镜累积的已分配窗口，选择时避让撞窗候选
+          const [action] = planAutoBind([{ shot, candidates }], assignedWindows)
           if (action) {
             await bindStockShotSlot(shot, { parentId: action.parentId, startS: action.startS, endS: action.endS })
+            assignedWindows.push({ parentId: action.parentId, startS: action.startS, endS: action.endS })
             bound++
           }
         } catch (e) {
