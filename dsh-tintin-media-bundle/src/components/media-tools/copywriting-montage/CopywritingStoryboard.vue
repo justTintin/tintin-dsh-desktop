@@ -88,10 +88,16 @@ function onRemotionTileClick(i: number): void {
   if (!remotionSlotSrc(i)) remotionIdx.value = i
 }
 function onRemotionBind(p: { url: string; templateId: string; taskId: string; durSec: number }): void {
-  const shot = copyShots.value[remotionIdx.value]
+  const idx = remotionIdx.value
+  const shot = copyShots.value[idx]
   if (!shot) return
   shot.slots = { ...(shot.slots || {}), remotion: { url: p.url, templateId: p.templateId, taskId: p.taskId, durSec: p.durSec } }
+  // 2026-12-06 用户裁决「remotion 生成默认绑定后勾选」: 动效产物默认绑定为该镜搜索轨
+  // 素材(下载落缓存 → slots.stock{url,local,onlineId=rm_<taskId>}),素材勾选打上——
+  // 进入合成/导出范围;remotion 槽保持就地预览回显。
+  shot.markMaterial = true
   remotionIdx.value = -1
+  void addOnlineShotMaterial(idx, { url: p.url, id: `rm_${p.taskId}`, type: 'video', provider: 'Remotion', duration_sec: p.durSec || undefined })
 }
 function onShotOnlineAdd(items: OnlineItem[]): void {
   const i = shotOnlineIdx.value
