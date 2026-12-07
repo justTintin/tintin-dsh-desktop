@@ -219,7 +219,10 @@ function openSrcDlg(): void {
 }
 const pendingSplit = computed(() => srcVideos.value.some((v) => splitStatusOf(v) !== 'done'))
 const confirmLabel = computed(() => {
-  if (!hasSelected.value) return '选择完成，开始智能镜头分割'
+  // 素材库素材整条入池不走分割（2026-09-22 裁决口径，material:// 服务端 concat
+  // 原生支持）：仅存在本地素材时确认键才承诺「开始智能镜头分割」，不再一律
+  // 承诺分割却在确认后静默无动作（2026-12-07 用户报障：选完素材无法分割）
+  if (!hasSelected.value) return srcVideos.value.length ? '选择完成，开始智能镜头分割' : '选择完成'
   return pendingSplit.value ? '选择完成，重新分割' : '确定'
 })
 function confirmSrcDlg(): void {
@@ -227,7 +230,11 @@ function confirmSrcDlg(): void {
   hasSelected.value = true
   // 2026-09-23 用户裁决：确认语义分态——首次/有未分割新素材才自动分割；
   // 全部已分割时「确定」仅关弹窗（重切走弹窗内「开始智能镜头分割」按钮）
-  if (srcVideos.value.length && pendingSplit.value) void runSplit()
+  if (srcVideos.value.length && pendingSplit.value) { void runSplit(); return }
+  // 纯素材库来源：确认后明示下一步（此前静默关窗，用户以为分割坏了没跑）
+  if (!srcVideos.value.length && scenes.value.length) {
+    notify('素材已加入素材池', '素材库素材整条入池（无需分割）：回到主界面点「智能匹配到分镜脚本」继续。')
+  }
 }
 /** 2026-11-06 用户裁定：分割进行中禁止关闭弹窗（遮罩/标题栏×全拦）——先「停止分割」再关 */
 function requestSrcDlgClose(): void {
@@ -851,6 +858,17 @@ function scoreClass(score: number | undefined): string {
               </div>
               <div v-else class="pool-strip pool-strip--empty">
                 <span class="muted">选择池为空：点上方「选择素材」上传素材并完成智能镜头分割，或从素材库加入，即可进行智能匹配</span>
+              </div>
+              <!-- 分割进行中/结果状态主界面回显（2026-12-07 用户报障闭环：确认自动分割
+                   时弹窗已关，进度与报错原先只渲染在弹窗内——主界面看不到分割在跑、
+                   失败也无从知晓，误判「无法分割」） -->
+              <div v-if="splitBusy || splitMsg || splitError" class="pool-strip">
+                <div class="row between">
+                  <span class="sec-label">镜头分割</span>
+                  <progress v-if="splitBusy" class="vd-progress split-progress" :value="splitProgress" max="100" />
+                </div>
+                <div v-if="splitMsg" class="hint">{{ splitMsg }}</div>
+                <div v-if="splitError" class="error-msg">⚠ {{ splitError }}（重新打开「选择素材」修正后重试）</div>
               </div>
             </section>
             <section class="sb-side-g sb2-side-g">

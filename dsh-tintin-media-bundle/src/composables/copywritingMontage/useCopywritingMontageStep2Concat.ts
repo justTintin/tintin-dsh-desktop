@@ -289,7 +289,10 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             let sliceFailReason = ''
             if (resolved.track === 'stock') {
               try {
-                statusText.value = `正在准备在线搜索素材（${label}·第 ${si + 1} 镜）...`
+                // 2026-12-07 用户裁决：搜索发生在绑定阶段，此刻的动作=下载绑定的在线素材
+                // 落盘（ensureStockSlotLocal：取件短链+立即下载，缓存文件在即复用）——
+                // 提示词不再写「搜索/准备」误导成还在检索
+                statusText.value = `正在下载绑定的在线素材（${label}·第 ${si + 1} 镜）...`
                 // 整条引用备足旁白缩放时间窗（导出拟合会放大槽位；stockWholeNeedSec 纯函数可单测）
                 clipLocal = await ensureStockSlotLocal(shot.slots?.stock, si + 1, stockWholeNeedSec(shot.duration, voiceScale))
                 shot.slots = { ...shot.slots, stock: { url: shot.slots?.stock?.url ?? '', ...shot.slots?.stock, local: clipLocal } }
@@ -302,7 +305,7 @@ export function useCopywritingMontageStep2Concat(ctx: MontageStep2Context) {
             if (!clipLocal) {
               stale = true
               // 失败原因透出到提示（2026-12-05：此前只给「切片失败」，真实原因仅落日志）
-              staleMsg = `「${tab.name}」第 ${si + 1} 镜在线搜索素材切片失败${sliceFailReason ? `：${sliceFailReason.slice(0, 160)}` : ''}（可重试出方案或手动重选素材）；`
+              staleMsg = `「${tab.name}」第 ${si + 1} 镜在线素材下载失败${sliceFailReason ? `：${sliceFailReason.slice(0, 160)}` : ''}（可重试出方案或手动重选素材）；`
               break
             }
             syntheticSeq -= 1 // 负 idx 与真实素材池隔离（合成行不参与 scenes 查找/下载）
