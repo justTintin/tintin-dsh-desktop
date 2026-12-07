@@ -73,33 +73,32 @@ onMounted(() => {
 
 <template>
   <section class="audio-gen">
+    <!-- 搜索+分类整宽一行（2026-12-07 用户裁决：跨左右两列占满到最右，对齐
+         视频/图片 tab 筛选条形态；语义检索框吃剩余宽度，搜索钮收在最右） -->
+    <div class="list-search">
+      <input
+        v-model="listQuery"
+        class="text-input"
+        type="text"
+        placeholder="搜索音频（语义检索，如：激昂的背景音乐）"
+        :disabled="listLoading"
+        @keydown.enter="doSearch()"
+      />
+      <label class="row-label">分类:</label>
+      <TSelect v-model="listKind" class="kind-select" :options="[...LIST_KIND_OPTIONS]" :disabled="listLoading" @update:model-value="doSearch()" />
+      <input
+        v-model="listTag"
+        class="text-input tag-input"
+        type="text"
+        placeholder="情绪/场景标签"
+        :disabled="listLoading"
+        @keydown.enter="doSearch()"
+      />
+      <TButton label="搜索" variant="primary" :loading="listLoading" :disabled="listLoading" @click="doSearch()" />
+    </div>
+
     <!-- ═══ 左栏：音频列表（原「全部」tab） ═══ -->
     <aside class="list-pane">
-      <div class="list-search">
-        <input
-          v-model="listQuery"
-          class="text-input"
-          type="text"
-          placeholder="搜索音频（语义检索，如：激昂的背景音乐）"
-          :disabled="listLoading"
-          @keydown.enter="doSearch()"
-        />
-        <TButton label="搜索" variant="primary" :loading="listLoading" :disabled="listLoading" @click="doSearch()" />
-      </div>
-
-      <div class="list-filters">
-        <label class="row-label">分类:</label>
-        <TSelect v-model="listKind" class="kind-select" :options="[...LIST_KIND_OPTIONS]" :disabled="listLoading" @update:model-value="doSearch()" />
-        <input
-          v-model="listTag"
-          class="text-input tag-input"
-          type="text"
-          placeholder="情绪/场景标签"
-          :disabled="listLoading"
-          @keydown.enter="doSearch()"
-        />
-      </div>
-
       <div class="list-rows">
         <div v-if="!listLoading && !listError && !listRows.length" class="list-state">暂无音频，试试调整筛选条件。</div>
         <button
@@ -310,11 +309,19 @@ onMounted(() => {
   border-radius: 0;
   padding: 0;
 }
-.list-search { display: flex; align-items: center; gap: var(--space-2); }
-.list-search .text-input { flex: 1 1 auto; }
-.list-filters { display: flex; align-items: center; gap: var(--space-2); }
+/* 搜索+分类整宽一行（2026-12-07 用户裁决：提出左栏、grid 跨两列占满到最右，
+   对齐视频/图片 tab 筛选条形态；窄窗口允许换行不溢出；语义检索框吃剩余宽度，
+   分类/标签固定宽，搜索钮收最右） */
+.list-search {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.list-search .text-input { flex: 1 1 auto; min-width: 180px; }
+.list-search > .tag-input { flex: 0 0 140px; min-width: 0; }
 .kind-select { width: 170px; }
-.tag-input { max-width: 140px; }
 
 .list-rows {
   display: flex;
@@ -496,7 +503,9 @@ select.row-kind.kind--voice:hover, select.row-kind.kind--none:hover { border-col
   text-overflow: ellipsis;
 }
 .page-stat--error { color: var(--danger, #dc2626); }
-.page-controls { display: flex; align-items: center; gap: var(--space-2); }
+/* 翻页控件组右缘对齐左栏|右栏分割线（2026-12-07 用户裁决：与素材库图视/在线
+   tab 分页贴分割线右对齐同口径）；统计行仍居左 */
+.page-controls { display: flex; align-items: center; gap: var(--space-2); justify-content: flex-end; }
 .page-label { font-size: 12px; color: var(--muted-foreground); }
 .flex-spacer { flex: 1 1 auto; }
 
