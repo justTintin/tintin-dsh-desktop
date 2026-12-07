@@ -146,20 +146,26 @@ function isDoneFresh(t: ToolTab): boolean {
 }
 .tab-scroll::-webkit-scrollbar { display: none; }
 
+/* 2026-12-07 用户裁决：页签高度与圆角对齐上游侧栏「新建会话」按钮
+   （deepseek-harness ui-sidebar SidebarRoot.module.css .newSession：height 38px、
+   border-radius var(--dsw-radius-md)=12px，只读参考）——胶囊形圆角，悬浮式
+   页签不再贴底；底边活动指示条保留，内缩避开 12px 圆角曲线。
+   --dsw-radius-md 是上游 ui-theme base.css :root 全局令牌，宿主文档可直接取用，
+   兜底 12px 覆盖无上游令牌的独立预览环境 */
 .tool-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 180px;
-  height: 34px;
+  height: 38px;
   padding: 0 var(--space-2);
   font: inherit;
   font-size: 12.5px;
   color: var(--muted-foreground);
   background: transparent;
   border: none;
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-radius: var(--dsw-radius-md, 12px);
   cursor: pointer;
   transition: background var(--duration-fast), color var(--duration-fast);
   white-space: nowrap;
@@ -170,13 +176,14 @@ function isDoneFresh(t: ToolTab): boolean {
   color: var(--foreground);
   font-weight: 600;
 }
-/* 活动指示条：底边主色（与侧栏选中态风格一致） */
+/* 活动指示条：底边主色（与侧栏选中态风格一致）；12px 圆角下内缩 2px 防止
+   两端搭在圆角曲线上 */
 .tool-tab.is-active::after {
   content: '';
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
+  left: 12px;
+  right: 12px;
+  bottom: 2px;
   height: 2px;
   border-radius: 2px;
   background: var(--primary);
