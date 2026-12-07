@@ -12,6 +12,7 @@ import {
   materialMetaHash,
   materialMetaId,
   materialSubText,
+  materialRealPath,
   pagerVisible,
   previewKindOf,
   totalPagesOf,
@@ -58,6 +59,28 @@ describe('条目字段容错（弹窗同口径）', () => {
     expect(materialSubText({ brand: 'B', share_name: '鼠标键盘' })).toBe('B / 鼠标键盘')
     expect(materialSubText({ model: 'M' })).toBe('M')
     expect(materialSubText({})).toBe('')
+  })
+
+  it('materialSubText：服务端下发真实地址（ID 820990 实测字段）优先原样显示，回落 path，再回落旧口径', () => {
+    // network_path 优先（真实网络地址，浏览器可直开）
+    expect(materialSubText({
+      network_path: 'http://192.168.111.17:5005/home/苏宁视频/惠普/惠普60/11-13(1)/11-13(1)-封面.jpg',
+      path: '苏宁视频/惠普/惠普60/11-13(1)/11-13(1)-封面.jpg',
+      brand: '其他', share_name: 'home',
+    })).toBe('http://192.168.111.17:5005/home/苏宁视频/惠普/惠普60/11-13(1)/11-13(1)-封面.jpg')
+    // 仅 path（share 相对完整路径）
+    expect(materialSubText({ path: '苏宁视频/惠普/11-13(1)-封面.jpg', brand: '其他', share_name: 'home' }))
+      .toBe('苏宁视频/惠普/11-13(1)-封面.jpg')
+    // network_path 为空白串 → 回落 path；两者皆缺 → 旧 brand/share 口径
+    expect(materialSubText({ network_path: '  ', path: 'a/b.jpg' })).toBe('a/b.jpg')
+    expect(materialSubText({ network_path: '', brand: '其他', share_name: 'home' })).toBe('其他 / home')
+  })
+
+  it('materialRealPath：network_path 优先回落 path，trim；缺失 → 空串', () => {
+    expect(materialRealPath({ network_path: 'http://x/y.jpg', path: 'y.jpg' })).toBe('http://x/y.jpg')
+    expect(materialRealPath({ path: ' y.jpg ' })).toBe('y.jpg')
+    expect(materialRealPath({})).toBe('')
+    expect(materialRealPath(null)).toBe('')
   })
 
   it('previewKindOf：media_type=image → image，其余（含缺失）一律 video', () => {

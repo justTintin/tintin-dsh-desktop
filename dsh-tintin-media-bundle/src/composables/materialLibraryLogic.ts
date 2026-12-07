@@ -34,9 +34,21 @@ export function materialMainText(it: MaterialGridItem | null | undefined): strin
   return String(it?.filename || it?.name || materialGridKey(it) || '未命名素材')
 }
 
-/** 卡片副文案：品牌 / 型号 / 分类。素材条目无 category 字段（实测），
- *  分类语义回落 share_name（弹窗 subText 同口径） */
+/** 服务端下发真实地址（2026-12-07 服务端实测已下发，用户实测样本 ID 820990：
+ *  path=share 内完整相对路径（苏宁视频/惠普/…/11-13(1)-封面.jpg）、
+ *  network_path=http 网络地址（浏览器直接可开）；挂账「客户端侧」闭环：
+ *  副行此前只画合成"分类/share"，没画服务端路径字段） */
+export function materialRealPath(it: MaterialGridItem | null | undefined): string {
+  return String(it?.network_path || '').trim() || String(it?.path || '').trim()
+}
+
+/** 卡片副文案/预览副行：服务端下发了真实地址（network_path 优先，回落 path）
+ *  则原样显示（URL 过长由省略+悬浮 title 兜底）；无路径字段的条目回落旧口径
+ *  品牌 / 型号 / 分类（素材条目无 category 字段实测，分类语义回落 share_name，
+ *  弹窗 subText 同口径） */
 export function materialSubText(it: MaterialGridItem | null | undefined): string {
+  const real = materialRealPath(it)
+  if (real) return real
   const seg = [
     String(it?.brand || ''),
     String(it?.model || ''),
@@ -232,6 +244,47 @@ export function groupVisualTypes(
     out.push({ key: meta.key, label: meta.label, total: items.reduce((n, x) => n + x.count, 0), items })
   }
   return out
+}
+
+/* ── 整组可选（2026-12-06 用户裁决：组头是原生 optgroup label 选不中，而
+     /material/list 的 visual_type 只收单值、无数组参数，整组 OR 无法一个请求
+     表达——故在「可直接六视图」组内加一条真实选项，映射服务端现成的
+     purpose=product 口径：底型白名单 white/solid/transparent + 强制
+     media_type=image + 宽高比闸 0.4~2.6 + 白底→透明底排序（2026-10-09 服务端
+     产品图模式，六视图「从图库选择」弹窗同款），服务端过滤分页/total 保真。
+     其余组无对应服务端口径，不加整组选项。计数口径差异如实标注：组头
+     total=raw visual_type 求和，purpose=product 另有宽高比闸，实得 total 以
+     服务端为准——整组选项不带计数，避免误导） ── */
+
+/** 整组选项哨兵值：双下划线前缀不可能与 raw visual_type 撞名 */
+export const VISUAL_GROUP_OPTION_VALUE = '__usable_group__'
+
+export interface VisualSelectOption {
+  value: string
+  label: string
+}
+
+/** 整组选项（仅 usable 组有服务端等价口径；其余组返回 null 不加） */
+export function visualGroupOptionOf(group: VisualTypeGroup): VisualSelectOption | null {
+  return group.key === 'usable'
+    ? { value: VISUAL_GROUP_OPTION_VALUE, label: '〔整组〕白底/透明/产品（产品图口径）' }
+    : null
+}
+
+/** 组内可选项 = 整组选项（usable 组）+ raw 成员选项（label 带 count，同旧渲染） */
+export function visualGroupSelectableOptions(group: VisualTypeGroup): VisualSelectOption[] {
+  const head = visualGroupOptionOf(group)
+  const rest = group.items.map((i) => ({ value: i.value, label: `${i.value}${i.count ? ` (${i.count})` : ''}` }))
+  return head ? [head, ...rest] : rest
+}
+
+/** 选中值 → /material/list 过滤参数：哨兵 → purpose=product（不带 visual_type，
+ *  两参互斥不叠加——口径不同时叠加会收窄成空集）；raw → visual_type；
+ *  '' → 都不带（=全部）。 */
+export function visualFilterParams(selected: string): { visualType: string; purpose: string } {
+  const v = String(selected || '').trim()
+  if (v === VISUAL_GROUP_OPTION_VALUE) return { visualType: '', purpose: 'product' }
+  return { visualType: v, purpose: '' }
 }
 
 /** 从选中条目提取去重的数值型 material_id（供 /material/delete ids 批量）：

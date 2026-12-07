@@ -46,6 +46,8 @@ import {
   shotRangeText,
   shotDurationText,
   groupVisualTypes,
+  visualGroupSelectableOptions,
+  visualFilterParams,
   collectMaterialIds,
 } from '@/composables/materialLibraryLogic'
 
@@ -97,7 +99,9 @@ const categoryOpts = ref<string[]>([])
 const imgVisualType = ref('')
 const visualTypeOpts = ref<Array<{ value: string; count: number }>>([])
 /** 2026-12-03 用户裁决方案 2：将 raw 枚举按场景大类（可用/电商/需重处理/杂图/其他）
- *  聚合后分组展示；选中仍回具体 visual_type（optgroup 仅视觉分组，不影响筛选值） */
+ *  聚合后分组展示；2026-12-06 用户裁决：「可直接六视图」组内加〔整组〕真实选项，
+ *  选中走 purpose=product 服务端口径（visual_type 与 purpose 互斥映射见
+ *  visualFilterParams），其余组仍回具体 visual_type */
 const visualTypeGroups = computed(() => groupVisualTypes(visualTypeOpts.value))
 async function loadDistinctOpts(): Promise<void> {
   const [b, m, c, vt] = await Promise.all([
@@ -142,6 +146,9 @@ async function run(p = page.value): Promise<void> {
       total.value = -1 // 镜头命中不参与 /material/list 分页
       return
     }
+    // 视觉分类选中值 → 过滤参数（2026-12-06 用户裁决：〔整组〕哨兵 → purpose=product
+    // 服务端产品图口径，raw → visual_type，'' → 都不带；仅图片 tab 生效）
+    const vf = visualFilterParams(mType.value === 'image' ? imgVisualType.value : '')
     const r = await fetchMaterialGrid({
       search: kw.value,
       brand: brand.value,
@@ -150,9 +157,9 @@ async function run(p = page.value): Promise<void> {
       mediaType: mType.value,
       page: page.value,
       size: PAGE_SIZE,
-      purpose: '',
+      purpose: vf.purpose,
       // 2026-12-03 用户裁决：图片视觉分类动态筛选（仅图片 tab；''=全部）
-      visualType: mType.value === 'image' ? imgVisualType.value : '',
+      visualType: vf.visualType,
       // 2026-12-03 用户裁决：关键词+嵌入向量混合检索（并发两路去重合并）
       hybrid: true,
     })
@@ -609,13 +616,13 @@ function oRunAction(): void {
           v-if="tab === 'image'"
           v-model="imgVisualType"
           class="mlib-input mlib-input--sm"
-          title="按 AI 分析 + 路径特征的视觉分类筛选图片；全部=不做分类过滤"
+          title="按 AI 分析 + 路径特征的视觉分类筛选图片；全部=不做分类过滤；〔整组〕白底/透明/产品=服务端产品图口径（purpose=product，底型白名单+宽高比闸，实得 total 以服务端为准）"
           @change="runFromFirst()"
         >
           <option value="">全部</option>
           <optgroup v-for="g in visualTypeGroups" :key="g.key" :label="`${g.label}（共 ${g.total}）`">
-            <option v-for="o in g.items" :key="o.value" :value="o.value">
-              {{ o.value }}{{ o.count ? ` (${o.count})` : '' }}
+            <option v-for="o in visualGroupSelectableOptions(g)" :key="o.value" :value="o.value">
+              {{ o.label }}
             </option>
           </optgroup>
         </select>
@@ -699,14 +706,11 @@ function oRunAction(): void {
               @click="copyMetaText(materialMetaHash(preview))"
             >Hash：{{ materialMetaHash(preview) }}</span>
           </div>
-          <button class="mlib-btn mlib-btn--full" :disabled="actionDisabled" :title="selectedCount ? '下载勾选的全部素材' : '下载当前预览素材'" @click="runAction()">
-            {{ actionLabel }}
-          </button>
-          <div v-if="dlNote" class="mlib-dl-note" :title="dlNote">{{ dlNote }}</div>
         </div>
       </div>
 
-      <!-- 底部：全选/取消全选 + 已选计数 + 分页器（同「选择素材」弹窗口径） -->
+      <!-- 底部：全选/取消全选 + 已选计数 + 分页器 + 下载（2026-12-07 用户裁决：
+           下载钮下移与分页同一行线、对齐预览列宽度；同「选择素材」弹窗口径） -->
       <div class="mlib-pager">
         <div class="mlib-pager-side">
           <button class="mlib-btn mlib-btn--ghost" :disabled="!items.length" @click="selectPageAll()">全选本页</button>
@@ -714,10 +718,18 @@ function oRunAction(): void {
           <button class="mlib-btn mlib-btn--danger" :disabled="!selectedCount || delBusy" :title="'删除勾选的全部素材（同时删 NAS 源文件，不可恢复）'" @click="deleteSelected()">{{ delBusy ? '删除中…' : `删除所选${selectedCount ? `（${selectedCount}）` : ''}` }}</button>
           <span class="mlib-pager-info">已选 {{ selectedCount }} 项（跨页保留）</span>
         </div>
-        <div v-if="hasPager" class="mlib-pager-side">
+        <div class="mlib-pager-spacer" />
+        <div v-if="hasPager" class="mlib-pager-side mlib-pager-side--pager">
           <span class="mlib-pager-info">共 {{ total }} 条 · 第 {{ page }}/{{ totalPages }} 页</span>
           <button class="mlib-btn mlib-btn--ghost" :disabled="page <= 1 || loading" @click="prevPage()">上一页</button>
           <button class="mlib-btn mlib-btn--ghost" :disabled="page >= totalPages || loading" @click="nextPage()">下一页</button>
+        </div>
+        <!-- 下载位：与预览列同宽同列（分页行线下移对齐，2026-12-07 用户裁决） -->
+        <div class="mlib-pager-side mlib-pager-side--download">
+          <button class="mlib-btn" :disabled="actionDisabled" :title="selectedCount ? '下载勾选的全部素材' : '下载当前预览素材'" @click="runAction()">
+            {{ actionLabel }}
+          </button>
+          <div v-if="dlNote" class="mlib-dl-note" :title="dlNote">{{ dlNote }}</div>
         </div>
       </div>
     </div>
@@ -796,24 +808,28 @@ function oRunAction(): void {
               {{ [oPreview.duration_sec ? `${oPreview.duration_sec}s` : '', oPreview.width && oPreview.height ? `${oPreview.width}×${oPreview.height}` : '', oPreview.provider || ''].filter(Boolean).join(' · ') }}
             </span>
           </div>
-          <button class="mlib-btn mlib-btn--full" :disabled="oDlBusy || (!oSelectedCount && !oPreview)" :title="oSelectedCount ? '下载勾选的全部素材' : '下载当前预览素材'" @click="oRunAction()">
-            {{ oActionLabel }}
-          </button>
-          <div v-if="oDlNote" class="mlib-dl-note" :title="oDlNote">{{ oDlNote }}</div>
         </div>
       </div>
 
-      <!-- 底部：全选/取消全选 + 已选计数 + 页码（在线接口无总量，到空页为止） -->
+      <!-- 底部：全选/取消全选 + 已选计数 + 页码 + 下载（2026-12-07 用户裁决：
+           下载钮下移与页码同一行线、对齐预览列宽度；在线接口无总量，到空页为止） -->
       <div class="mlib-pager">
         <div class="mlib-pager-side">
           <button class="mlib-btn mlib-btn--ghost" :disabled="!oItems.length" @click="oSelectPageAll()">全选本页</button>
           <button class="mlib-btn mlib-btn--ghost" :disabled="!oSelectedCount" @click="oClearSelection()">取消全选</button>
           <span class="mlib-pager-info">已选 {{ oSelectedCount }} 项（跨页保留）</span>
         </div>
-        <div class="mlib-pager-side">
+        <div class="mlib-pager-spacer" />
+        <div class="mlib-pager-side mlib-pager-side--pager">
           <span class="mlib-pager-info">第 {{ oPage }} 页</span>
           <button class="mlib-btn mlib-btn--ghost" :disabled="oPage <= 1 || oLoading" @click="runOnline(oPage - 1)">上一页</button>
           <button class="mlib-btn mlib-btn--ghost" :disabled="oLoading || !oHasMore" @click="runOnline(oPage + 1)">下一页</button>
+        </div>
+        <div class="mlib-pager-side mlib-pager-side--download">
+          <button class="mlib-btn" :disabled="oDlBusy || (!oSelectedCount && !oPreview)" :title="oSelectedCount ? '下载勾选的全部素材' : '下载当前预览素材'" @click="oRunAction()">
+            {{ oActionLabel }}
+          </button>
+          <div v-if="oDlNote" class="mlib-dl-note" :title="oDlNote">{{ oDlNote }}</div>
         </div>
       </div>
     </div>
@@ -830,6 +846,9 @@ function oRunAction(): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  /* 预览列宽度单一事实源（.mlib-preview 与 .mlib-pager-side--download 共用——
+     分页侧右缘对齐网格|预览分割线、下载列与预览列同宽，见 2026-12-07 用户裁决） */
+  --mlib-preview-w: 300px;
   /* 2026-11-13 用户裁决: 占满工具 pane（height:100% 型工具页, ToolTabPane 注释口径）——
      分页/选择工具行钉到页底, 网格吃掉全部剩余高度（此前 320px/300px 预算留白=底部空条） */
   flex: 1 1 auto;
@@ -1022,10 +1041,10 @@ function oRunAction(): void {
 }
 
 .mlib-preview {
-  flex: 0 0 300px;
   /* 预览列宽度恒定的关键：杀掉 flex 自动最小宽（min-width:auto 时，媒体内在宽度
      参与 min-content 且不认百分比上限——1920 宽的素材会把列撑到近千像素、把左侧
      网格挤扁；不同分辨率点一下抖一下，2026-11-14 用户报障根因） */
+  flex: 0 0 var(--mlib-preview-w);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1106,6 +1125,17 @@ function oRunAction(): void {
   flex-wrap: wrap;
 }
 .mlib-pager-side { display: flex; align-items: center; gap: var(--space-2); }
+/* 行内布局（2026-12-07 用户裁决）：spacer 弹性占位把分页侧与下载侧推到右侧；
+   分页侧右缘=网格|预览分割线（下载侧占预览列宽 + 容器 12px 列间距），
+   下载侧与预览列同宽同列，下载钮与分页同一行线 */
+.mlib-pager-spacer { flex: 1 1 0; min-width: 0; }
+.mlib-pager-side--download {
+  flex: 0 0 var(--mlib-preview-w);
+  min-width: 0;
+  justify-content: flex-start;
+}
+.mlib-pager-side--download .mlib-btn { flex: 0 0 auto; }
+.mlib-pager-side--download .mlib-dl-note { flex: 1 1 auto; min-width: 0; }
 .mlib-pager-info { font-size: 12px; color: var(--muted-foreground); }
 
 .mlib-state {

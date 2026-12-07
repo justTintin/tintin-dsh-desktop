@@ -4,7 +4,14 @@
 // 先红后绿（IRON-04）：正向（items 主形态）+ 边界（裸数组/value·name 键/去重/count 兜底/空输入）。
 import { describe, expect, it } from 'vitest'
 import { pickVisualTypes } from '../src/composables/workbenchChatContext'
-import { groupVisualTypes, visualScenarioOf } from '../src/composables/materialLibraryLogic'
+import {
+  VISUAL_GROUP_OPTION_VALUE,
+  groupVisualTypes,
+  visualFilterParams,
+  visualGroupOptionOf,
+  visualGroupSelectableOptions,
+  visualScenarioOf,
+} from '../src/composables/materialLibraryLogic'
 
 describe('pickVisualTypes（/material/visual_types 容错解析）', () => {
   it('主形态：{items:[{visual_type,count}]} 保序提取 value+count', () => {
@@ -119,5 +126,44 @@ describe('groupVisualTypes（场景聚合）', () => {
     const snapshot = JSON.stringify(src)
     groupVisualTypes(src)
     expect(JSON.stringify(src)).toBe(snapshot)
+  })
+})
+
+describe('整组可选（2026-12-06 用户裁决：〔整组〕哨兵 → purpose=product 服务端产品图口径）', () => {
+  const groups = groupVisualTypes([
+    { value: '白底透明图', count: 94785 },
+    { value: '电商上架图', count: 72688 },
+    { value: '白底图', count: 11812 },
+  ])
+  const usable = groups.find((g) => g.key === 'usable')!
+  const ecommerce = groups.find((g) => g.key === 'ecommerce')!
+
+  it('仅 usable 组有整组选项（哨兵值不与 raw 撞名），其余组 null 不加', () => {
+    expect(visualGroupOptionOf(usable)?.value).toBe(VISUAL_GROUP_OPTION_VALUE)
+    expect(VISUAL_GROUP_OPTION_VALUE.startsWith('__')).toBe(true)
+    expect(visualGroupOptionOf(ecommerce)).toBeNull()
+    expect(visualGroupOptionOf({ ...usable, key: 'misc' })).toBeNull()
+  })
+
+  it('usable 组选项列表=〔整组〕在首 + raw 成员沿旧渲染（label 含 count）', () => {
+    const opts = visualGroupSelectableOptions(usable)
+    expect(opts[0]).toEqual({ value: VISUAL_GROUP_OPTION_VALUE, label: '〔整组〕白底/透明/产品（产品图口径）' })
+    expect(opts.slice(1)).toEqual([
+      { value: '白底透明图', label: '白底透明图 (94785)' },
+      { value: '白底图', label: '白底图 (11812)' },
+    ])
+    // 无整组选项的组只含 raw 成员
+    expect(visualGroupSelectableOptions(ecommerce)).toEqual([
+      { value: '电商上架图', label: '电商上架图 (72688)' },
+    ])
+  })
+
+  it('选中值 → 过滤参数映射：哨兵 → purpose=product 且不带 visual_type（两口径互斥不叠加）', () => {
+    expect(visualFilterParams(VISUAL_GROUP_OPTION_VALUE)).toEqual({ visualType: '', purpose: 'product' })
+  })
+  it('raw 值 → visual_type、purpose 空；\'\' → 都不带（=全部）', () => {
+    expect(visualFilterParams('白底透明图')).toEqual({ visualType: '白底透明图', purpose: '' })
+    expect(visualFilterParams('')).toEqual({ visualType: '', purpose: '' })
+    expect(visualFilterParams('  ')).toEqual({ visualType: '', purpose: '' })
   })
 })
