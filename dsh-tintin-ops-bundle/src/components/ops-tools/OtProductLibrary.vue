@@ -198,6 +198,9 @@ onMounted(() => {
     if (saved.editingId) void P.loadSixViews(saved.editingId)
   }
   void P.loadTree()
+  // 兜底开关回显服务端定时配置（2026-12-06 用户裁决：勾选框与服务端
+  // schedule 持久配置双向同步；读失败保持本地缺省，状态行报错）
+  void P.loadSixFallbackConfig()
   refreshServerUrl()
 })
 
@@ -422,10 +425,12 @@ function onDelete() {
                 :title="P.editingId.value ? '打开素材图库：左侧图片拖到右侧视图位绑定（已有图=替换），一次弹窗可填满六个视图' : '请先在左侧选择产品'"
                 @click="onSearchGallery"
               >🖼 从图库选择</button>
-              <label class="six-opt" title="素材库匹配永远第一优先；此开关只决定缺图时是否网络搜图兜底（服务端缺省=关）">
-                <input type="checkbox" v-model="P.allowWeb.value" /> 网络搜图兜底</label>
-              <label class="six-opt" title="素材库匹配永远第一优先；此开关只决定缺图时是否 AI 生成兜底（服务端缺省=开）">
-                <input type="checkbox" v-model="P.allowAi.value" /> AI 生成兜底</label>
+              <label class="six-opt" title="素材库匹配永远第一优先；此开关=缺图时是否网络搜图兜底。与服务端定时配置双向同步（挂载回显、勾选即保存），手动生成与定时任务同口径">
+                <input type="checkbox" v-model="P.allowWeb.value" :disabled="!!P.sixCfgSaving.value"
+                  @change="void P.saveSixFallbackConfig()" /> 网络搜图兜底</label>
+              <label class="six-opt" title="素材库匹配永远第一优先；此开关=缺图时是否 AI 生成兜底。与服务端定时配置双向同步（挂载回显、勾选即保存），手动生成与定时任务同口径">
+                <input type="checkbox" v-model="P.allowAi.value" :disabled="!!P.sixCfgSaving.value"
+                  @change="void P.saveSixFallbackConfig()" /> AI 生成兜底</label>
               <button
                 class="btn primary"
                 :disabled="P.sixAssembling.value || !P.editingId.value"
@@ -468,6 +473,7 @@ function onDelete() {
             @close="sixPickOpen = false"
             @assign="onSixAssign"
           />
+          <div v-if="P.sixCfgStatus.value" class="mine-status">{{ P.sixCfgStatus.value }}</div>
           <div v-if="P.sixStatus.value" class="mine-status">{{ P.sixStatus.value }}</div>
         </div>
 

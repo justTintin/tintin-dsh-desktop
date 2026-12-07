@@ -35,6 +35,10 @@ import {
   searchResultLabel,
   treeToNodes,
   validateItem,
+  buildSchedulePutBody,
+  describeScheduleFallbacks,
+  extractScheduleConfig,
+  scheduleFallbackFlags,
   type ProductItem,
   type ProductSixViewEntry,
   type ProductTreeNode,
@@ -99,10 +103,18 @@ export function useOpsProductLibrary() {
   const sixAssembling = ref(false)
   const sixUploading = ref('')       // 正在上传替换的视角名（''=空闲）
   const sixStatus = ref('')
-  // 组装兜底开关（ViewsAssembleIn，客户端缺省=服务端缺省口径 2026-10-10 对齐）：
-  // 素材库匹配永远第一优先且不可关；allow_web 网络搜图缺省关、allow_ai AI 生成缺省开
+  // 组装兜底开关（2026-12-06 用户裁决：与服务端定时配置双向同步——此前是
+  // 纯客户端单次参数，服务端定时任务/views feeder 走 GET/PUT
+  // /api/product-library/schedule 持久配置，两端互不知晓；现挂载回显 +
+  // 勾选即保存。素材库匹配永远第一优先且不可关；缺省口径 web=关、ai=开）：
   const allowWeb = ref(false)
   const allowAi = ref(true)
+  const sixCfgLoading = ref(false)
+  const sixCfgSaving = ref(false)
+  const sixCfgStatus = ref('')
+  const sixCfgSynced = ref(false)  // 服务端是否上报了兜底字段（false=按缺省口径回显）
+  let lastGoodWeb = false          // 最近一次确认的服务端值（保存失败回滚锚点）
+  let lastGoodAi = true
 
   /* ── machine_id 路径参数（懒加载缓存） ── */
   let machineId = ''
@@ -546,6 +558,63 @@ export function useOpsProductLibrary() {
     }
   }
 
+  /* ── 兜底开关 ↔ 服务端定时配置（2026-12-06 用户裁决，契约见
+       opsProductLibraryLogic.ts 尾注）────────────────────────────── */
+
+  /** 挂载回显：GET /api/product-library/schedule → 兜底开关。
+   *  读取失败不改本地值（保持缺省/上次值），状态行显式报错。 */
+  async function loadSixFallbackConfig(): Promise<void> {
+    const t = getTintin()
+    if (!t?.server) { sixCfgStatus.value = '预览环境：无 IPC'; return }
+    sixCfgLoading.value = true
+    try {
+      const data = await callJson(() => t.server.get('/api/product-library/schedule', {}))
+      const cfg = extractScheduleConfig(data)
+      const flags = scheduleFallbackFlags(cfg)
+      lastGoodWeb = flags.web
+      lastGoodAi = flags.ai
+      allowWeb.value = flags.web
+      allowAi.value = flags.ai
+      sixCfgSynced.value = flags.synced
+      sixCfgStatus.value = flags.synced
+        ? `已同步服务端定时配置：${describeScheduleFallbacks(flags.web, flags.ai)}`
+        : '服务端未上报兜底字段，按缺省口径回显（网络搜图=关、AI 生成=开）'
+    } catch (e) {
+      sixCfgStatus.value = `兜底配置读取失败，勾选框保持本地值：${(e as Error)?.message || e}`
+    } finally {
+      sixCfgLoading.value = false
+    }
+  }
+
+  /** 勾选即保存：GET 读当前持久配置 → 合并两个受管开关 → PUT 回写。
+   *  GET 失败/形状读不出一律不 PUT（盲发全量体可能在全量替换语义下冲掉
+   *  enabled/time/sync/mine 等未读到字段），并回滚勾选框到最近确认值。 */
+  async function saveSixFallbackConfig(): Promise<void> {
+    if (sixCfgSaving.value) return
+    const t = getTintin()
+    if (!t?.server) { sixCfgStatus.value = '预览环境：无 IPC'; return }
+    sixCfgSaving.value = true
+    const nextWeb = allowWeb.value
+    const nextAi = allowAi.value
+    try {
+      const data = await callJson(() => t.server.get('/api/product-library/schedule', {}))
+      const cfg = extractScheduleConfig(data)
+      if (!cfg) throw new Error('响应中未读到定时配置字段，拒绝盲写覆盖')
+      const body = buildSchedulePutBody(cfg, nextWeb, nextAi)
+      await callJson(() => t.server.put('/api/product-library/schedule', body))
+      lastGoodWeb = nextWeb
+      lastGoodAi = nextAi
+      sixCfgSynced.value = true
+      sixCfgStatus.value = `已保存到服务端定时配置：${describeScheduleFallbacks(nextWeb, nextAi)}`
+    } catch (e) {
+      allowWeb.value = lastGoodWeb
+      allowAi.value = lastGoodAi
+      sixCfgStatus.value = `兜底配置保存失败，已回滚勾选：${(e as Error)?.message || e}`
+    } finally {
+      sixCfgSaving.value = false
+    }
+  }
+
   /** 上传替换单个视图：POST views/{view}/upload（multipart file）。
    *  纯替换语义（用户裁决 2026-10-10）：客户端不传 auto_assemble（服务端缺省
    *  false）——只换这张，其余五张一张不动；补缺/重生成由用户点「生成/重新生成」
@@ -680,6 +749,7 @@ export function useOpsProductLibrary() {
     // 六视图
     sixViews, sixMissing, sixLoading, sixAssembling, sixUploading, sixStatus,
     allowWeb, allowAi, assembleSixViews, deleteSixView, uploadSixView, bindSixViewFromMaterial,
+    sixCfgLoading, sixCfgSaving, sixCfgStatus, sixCfgSynced, loadSixFallbackConfig, saveSixFallbackConfig,
     loadSixViews, // LRU discard 重建后的状态恢复用（2026-11-13 方案 B：快照恢复选中/表单，六视图从服务端回读）
     // Excel 导入
     importing, importStatus, importExcel, downloadImportTemplate,

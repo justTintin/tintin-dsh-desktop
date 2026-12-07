@@ -439,3 +439,75 @@ export function productSixViewSlots(views: ProductSixViewEntry[]): ProductSixVie
   }
   return slots
 }
+
+/* ── 六视图兜底配置 ↔ 服务端定时配置（2026-12-06 用户裁决：勾选框与服务端
+     schedule 持久配置双向同步——此前勾选框是纯客户端单次参数，服务端定时
+     任务/views feeder 用的是持久配置，两端互不知晓）。
+     契约依据（铁律 12-③）：dsh-tintin-media-bundle api-contract.generated.ts
+     14868-14900——PUT /api/product-library/schedule ScheduleBody 全字段
+     {enabled,time,sync,mine,views,views_feeder,views_allow_web,views_allow_ai}；
+     GET 响应 schema=unknown（FastAPI OpenAPI 未定形），2026-12-06 本机 spike
+     连接超时未实测 → 按铁律 14 未验证接触面容错处理：顶层或 config/schedule
+     嵌套均可读，未上报字段不写回；形状读不出=拒绝写（缺失即显式报错，铁律 2）。 ── */
+
+/** ScheduleBody 全部已知字段（契约权威字段名，PUT 只在这些键上读写） */
+const SCHEDULE_BODY_KEYS = [
+  'enabled', 'time', 'sync', 'mine', 'views', 'views_feeder', 'views_allow_web', 'views_allow_ai',
+] as const
+
+/** 从 GET /schedule 响应提取配置对象：顶层含任一 ScheduleBody 字段=顶层；
+ *  否则尝试 config/schedule 嵌套对象；都读不出=null（形状未知/离线） */
+export function extractScheduleConfig(data: unknown): Record<string, unknown> | null {
+  const read = (v: unknown): Record<string, unknown> | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    const o = v as Record<string, unknown>
+    return SCHEDULE_BODY_KEYS.some((k) => k in o) ? o : null
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const top = data as Record<string, unknown>
+  return read(top) ?? read(top.config) ?? read(top.schedule)
+}
+
+/** 严格布尔读取（非 boolean=null，不静默转义） */
+export function scheduleBool(v: unknown): boolean | null {
+  return typeof v === 'boolean' ? v : null
+}
+
+export interface ScheduleFallbackFlags {
+  web: boolean
+  ai: boolean
+  /** 服务端是否上报了兜底字段（false=按缺省口径回显，状态行显式提示） */
+  synced: boolean
+}
+
+/** 兜底开关回显值：服务端上报字段用服务端值；未上报回落 views/assemble 缺省
+ *  口径（契约 15371-15384：allow_web=false、allow_ai=true）并标 synced=false */
+export function scheduleFallbackFlags(cfg: Record<string, unknown> | null): ScheduleFallbackFlags {
+  const web = cfg ? scheduleBool(cfg.views_allow_web) : null
+  const ai = cfg ? scheduleBool(cfg.views_allow_ai) : null
+  return { web: web ?? false, ai: ai ?? true, synced: web !== null || ai !== null }
+}
+
+/** GET→合并→PUT 体：只回写 GET 实际上报的 ScheduleBody 字段（未上报键一律
+ *  不带——全量替换语义未知，少发优于多发）+ 两个受管开关的新值 */
+export function buildSchedulePutBody(
+  cfg: Record<string, unknown> | null,
+  allowWeb: boolean,
+  allowAi: boolean,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  if (cfg) {
+    for (const k of SCHEDULE_BODY_KEYS) {
+      if (k === 'views_allow_web' || k === 'views_allow_ai') continue
+      if (k in cfg) body[k] = cfg[k]
+    }
+  }
+  body.views_allow_web = allowWeb
+  body.views_allow_ai = allowAi
+  return body
+}
+
+/** 状态行文案：兜底开关中文摘要 */
+export function describeScheduleFallbacks(web: boolean, ai: boolean): string {
+  return `网络搜图=${web ? '开' : '关'}、AI 生成=${ai ? '开' : '关'}`
+}
