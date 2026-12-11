@@ -1,3 +1,4 @@
+import { OFFICE_SKILL_UNPACKED, OFFICIAL_CUA_UNPACKED } from './upstream-family.ts'
 /** Read, audit and verify the archived Next payload after Electron Builder assembled it from the prepared tree. */
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
@@ -5,24 +6,36 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { basename as posixBasename, dirname as posixDirname } from 'node:path/posix'
 import { getRawHeader } from '@electron/asar'
-import { nextRuntimeFileExclusion, type NextPackagingTarget } from './runtime-file-policy.ts'
-import { DESKTOP_RUNTIME_FILE, parseDesktopRuntime, verifyPayload, type DesktopRuntimeDescriptor, type DesktopRuntimeFile, type NextRelease, type PayloadEntry, type PayloadSource, type VerifyPayloadOptions } from '../src/runtime-tree.ts'
+import { nextRuntimeFileExclusion, nextRuntimePackageExclusion, type NextPackagingTarget, type RuntimePackageConstraints } from './runtime-file-policy.ts'
+import { macPackageCpus, type MacPackageArch } from './mac-runtime.ts'
+import { DESKTOP_RUNTIME_FILE, parseDesktopRuntime, readDesktopRuntime, verifyPayload, type DesktopRuntimeDescriptor, type DesktopRuntimeFile, type NextRelease, type PayloadEntry, type PayloadSource, type VerifyPayloadOptions } from '../src/runtime-tree.ts'
 
 /** Application-relative directory holding the prepared payload that Electron Builder archives verbatim. */
 export const PAYLOAD_DIR = '.desktop-build/payload'
 
 /**
  * Architectures whose native dependencies one Next package carries.
- * macOS releases are universal and the Yarn tree installs both Darwin CPU variants, so even a
- * single-architecture directory build ships both; Windows releases are x64 only.
+ * A macOS package carries one CPU or, as the universal application, both; Windows releases are x64 only.
  * @param platform - Electron platform being packaged.
  * @param hostArch - Build host architecture, used for platforms without a release target.
+ * @param macArch - The macOS package; universal unless one CPU is selected.
  * @returns Platform and architectures recorded in the payload descriptor.
  */
-export function nextPackagingTarget(platform: NodeJS.Platform, hostArch: string = process.arch): NextPackagingTarget {
-  if (platform === 'darwin') return { platform, archs: ['arm64', 'x64'] }
+export function nextPackagingTarget(platform: NodeJS.Platform, hostArch: string = process.arch, macArch: MacPackageArch = 'universal'): NextPackagingTarget {
+  if (platform === 'darwin') return { platform, archs: macPackageCpus(macArch) }
   if (platform === 'win32') return { platform, archs: ['x64'] }
   return { platform, archs: [hostArch] }
+}
+
+/**
+ * Target of the payload prepared for the package being built, as its sealed descriptor records it. Electron
+ * Builder's hooks package whatever was prepared, so they read the target from there rather than deriving it again.
+ * @param projectDir - Application package directory.
+ * @returns Platform and architectures of the prepared payload.
+ */
+export function preparedPackagingTarget(projectDir: string): NextPackagingTarget {
+  const { platform, archs } = readDesktopRuntime(join(projectDir, ...PAYLOAD_DIR.split('/'), DESKTOP_RUNTIME_FILE))
+  return { platform, archs }
 }
 
 interface AsarFile { readonly size: number; readonly offset?: string; readonly executable?: boolean; readonly unpacked?: boolean }
@@ -61,21 +74,33 @@ export function archivedPayload(resourcesDir: string): ArchivedPayload {
         const stat = lstatSync(physical, { throwIfNoEntry: false })
         if (stat === undefined || !stat.isFile()) throw new Error(`Next payload: unpacked entry ${path} has no physical file`)
         entries.set(path, { path, unpacked: true, executable: process.platform !== 'win32' && (stat.mode & 0o111) !== 0,
-          read: () => readFileSync(physical) })
+          read: () => readFileSync(physical),
+          readHeader: (bytes) => {
+            const unpackedFd = openSync(physical, 'r')
+            try {
+              const buffer = Buffer.alloc(bytes)
+              return buffer.subarray(0, readSync(unpackedFd, buffer, 0, bytes, 0))
+            } finally {
+              closeSync(unpackedFd)
+            }
+          } })
         continue
       }
       const { size } = node
       const offset = Number(node.offset)
-      entries.set(path, { path, unpacked: false, executable: node.executable === true, read: () => {
-        const buffer = Buffer.alloc(size)
+      const readSlice = (length: number): Buffer => {
+        const buffer = Buffer.alloc(length)
         let done = 0
-        while (done < size) {
-          const read = readSync(descriptor(), buffer, done, size - done, dataOffset + offset + done)
+        while (done < length) {
+          const read = readSync(descriptor(), buffer, done, length - done, dataOffset + offset + done)
           if (read === 0) throw new Error(`Next payload: truncated archive entry ${path}`)
           done += read
         }
         return buffer
-      } })
+      }
+      entries.set(path, { path, unpacked: false, executable: node.executable === true,
+        read: () => readSlice(size),
+        readHeader: bytes => readSlice(Math.min(bytes, size)) })
     }
   }
   visit(header, '')
@@ -157,6 +182,8 @@ function isNativeImage(head: Buffer): boolean {
  * the Connector project. All of them need physical files.
  */
 const REQUIRED_UNPACKED = [
+  ...OFFICIAL_CUA_UNPACKED === undefined ? [] : [OFFICIAL_CUA_UNPACKED],
+  ...OFFICE_SKILL_UNPACKED === undefined ? [] : [OFFICE_SKILL_UNPACKED],
   /^scripts\/node-bin\//u, /^assets\//u, /^build\//u, /^node_modules\/pnpm\//u,
   /^node_modules\/@agents-anywhere\/dsh-bridge-next\/lib\/bundled-connector\//u,
   // The Creator preset mounts this package's skills through the Host's filesystem service, which stats with bigint
@@ -177,9 +204,44 @@ const REQUIRED_UNPACKED = [
 const ALLOWED_ROOT_ENTRIES = new Set(['assets', 'build', 'cordis.patch.yml', DESKTOP_RUNTIME_FILE, 'host.cordis.patch.yml', 'lib', 'node_modules', 'package.json', 'scripts'])
 
 /**
+ * Resolve a dependency as Node does from a packaged manifest: the package's own node_modules, then each enclosing one.
+ * @param source - Assembled payload.
+ * @param fromManifest - Payload path of the requesting package's manifest.
+ * @param name - Dependency name.
+ * @returns Payload path of the dependency's manifest, or undefined when none is packaged.
+ */
+function packagedManifest(source: PayloadSource, fromManifest: string, name: string): string | undefined {
+  let parent = posixDirname(fromManifest)
+  while (true) {
+    const candidate = `${parent === '.' ? '' : `${parent}/`}node_modules/${name}/package.json`
+    if (source.entry(candidate) !== undefined) return candidate
+    if (parent === '.') return undefined
+    parent = posixDirname(parent)
+  }
+}
+
+/**
+ * Check that every packaged sharp can load on Linux. The WebAssembly build is optional and packaging
+ * omits the native Linux backends, so without this a package whose build is missing, or from another
+ * sharp release, would leave image processing unable to load without failing the build.
+ * @param source - Assembled payload.
+ * @param sharpManifests - Payload paths of every packaged `sharp` manifest.
+ * @returns Problems, one line each.
+ */
+function linuxSharpProblems(source: PayloadSource, sharpManifests: readonly string[]): string[] {
+  const version = (path: string): string => String((JSON.parse(source.entry(path)!.read().toString('utf8')) as { version?: unknown }).version)
+  return sharpManifests.flatMap((manifest) => {
+    const backend = packagedManifest(source, manifest, '@img/sharp-wasm32')
+    if (backend === undefined) return [`${manifest}: sharp ${version(manifest)} has no packaged @img/sharp-wasm32 to run on Linux`]
+    return version(backend) === version(manifest) ? [] : [`${backend}: ${version(backend)} does not match sharp ${version(manifest)} at ${manifest}`]
+  })
+}
+
+/**
  * Audit an assembled payload: only the declared root entries may exist, nothing the Desktop file
- * policy omits may be present, and native code and shell-executed files must be unpacked, because
- * Electron's archive view serves only its own `fs` and `dlopen`, not child processes.
+ * policy omits may be present, native code and shell-executed files must be unpacked, because
+ * Electron's archive view serves only its own `fs` and `dlopen`, not child processes, and every sharp
+ * of a Linux package must find the WebAssembly build of its own release.
  * @param source - Assembled payload.
  * @param target - Platform and architectures of the package.
  * @returns Problems, one line each; empty when the payload passes.
@@ -187,17 +249,30 @@ const ALLOWED_ROOT_ENTRIES = new Set(['assets', 'build', 'cordis.patch.yml', DES
 export function auditNextPayload(source: PayloadSource, target: NextPackagingTarget): string[] {
   const problems: string[] = []
   const strayRoots = new Set<string>()
+  const sharpManifests: string[] = []
   for (const entry of source.list()) {
     const root = entry.path.split('/')[0] ?? ''
     if (!ALLOWED_ROOT_ENTRIES.has(root)) { strayRoots.add(root); continue }
+    if (target.platform === 'linux' && /(?:^|\/)node_modules\/sharp\/package\.json$/u.test(entry.path)) sharpManifests.push(entry.path)
     if (entry.path.startsWith('node_modules/')) {
       const reason = nextRuntimeFileExclusion(entry.path.slice('node_modules/'.length), target)
       if (reason !== undefined) problems.push(`${entry.path}: ${reason} must not be packaged`)
+      if (entry.path.endsWith('/package.json')) {
+        const parts = entry.path.split('/')
+        const packageParts = parts.slice(parts.lastIndexOf('node_modules') + 1)
+        const nameParts = packageParts[0]?.startsWith('@') ? 2 : 1
+        if (packageParts.length === nameParts + 1) {
+          const manifest = JSON.parse(entry.read().toString('utf8')) as RuntimePackageConstraints
+          const packageReason = nextRuntimePackageExclusion(manifest, target)
+          if (packageReason !== undefined) problems.push(`${entry.path}: ${packageReason} must not be packaged`)
+        }
+      }
     }
     if (entry.unpacked) continue
     if (REQUIRED_UNPACKED.some(pattern => pattern.test(entry.path))) problems.push(`${entry.path}: must be unpacked beside app.asar`)
-    else if (isNativeImage(entry.read().subarray(0, 4))) problems.push(`${entry.path}: native code is packed inside app.asar`)
+    else if (isNativeImage(entry.readHeader ? entry.readHeader(4) : entry.read().subarray(0, 4))) problems.push(`${entry.path}: native code is packed inside app.asar`)
   }
+  problems.push(...linuxSharpProblems(source, sharpManifests))
   return [...[...strayRoots].sort().map(root => `${root}: outside the declared application files`), ...problems]
 }
 
@@ -208,13 +283,13 @@ export function auditNextPayload(source: PayloadSource, target: NextPackagingTar
  */
 export function verifyNextPayload(source: PayloadSource): void {
   // `host.cordis.patch.yml` and `scripts/node-bin` are read from the packaged application by the
-  // Host: the overlay swaps the official webserver for Next's private loopback one, and the shims
-  // put a `node` on the package manager's PATH. Both are invisible to a `yarn start` run, which
-  // resolves them in the source tree, so only this check keeps them in the payload.
-  for (const path of ['lib/main.js', 'lib/host.js', 'lib/client.js', 'lib/preload-app.cjs', 'lib/preload-shell.cjs',
-    'lib/native-ui/index.html', 'cordis.patch.yml', 'host.cordis.patch.yml',
+  // Host: the overlay swaps the official webserver for Next's private loopback one and mounts the
+  // startup-entries row, and the shims put a `node` on the package manager's PATH. All are invisible
+  // to a `yarn start` run, which resolves them in the source tree, so only this check keeps them in the payload.
+  for (const path of ['lib/main.js', 'lib/host.js', 'lib/client.js', 'lib/preload-app.cjs', 'lib/preload-shell.cjs', 'lib/preload-platform-account.cjs',
+    'lib/native-ui/index.html', 'lib/startup-entries.js', 'cordis.patch.yml', 'host.cordis.patch.yml',
     'scripts/node-bin/node', 'scripts/node-bin/node.cmd',
-    'assets/tray-iconTemplate.png', 'assets/tray-icon-blue.png']) {
+    'assets/tray-iconTemplate.png', 'assets/tray-icon-blue.png', 'assets/classic/tray-iconTemplate.png', 'assets/classic/tray-icon-blue.png']) {
     if (source.entry(path) === undefined) throw new Error(`Missing Next payload: ${path}`)
   }
   const queued = ['package.json']
@@ -235,14 +310,7 @@ export function verifyNextPayload(source: PayloadSource): void {
     const required = [...Object.keys(data.dependencies ?? {}),
       ...Object.keys(data.peerDependencies ?? {}).filter(name => optionalPeers[name]?.optional !== true)]
     for (const name of required) {
-      let parent = posixDirname(manifestPath)
-      let found: string | undefined
-      while (true) {
-        const candidate = `${parent === '.' ? '' : `${parent}/`}node_modules/${name}/package.json`
-        if (source.entry(candidate) !== undefined) { found = candidate; break }
-        if (parent === '.') break
-        parent = posixDirname(parent)
-      }
+      const found = packagedManifest(source, manifestPath, name)
       if (found === undefined) {
         if (Object.hasOwn(data.optionalDependencies ?? {}, name)) continue
         throw new Error(`Missing packaged dependency ${name} required by ${String(data.name)}`)

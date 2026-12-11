@@ -8,7 +8,6 @@
 // runner child alone.
 
 import { formatUnexpectedHostExit, startIsolatedDesktopHost } from './host-process.ts'
-import { boundWebServerPort } from './web-server-port.ts'
 import * as desktopOffice from './desktop-office.ts'
 import { desktopPrimaryRuntime, resolveDesktopOfficeConfig } from './desktop-office.ts'
 import { app, crashReporter, safeStorage, session, shell } from 'electron'
@@ -1434,6 +1433,11 @@ async function start(): Promise<void> {
         preparationHooks,
       )
     }
+    if (prepared.legacyWebRuntimeSources !== undefined) {
+      electronLogger.info(
+        `${BIN_NAME}: re-targeted Connection from the retired webRuntime service to webStartup; outdated layers: ${prepared.legacyWebRuntimeSources.join(', ')}`,
+      )
+    }
     // Desktop setup has its own per-Profile trigger, independent of account state.
     // The official page checks that trigger before showing its own account flow.
     const setupWizardState = safeModePaths === undefined
@@ -1833,7 +1837,10 @@ async function start(): Promise<void> {
               ))
             },
             readWeb: () => {
-              const port = boundWebServerPort(hostCtx.webServer)
+              const port = hostCtx.webServer.port
+              if (port === undefined) {
+                throw new Error('dsh-plugin-desktop: the WebServer has not bound a port')
+              }
               const lan = lanHttps.snapshot()
               const lanOrigins = lan.state === 'ready' && lan.actualPort !== null
                 ? desktopLanBrowserUrls(lan.actualPort, lan.addresses)

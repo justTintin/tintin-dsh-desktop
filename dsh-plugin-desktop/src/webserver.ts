@@ -12,8 +12,14 @@ import WebServer, {
 import { decideDesktopBrowserAccess } from './desktop-browser-access.ts'
 import { DESKTOP_WEB_PORT_RETRY_LIMIT } from './desktop-port.ts'
 
-function isAddressInUse(cause: unknown): boolean {
-  return (cause as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE'
+/**
+ * Bind failures that mean "this port is unavailable", not "binding is broken".
+ * Windows reports ports inside Hyper-V/WinNAT excluded ranges as `EACCES` even
+ * though no process owns them (`netsh interface ipv4 show excludedportrange`).
+ */
+function isPortUnavailable(cause: unknown): boolean {
+  const code = (cause as NodeJS.ErrnoException | null)?.code
+  return code === 'EADDRINUSE' || code === 'EACCES'
 }
 
 /** Close an unbound server left behind by a failed listen attempt. */
@@ -79,10 +85,6 @@ export class DesktopWebServer extends WebServer {
   }
 
   override register(route: WebRoute): () => void {
-    // 0.2.2 routes may carry a `resource` instead of a `handler` (WebResourceRoute);
-    // the host dispatches those with its own resource pipeline, so only wrap real
-    // handler routes and pass anything else straight through.
-    if (typeof route.handler !== 'function') return super.register(route)
     return super.register({
       ...route,
       handler: this.traceHttp(String(route.path), async (req, res) => {
@@ -93,9 +95,6 @@ export class DesktopWebServer extends WebServer {
   }
 
   override registerFallback(handler: WebRoute['handler']): () => void {
-    // 0.2.2 的 fallback 同时接受处理器函数与 `{ resource }` 对象两种形态；
-    // 对象形态走宿主自己的资源管线，只包函数形态。
-    if (typeof handler !== 'function') return super.registerFallback(handler as never)
     return super.registerFallback(this.traceHttp('fallback', async (req, res) => {
       if (!this.permits(req)) return rejectBrowserRequest(res)
       await handler(req, res)
@@ -123,13 +122,17 @@ export class DesktopWebServer extends WebServer {
         await super[Service.init]()
         return
       } catch (cause) {
-        const nextPort = requestedPort + attempt + 1
-        if (!isAddressInUse(cause)
-          || attempt >= DESKTOP_WEB_PORT_RETRY_LIMIT
-          || nextPort > 65_535) {
-          throw cause
-        }
+        if (!isPortUnavailable(cause)) throw cause
         closeFailedServer(this)
+        const nextPort = requestedPort + attempt + 1
+        if (attempt >= DESKTOP_WEB_PORT_RETRY_LIMIT || nextPort > 65_535) {
+          // A Windows excluded range is usually wider than the sequential
+          // window, so finish with one OS-assigned port instead of failing
+          // startup; Electron reads the bound port from the Host either way.
+          this.desktopConfig.port = 0
+          await super[Service.init]()
+          return
+        }
         this.desktopConfig.port = nextPort
       }
     }

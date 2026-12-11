@@ -35,9 +35,15 @@ it('prepares request inventory for Desktop-owned entries and private-manifest pl
         } }, {});
         return (await provider.prepare({})).value.packages;
       };
-      // The Desktop package resolves from the installation, so its own entries
-      // are inventoried even before the Profile resolver attaches.
-      assert.deepEqual(await collect([desktop.name]), []);
+      // dsh 0.2.1-alpha.2 omits an unresolvable package with one warning
+      // instead of failing the whole request.
+      const omitted = async (names, pattern) => {
+        assert.deepEqual(await collect(names), []);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], pattern);
+      };
+      // A standalone Profile has no physical copy of the Desktop package.
+      await omitted([desktop.name], /cannot resolve active package/);
       release = installProfilePackageResolver(baseUrl);
       assert.deepEqual(await collect([
         desktop.name, desktop.name + '/terminal', desktop.name + '/pnpm',
@@ -51,11 +57,13 @@ it('prepares request inventory for Desktop-owned entries and private-manifest pl
       }));
       writeFileSync(join(plugin, 'index.js'), 'throw new Error("inventory evaluated plugin")');
       assert.deepEqual(await collect(['private-manifest-plugin']), [{ name: 'private-manifest-plugin', version: '1.2.3' }]);
-      assert.deepEqual(await collect(['inventory-nonexistent-package']), []);
+      await omitted(['inventory-nonexistent-package'], /cannot resolve.*package/);
       writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'private-manifest-plugin', exports: './index.js' }));
+      // 0.2.1-alpha.2 reports a named package without a version instead of rejecting it.
       assert.deepEqual(await collect(['private-manifest-plugin']), [{ name: 'private-manifest-plugin' }]);
+      assert.deepEqual(warnings, []);
       release(); release = undefined;
-      assert.deepEqual(await collect([desktop.name]), []);
+      await omitted([desktop.name], /cannot resolve active package/);
       console.log('request inventory passed');
     } finally { release?.(); rmSync(root, { recursive: true, force: true }); }
   `

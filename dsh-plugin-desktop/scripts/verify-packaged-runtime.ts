@@ -97,6 +97,7 @@ export const ALLOWED_SMART_UNPACK_PACKAGE_PREFIXES = [
   'node_modules/@img/sharp-',
   'node_modules/@koromix/koffi-',
   'node_modules/@vscode/ripgrep-',
+  'node_modules/meshcall-router-',
   'node_modules/node-addon-require-builtin-',
 ] as const
 
@@ -322,53 +323,6 @@ function packagedRuntimeRunnable(context: PackagedRuntimeContext): boolean {
 }
 
 /**
- * Chromium (Electron) lowers its own integrity level to LOW when the packaged
- * app is started from an elevated context — measured on this host: the same
- * electron.exe runs at S-1-16-4096 when its launcher is an elevated console or
- * a scheduled task, while node/cmd/powershell children stay at High. Windows
- * no-write-up then rejects every create/write with EPERM, which is what killed
- * the packaged smoke and, through it, the whole packaging run.
- *
- * A DACL grant does NOT help: the object itself must carry a Low mandatory
- * label. Lowering the scratch root integrity level is the documented way to
- * share a directory downward, and subdirectories created later inherit the
- * label, so the child can build its fixture tree inside. Best-effort by design:
- * a missing icacls (or a non-Windows host) must not change smoke behavior.
- * @param directory - the scratch root handed to the packaged child.
- */
-function lowerScratchIntegrityLevel(directory: string): void {
-  if (process.platform !== 'win32') return
-  try {
-    spawnSync('icacls', [directory, '/setintegritylevel', '(OI)(CI)Low'], { windowsHide: true })
-  } catch {
-    // no icacls: the child keeps the integrity it was started with
-  }
-}
-
-/**
- * File-system work on a freshly packaged, unsigned executable can be refused
- * outright by the host. Such a refusal is environmental and short-lived, so a
- * refused check is retried a bounded number of times with a pause between
- * attempts; wrong output with a zero exit stays an immediate failure, so real
- * defects are never masked and the final error still carries attempts=N.
- */
-function retryablePackagedSmokeFailure(result: PackagedElectronResult): boolean {
-  if (result.error !== undefined) return true
-  if (result.status === 0) return false
-  return TRANSIENT_DENIAL_PATTERN.test(result.stderr)
-}
-
-const PACKAGED_SMOKE_ATTEMPTS = 6
-/* 重试间隔：这类拒绝通常是秒级的（例如文件刚写出、宿主的实时防护正在处理它），
-   紧挨着重试没有意义，必须留出时间窗口。 */
-const PACKAGED_SMOKE_RETRY_DELAY_MS = 2000
-const TRANSIENT_DENIAL_PATTERN = /EPERM|EACCES|EBUSY/u
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-/**
  * Execute the real packaged runtime through Electron's supported RunAsNode
  * path. This proves DSH and pnpm can load from the packaged application root,
  * the upstream Profile proxy selects Electron, and native dependencies resolve.
@@ -383,12 +337,10 @@ export function smokePackagedElectronRuntime(
   const executable = resolvePackagedExecutablePath(context)
   const runtimeRoot = resolvePackagedRuntimeRoot(context)
   const smokeHome = mkdtempSync(join(tmpdir(), 'dsh-packaged-cli-'))
-  lowerScratchIntegrityLevel(smokeHome)
   const environment = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
     DSH_HOME: smokeHome,
-    DSH_PACKAGED_SMOKE_ROOT: smokeHome,
     DSH_TELEMETRY_DISABLED: '1',
   }
   const checks = [
@@ -427,13 +379,7 @@ export function smokePackagedElectronRuntime(
   ] as const
   try {
     for (const check of checks) {
-      let result = run(executable, ['--expose-internals', check.entry, ...check.args], environment)
-      let attempt = 1
-      while (attempt < PACKAGED_SMOKE_ATTEMPTS && retryablePackagedSmokeFailure(result)) {
-        attempt += 1
-        sleepSync(PACKAGED_SMOKE_RETRY_DELAY_MS)
-        result = run(executable, ['--expose-internals', check.entry, ...check.args], environment)
-      }
+      const result = run(executable, ['--expose-internals', check.entry, ...check.args], environment)
       if (result.error !== undefined) {
         throw new Error(`dsh-plugin-desktop: packaged ${check.label} smoke could not start`, {
           cause: result.error,
@@ -442,7 +388,7 @@ export function smokePackagedElectronRuntime(
       if (result.status !== 0 || !check.accepts(result.stdout)) {
         throw new Error(
           `dsh-plugin-desktop: packaged ${check.label} smoke failed with status ${String(result.status)}; `
-          + `signal=${String(result.signal ?? null)}; attempts=${String(attempt)}; `
+          + `signal=${String(result.signal ?? null)}; `
           + `stdout=${JSON.stringify(result.stdout.trim())}; stderr=${JSON.stringify(result.stderr.trim())}`,
         )
       }
@@ -455,14 +401,7 @@ export function smokePackagedElectronRuntime(
       )
     }
   } finally {
-    // Cleanup is best-effort: a real-time security filter can still hold the files
-    // the child just wrote (EBUSY/EPERM). Failing to delete a throwaway temp root is
-    // not a packaging defect, so it must not fail the build; the OS temp cleanup owns it.
-    try {
-      rmSync(smokeHome, { recursive: true, force: true })
-    } catch {
-      // leave the temp root to the system
-    }
+    rmSync(smokeHome, { recursive: true, force: true })
   }
 }
 
@@ -946,7 +885,7 @@ export function verifyPackagedAgentsAnywhere(
 /**
  * Check the interpreter payloads Electron Builder copied beside the application as extra resources:
  * every CPU this platform ships declares the platform, CPU and product version with Node, pnpm and
- * the Office resources. Linux ships no payload and passes with none.
+ * the Office resources.
  * @param context - Electron Builder's afterPack or afterAllArtifactBuild context.
  * @returns The verified payload CPUs.
  */
