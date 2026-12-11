@@ -44,8 +44,10 @@ export const MARKS: Record<string, { viewBox: string; d: string; parts?: { d: st
 };
 
 /** An agent drawn with its maker's mark (Settings → Agents). The own key has a key, not a mark. */
-/* TinTin智能体跟 openfilm 同标(聊天弹层 ModelPopover 的 ChatAgentIcon 同款口径; 2026-12-04 用户裁决)。 */
-export const AGENT_MARK: Readonly<Record<string, string>> = { codex: 'openai', 'tintin-agent': 'openfilm' };
+/* TinTin智能体不在这张表里: 它画的是应用图标本身(AgentsSection 的 AgentMark → TinTinAppIcon, 彩色位图),
+   不是单色标。2026-12-11 用户裁决: 原「tintin-agent 跟 openfilm 同标」(2026-12-04)退役——那个 F 形标是
+   OpenFilm 品牌; 聊天侧 BrandLogo 自 2026-10-30 起本就是应用图标, 两侧自此一致。 */
+export const AGENT_MARK: Readonly<Record<string, string>> = { codex: 'openai' };
 
 /** The mark an agent is drawn with: its own, or its maker's. */
 export const agentMark = (id: string): string => AGENT_MARK[id] ?? id;

@@ -5,6 +5,7 @@ import { useT } from '@/i18n';
 import type { HostAgent, HostAgentDiagnosis } from '@/lib/host';
 import { agentMark } from '@/lib/provider-marks';
 import { ProviderMark } from './ProviderMark';
+import { TinTinAppIcon } from './TinTinAppIcon';
 import { DialogClose, DialogIdentity } from './DialogIdentity';
 import { SettingsButton, SettingsLinkButton } from './ui';
 import { AgentModelMenu } from './AgentModelMenu';
@@ -62,7 +63,7 @@ export function AgentConnectionHelp({ agent, status, report, checking, hint, err
       }}>
       <DialogClose label={words('close')} onClose={onClose} />
       <div className="shrink-0 px-7 pt-7">
-        <DialogIdentity name={agentName} mark={<ProviderMark id={agentMark(agent.id)} size={24} />} website={website} actions={actions} status={connectionStatus} />
+        <DialogIdentity name={agentName} mark={agent.id === 'tintin-agent' ? <TinTinAppIcon tile={48} radius={12} /> : <ProviderMark id={agentMark(agent.id)} size={24} />} website={website} actions={actions} status={connectionStatus} />
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain px-7 py-5 text-[14px] leading-relaxed text-[var(--text-muted)]">
         <AgentUpdateDetails agent={agent} />

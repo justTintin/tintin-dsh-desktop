@@ -34,6 +34,7 @@ const PLAN_AGENTS: readonly HostAgentId[] = ['codex'];
 const WAITING_HINTS: Partial<Record<HostAgentId, string>> = { minimax: 'settings.agents.waitingHintMinimax', codebuddy: 'settings.agents.waitingHintCodebuddy' };
 import { ProviderMark } from './ProviderMark';
 import { agentMark } from '@/lib/provider-marks';
+import { TinTinAppIcon } from './TinTinAppIcon';
 import { SettingsSelect } from './SettingsSelect';
 import { SettingsButton, SettingsField, SettingsGroup, SettingsInset, SettingsItem, SettingsLinkButton, SettingsPage, SettingsStatus, SettingsSwitch, settingsError } from './ui';
 import { AgentConnectionHelp } from './AgentConnectionHelp';
@@ -64,8 +65,10 @@ function useHostAgents(): HostAgent[] | null {
  *  一并计入(2026-12-04 用户裁决: 默认=TinTin智能体)——不进来会被整行丢弃, 设置页只剩 DeepSeek Harness。 */
 const OWN: readonly HostAgentId[] = ['tintin-agent', 'codex', 'claude', 'copilot', 'cursor', 'opencode', 'codebuddy', 'qwen', 'kimi', 'minimax', 'deepseek', 'antigravity'];
 const MORE_ORDER: Partial<Record<HostAgentId, number>> = { 'tintin-agent': 0, antigravity: 1, deepseek: 2 };
-/** whose maker's mark is its company's */
+/** whose maker's mark is its company's; TinTin智能体 the app's own icon (2026-12-11 用户裁决: 原「跟 openfilm 同标」
+ *  (2026-12-04)退役——那个 F 形标是 OpenFilm 品牌; 应用图标自带底色, 直接填满行的 mark 底座) */
 function AgentMark({ id }: { id: HostAgentId }) {
+  if (id === 'tintin-agent') return <TinTinAppIcon tile={36} radius={8} />;
   return id === 'byok' ? <KeyRound size={16} /> : <ProviderMark id={agentMark(id)} size={17} />;
 }
 
