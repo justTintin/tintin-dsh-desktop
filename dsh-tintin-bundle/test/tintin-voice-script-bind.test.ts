@@ -69,6 +69,8 @@ function makeVoiceTable(opts: { audioId?: string; bindError?: string } = {}) {
 }
 
 describe('voice:cloneBatch · script_id 绑定（2026-11-29 服务端接口）', () => {
+  // 本组三个用例走真实文件 I/O（临时目录 + wav 读写 + 克隆批处理），空闲时 ~0.5-1s；
+  // 全量并发/机器高载下曾突破 vitest 默认 5s 误报超时（2026-12-08）——显式放宽到 20s。
   it('任务带 scriptId → 请求体带 script_id；X-Audio-Id 回传为 audioIds（逐条按 videoPath 归属，多脚本不串）', async () => {
     const { clone, ttsCalls } = makeVoiceTable({ audioId: '4242' })
     const refPath = join(dir, 'ref.wav')
@@ -87,7 +89,7 @@ describe('voice:cloneBatch · script_id 绑定（2026-11-29 服务端接口）',
     expect(res.audioIds).toEqual({ [out1]: 4242, [out2]: 4242 })
     expect(res.bindErrors).toEqual({})
     expect(res.results[out1]).toBe(out1)
-  })
+  }, 20000)
 
   it('任务不带 scriptId → 请求体无 script_id（向后兼容，旧路径不受影响）', async () => {
     const { clone, ttsCalls } = makeVoiceTable()
@@ -101,7 +103,7 @@ describe('voice:cloneBatch · script_id 绑定（2026-11-29 服务端接口）',
     expect(ttsCalls).toHaveLength(1)
     expect('script_id' in ttsCalls[0]!.body).toBe(false)
     expect(res.audioIds).toEqual({})
-  })
+  }, 20000)
 
   it('绑定失败（服务端 X-Audio-Bind-Error）→ 声音照常返回，bindErrors 带原文（不静默）', async () => {
     const { clone } = makeVoiceTable({ bindError: '入库失败：db locked' })
@@ -114,7 +116,7 @@ describe('voice:cloneBatch · script_id 绑定（2026-11-29 服务端接口）',
     }])
     expect(res.results[out]).toBe(out) // 声音照常返回
     expect(res.bindErrors).toEqual({ [out]: '入库失败：db locked' })
-  })
+  }, 20000)
 })
 
 // ── 宿主接线源码契约（渲染层契约在 media-bundle 的 tintin-montage-voice-binding 用例）──

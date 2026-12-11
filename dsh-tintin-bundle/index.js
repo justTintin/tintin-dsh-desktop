@@ -895,10 +895,14 @@ export async function apply(ctx, config) {
         const body = Buffer.concat(chunks)
         try {
           // 分面调用面（2026-11-14）：multipart 上传按请求头面值解析服务端地址。
+          // 上传超时放宽 600s（2026-12-08 报障：96MB 素材 /imitate/upload 预上传
+          // Request timeout——缺省 30s 是短 API 口径，低上行线路上 socket 停滞即断；
+          // 600s 对齐包内宽口径。timeout=socket 空闲超时非总时长，活跃传输不受限。）
           const scope = readRequestScope(req)
           const result = await tintinScope.run(scope, () => httpRequest(upstreamMethod, targetPath, {
             body,
             headers: req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {},
+            timeout: 600000,
           }))
           sendJson(res, 200, { result: result.data })
         } catch (error) {
