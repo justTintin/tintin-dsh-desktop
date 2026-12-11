@@ -1505,7 +1505,7 @@ describe('recovery bundle selection stays out of profile composition', () => {
 })
 
 /*
- * TinTin (2026-12-12): the root `test` command must keep reaching every TinTin workspace.
+ * TinTin (2026-12-11): the root `test` command must keep reaching every TinTin workspace.
  *
  * Upstream's root script names only its own packages (it has no TinTin workspaces), so an upstream sync that takes the
  * root scripts verbatim drops every `dsh-tintin-*` package from the root command without any failure — the root gate
