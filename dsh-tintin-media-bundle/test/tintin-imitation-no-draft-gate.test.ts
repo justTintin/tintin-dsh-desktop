@@ -43,3 +43,40 @@ describe('仿视频九宫格人工确认退役', () => {
     expect(parent).not.toContain('confirmDraftAndSubmitVideos')
   })
 })
+
+// 智能混剪复制卡同款契约（2026-12-08 用户裁决：SmartMontage 链路自 ImitationVideo
+// 复制衍生——复制时的退役裁决不得回潜；组合函数名差异=sm.* 调用前缀）
+describe('智能混剪复制卡·九宫格人工确认退役同款契约', () => {
+  const smGenSteps = readFileSync(new URL('../src/components/media-tools/SmartMontageGenSteps.vue', import.meta.url), 'utf8')
+  const smParent = readFileSync(new URL('../src/components/media-tools/SmartMontage.vue', import.meta.url), 'utf8')
+
+  it('第 3 步面板不再有九宫格卡/人工确认/下载/重新生成/提示词列表入口', () => {
+    for (const banned of [
+      '确认九宫粗稿',
+      '重新生成九宫格图',
+      '下载九宫格图',
+      '九宫格提示词',
+      'draftGateText',
+      'draftGateVisible',
+      'confirm-draft',
+      'regen-storyboard',
+    ]) {
+      expect(smGenSteps).not.toContain(banned)
+    }
+  })
+
+  it('首尾帧阶段标为阶段①（模板不残留阶段②）', () => {
+    expect(smGenSteps).toContain('阶段① 已确认')
+    const template = smGenSteps.slice(smGenSteps.indexOf('<template>'))
+    expect(template).not.toContain('阶段②')
+  })
+
+  it('父组件保留粗稿自动确认→自动续跑高清首尾帧的链路', () => {
+    expect(smParent).toContain('async function autoConfirmDraft')
+    expect(smParent).toContain('sm.confirmDraft(scriptId.value)')
+    expect(smParent).toContain('startFramesSubmission')
+    expect(smParent).not.toContain('@regen-storyboard')
+    expect(smParent).not.toContain('@confirm-draft')
+    expect(smParent).not.toContain('confirmDraftAndSubmitVideos')
+  })
+})

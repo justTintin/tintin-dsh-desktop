@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // 媒体工具视图根组件（WP-3）：分组卡片网格 + 多 Tab 工作区。
 // 2026-09-24 用户裁决：分组对齐原客户端 views/MediaTools.vue（文案脚本模板/图形/
-// 音频/视频 四组；智能混剪按 A1 裁决永久不移植故不列卡）；未移植卡以「建设中」
+// 音频/视频 四组；智能混剪按 A1 裁决当时不列卡）；未移植卡以「建设中」
 // 角标占位（不可点，恢复一张加一张卡）。已可用：文案智剪、剪映模板、声音克隆、
 // 图像抠图、参考视频下载（2026-09-25 用户裁决随产品资料批次移植）；素材库
 // （2026-09-29 由「音频生成」卡升级：视频/图片素材库 + 音频页原音频生成）。
+// 2026-12-08 用户裁决：恢复「智能混剪」卡（视频组，文案智剪之后）——自仿爆款
+// 视频 V3.5 向导链复制衍生（第 1 步=上传素材并拆解，支持单个/多个素材，分镜按
+// 顺序拼接+口播；见 SmartMontage.vue/useSmartMontage），非 A1 所指旧款智能混剪移植。
 // 2026-11-12 多 Tab 工作区落地（docs/tintin-multitab-workspace.md，2026-11-09
 // 用户裁决；KeepAlive 单实例缓存语义被 tab 多实例取代——2026-10-20 裁决同步废止）：
 // tab 栏替换「返回媒体工具」条；打开卡片=新开 tab；「+」回导航页（无 tab
@@ -12,6 +15,9 @@
 import { onMounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import CopywritingMontage from './components/media-tools/copywriting-montage/CopywritingMontage.vue'
+// 智能混剪（2026-12-08 用户裁决：仿爆款视频链路复制衍生卡——第 1 步上传素材并拆解，
+// 单/多素材分镜顺序拼接+口播；步骤结构与仿爆款视频一致）
+import SmartMontage from './components/media-tools/SmartMontage.vue'
 // 剪映模板卡启用（2026-09-24 用户裁决：去掉「建设中」，可用）：组/子类目两级浏览 +
 // 从剪映同步（预设/文字模板/花字/贴纸/转场/音频）+ 字体（剪映）上传
 import JianYingTemplates from './components/media-tools/JianYingTemplates.vue'
@@ -90,6 +96,8 @@ const GROUPS: Array<{ group: string; tools: ToolCard[] }> = [
     group: '视频',
     tools: [
       { id: 'copywriting-montage', title: '文案智剪', desc: '按文案自动匹配素材，快速生成混剪成片', emoji: '📝', accent: 'linear-gradient(135deg,#10B981 0%,#0EA5E9 100%)' },
+      // 智能混剪（2026-12-08 用户裁决：仿爆款视频链路复制衍生卡，A1「永久不移植」裁决被本次取代）
+      { id: 'smart-montage', title: '智能混剪', desc: '上传素材并拆解 → 分镜脚本+口播 → AI 分镜生成 → 剪映草稿', emoji: '🧩', accent: 'linear-gradient(135deg,#8B5CF6 0%,#3B82F6 100%)' },
       { id: 'imitation-video', title: '仿爆款视频', desc: '原视频拆解 → 仿拍脚本 → AI 分镜生成 → 剪映草稿', emoji: '🎯', accent: 'linear-gradient(135deg,#F43F5E 0%,#F59E0B 100%)' },
       // 仿爆款旧卡已退役（2026-10-02 用户裁决：旧款未投产，V3.5 仿视频向导链取代；
       // 服务端 /viral/clone/* 契约面与类型保留，客户端 UI/composable/logic 移除）
@@ -116,6 +124,7 @@ const { tabs, activeTabId, discarded, hasTabs, openTab, closeTab, activate, goHo
 // 卡 id → 工具组件（tab 内容按 toolId 解析渲染）
 const TOOL_COMPONENTS: Record<string, Component> = {
   'copywriting-montage': CopywritingMontage,
+  'smart-montage': SmartMontage,
   'imitation-video': ImitationVideo,
   'jianying-templates': JianYingTemplates,
   'voice-clone': VoiceClone,

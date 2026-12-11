@@ -32,6 +32,7 @@ vi.mock('../src/components/media-tools/ReversePromptImage.vue', () => ({ default
 vi.mock('../src/components/media-tools/VideoTranscribe.vue', () => ({ default: defineComponent({ name: 'VtStub', render: () => null }) }))
 vi.mock('../src/components/media-tools/SubtitleRemoval.vue', () => ({ default: defineComponent({ name: 'SrStub', render: () => null }) }))
 vi.mock('../src/components/media-tools/ImitationVideo.vue', () => ({ default: defineComponent({ name: 'IvStub', render: () => null }) }))
+vi.mock('../src/components/media-tools/SmartMontage.vue', () => ({ default: defineComponent({ name: 'SmStub', render: () => null }) }))
 vi.mock('../src/components/media-tools/LiveClip.vue', () => ({ default: defineComponent({ name: 'LcStub', render: () => null }) }))
 
 function tab(over: Partial<ToolTab> = {}): ToolTab {
@@ -50,6 +51,8 @@ describe('多 Tab 工作区·App.vue 渲染面', () => {
     expect(html).toContain('媒体工具')
     expect(html).toContain('tool-card')
     expect(html).toContain('仿爆款视频')
+    // 智能混剪卡（2026-12-08 用户裁决：仿爆款链路复制衍生卡，文案智剪后）
+    expect(html).toContain('智能混剪')
     expect(html).not.toContain('tool-tab-bar') // 无 tab 不渲染 tab 栏
     // pane 容器 v-show 常驻（回导航不丢 tab DOM），但无 tab 时隐藏且无子 pane
     expect(html).toContain('tab-panes')
