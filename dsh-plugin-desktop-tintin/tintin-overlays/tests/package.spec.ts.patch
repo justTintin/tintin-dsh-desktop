@@ -1,0 +1,48 @@
+--- a/tests/package.spec.ts
++++ b/tests/package.spec.ts
+@@ -20,7 +20,7 @@ it('declares every official optional bundle as a discoverable, version-aligned i
+ 
+ it('archives the application like upstream Desktop while keeping fuses and native inventory aligned with Stable', () => {
+   const next = read('../package.json'); const stable = read('../../dsh-plugin-desktop/package.json')
+-  expect(next.version).toBe('2.0.24-beta.1')
++  expect(next.version).toBe('0.2.2-rc.5')
+   expect(next.desktopName).toBe(`${next.build.linux.executableName}.desktop`)
+   expect(next.repository).toEqual({ type: 'git', url: stable.repository.url, directory: 'dsh-plugin-desktop-tintin' })
+   expect(next.build.appId).toBe('com.tintin.desktop')
+@@ -49,7 +49,8 @@ it('archives the application like upstream Desktop while keeping fuses and nativ
+   // Unpack patterns are matched below the application directory, so payload-root patterns name the prepared directory.
+   expect(next.build.asarUnpack).toEqual(expect.arrayContaining(['.desktop-build/payload/scripts/node-bin/**/*', '.desktop-build/payload/assets/**/*', '.desktop-build/payload/build/**/*']))
+   expect(next.build.asarUnpack.every((pattern: string) => pattern.startsWith('**/') || pattern.startsWith('.desktop-build/payload/'))).toBe(true)
+-  expect(next.build.afterPack).toBe('./scripts/verify-packaged.ts')
++  // afterPack verifies the archive, then the channel's own hook marks a lite package (scripts/tintin-after-pack.ts).
++  expect(next.build.afterPack).toBe('./scripts/tintin-after-pack.ts')
+   expect(next.build.afterAllArtifactBuild).toBe('./scripts/verify-fuses.ts')
+   expect(next.build.electronFuses).toEqual(stable.build.electronFuses)
+   // Stable's rule already keeps the interpreter payloads and the wheels' .dylibs directories, identical across the two
+@@ -62,9 +63,25 @@ it('archives the application like upstream Desktop while keeping fuses and nativ
+   // A macOS package copies only those of its own CPUs, which packaging stages from the prepared tree for each package.
+   // macOS also carries the manifest copy the updaters shipped in 2.0.14-beta.1 through 2.0.17-beta.1 read beside the archive.
+   expect(next.build.mac.extraResources).toEqual([{ from: PACKAGED_RUNTIME_DIR, to: 'runtime' }, { from: '.desktop-build/payload/package.json', to: 'app/package.json' }])
+-  expect(next.build.win.extraResources).toEqual([{ from: '.desktop-build/runtime', to: 'runtime' }])
++  // TinTin publishes Windows only, and its package carries the film agent's resources beside the runtime:
++  // the media binaries, the OpenFilm runtime, the browser extractors and the lite post-install script.
++  expect(next.build.win.extraResources).toEqual([{ from: '.desktop-build/runtime', to: 'runtime' },
++    { from: 'scripts/download-binaries.ps1', to: 'download-binaries.ps1' },
++    { from: 'build/extractors', to: 'extractors' },
++    { from: 'build/tintin-browser.html', to: 'tintin-browser.html' },
++    { from: 'resources/skills', to: 'skills' },
++    { from: 'tintin-resources/bin', to: 'bin' },
++    { from: 'tintin-resources/mcp', to: 'mcp' },
++    { from: 'tintin-resources/openfilm', to: 'openfilm' },
++    { from: 'tintin-resources/openfilm/node_modules', to: 'openfilm/node_modules' },
++    { from: 'tintin-resources/ext-assets', to: 'ext-assets' },
++    { from: '../dsh-tintin-bundle/lib/openfilm/providers', to: 'openfilm/tintin-provider' }])
+   expect(next.build.linux.extraResources).toEqual([{ from: '.desktop-build/runtime', to: 'runtime' }])
+   expect(next.build.extraResources).toBeUndefined()
++  // The channel's own installer script (the lite step and the user-data section), never Stable's.
++  expect(next.build.nsis.include).toBe('build/installer.nsh')
++  // src/tintin-main.ts builds to the name every launcher and verifier uses; nothing else is an entry to the bootstrap.
++  expect(next.main).toBe('lib/main.js')
+   expect(next.build.mac.signIgnore).toContain('/Contents/Resources/runtime/(?:arm64|x64)/primary-runtime(?:/|$)')
+   expect(next.scripts['prepare:runtime']).toBe('node scripts/prepare-runtime.ts')
+   // Like upstream Desktop's dev launcher, every development launch prepares the payload before the shell starts.

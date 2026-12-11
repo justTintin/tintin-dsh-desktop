@@ -1,0 +1,49 @@
+--- a/tests/updates.spec.ts
++++ b/tests/updates.spec.ts
+@@ -18,6 +18,26 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+   Button: ({ children, ...props }: Record<string, unknown>) => createElement('button', props, children as never),
+ }))
+ 
++// TinTin: src/updates.ts asks the channel's update source instead of the fixed version service
++// (src/tintin/update-source.ts, covered by tintin-update-check.spec.ts and tintin-update-download.spec.ts).
++// Stand in with the two service functions, so the state machine, progress and handoff below stay under test.
++vi.mock('../src/tintin/update-source.ts', async () => {
++  type Check = typeof import('../../dsh-plugin-desktop/src/update-checker.ts')
++  type Download = typeof import('../../dsh-plugin-desktop/src/update-download.ts')
++  const { checkForDesktopUpdate } = await vi.importActual<Check>('../../dsh-plugin-desktop/src/update-checker.ts')
++  const { desktopUpdateFilename, downloadDesktopUpdate } = await vi.importActual<Download>('../../dsh-plugin-desktop/src/update-download.ts')
++  type Options = Record<string, unknown>
++  return {
++    tintinInstallerAssetName: (version: string) => `TinTin-${version}-x64-Setup.exe`,
++    TINTIN_UPDATE_SOURCE: {
++      check: (options: Options) => checkForDesktopUpdate({ ...options, channel: 'beta' } as Parameters<Check['checkForDesktopUpdate']>[0]),
++      download: ({ platform, version, destinationPath, ...rest }: Options & { platform: 'darwin' | 'win32'; version: string; destinationPath: string }) =>
++        downloadDesktopUpdate({ ...rest, platform, version, channel: 'beta',
++          destinationPath: join(dirname(destinationPath), desktopUpdateFilename(platform, version, 'beta')) } as Parameters<Download['downloadDesktopUpdate']>[0]),
++    },
++  }
++})
++
+ const roots: string[] = []
+ const owners: NextUpdates[] = []
+ afterEach(async () => { for (const owner of owners.splice(0)) await owner.dispose(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); vi.useRealTimers() })
+@@ -264,16 +284,16 @@ it('sends a portable Windows copy to the release page with instructions for repl
+   expect(installed).not.toContain('便携版需要手动更新')
+ })
+ it('names the release notes page after the latest channel version reported by the update service', () => {
+-  const releases = 'https://github.com/anywhere-labs/dsh-desktop/releases'
++  const releases = 'https://tintin-gitea.tocmcc.cn/gitea/tintin-dsh-build/releases'
+   expect(releaseNotesUrl()).toBe(releases)
+   for (const version of ['2.0.19-beta.1', '2.0.20-beta.2']) expect(releaseNotesUrl(version)).toBe(`${releases}/tag/v${version}`)
+   // The version comes from a remote response and must not be able to leave the tag path.
+   const hostile = new URL(releaseNotesUrl('9.9.9/../../x?y#z'))
+   expect([hostile.search, hostile.hash]).toEqual(['', ''])
+-  expect(hostile.pathname).toMatch(/^\/anywhere-labs\/dsh-desktop\/releases\/tag\/v[^/]+$/)
++  expect(hostile.pathname).toMatch(/^\/gitea\/tintin-dsh-build\/releases\/tag\/v[^/]+$/)
+ })
+ it('links the release notes beside the update controls in both languages', () => {
+-  const releases = 'https://github.com/anywhere-labs/dsh-desktop/releases'
++  const releases = 'https://tintin-gitea.tocmcc.cn/gitea/tintin-dsh-build/releases'
+   const installed = baseState.version
+   // An installed build ahead of the last release (a source run) is reported the older, published version.
+   const current: NextUpdateState = { phase: 'current', version: '2.0.19-beta.1', installable: true }

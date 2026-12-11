@@ -1,0 +1,57 @@
+--- a/scripts/package.ts
++++ b/scripts/package.ts
+@@ -38,8 +38,11 @@ const APP_ID = (JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8
+  * same version.
+  */
+ const TEST_BUILD_VERSION = process.env.DSH_TINTIN_BUILD_VERSION
+-if (TEST_BUILD_VERSION !== undefined && !/^[0-9]+\.[0-9]+\.[0-9]+-beta(?:\.[0-9]+)?$/u.test(TEST_BUILD_VERSION)) {
+-  throw new Error(`DSH_TINTIN_BUILD_VERSION must be x.y.z-beta or x.y.z-beta.N; received ${TEST_BUILD_VERSION}`)
++// TinTin: a release is the source version plus a build stamp (`0.2.2-rc.5-20261211-2217`), set by
++// scripts/tintin-package.ts; anything else is not a version of this source tree.
++const sourceVersion = (JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')) as { version: string }).version
++if (TEST_BUILD_VERSION !== undefined && TEST_BUILD_VERSION !== sourceVersion && !TEST_BUILD_VERSION.startsWith(`${sourceVersion}-`)) {
++  throw new Error(`DSH_TINTIN_BUILD_VERSION must be ${sourceVersion} or that version plus a build stamp; received ${TEST_BUILD_VERSION}`)
+ }
+ const buildVersion = expectedNextVersion(desktopRoot)
+ const run = (command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): void => {
+@@ -61,6 +64,10 @@ const run = (command: string, args: readonly string[], cwd: string, env: NodeJS.
+   const builderEnv = isBuilder ? { ...env, DSH_NEXT_WINDOWS_FAST_COMPRESSION: '1' } : env
+   packagingStepSync(stage, () => runNextPackagingCommand(command, measuredArgs, cwd, builderEnv, workspaceRoot))
+ }
++// TinTin: Stable's Windows flow opens with the package gate of Stable's own workspace. The installer
++// built here is this channel's, so the gate is this channel's build and frontend check.
++const channelRun = (command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): void =>
++  run(command, args.map(arg => arg.replace(/^workspace dsh-plugin-desktop check:/u, 'workspace dsh-plugin-desktop-tintin check:')), cwd, env)
+ const listCodeSigningIdentities = (env: NodeJS.ProcessEnv): string => {
+   const result = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], { env, encoding: 'utf8' })
+   if (result.error || result.status !== 0) throw result.error ?? new Error('Signing identity discovery failed')
+@@ -135,7 +142,13 @@ const shared = { env: process.env, platform: process.platform, desktopRoot, outp
+ if (mode === 'dir') {
+   await prepareInterpreters()
+   prepareRuntime()
+-  packageDirectory({ cwd: desktopRoot, electronBuilderCli: require.resolve('electron-builder/cli.js'), electronDistPath: join(dirname(require.resolve('electron/package.json')), 'dist') })
++  // TinTin: every package carries the build stamp. The directory flow calls electron-builder itself, so the
++  // version reaches it here the way `run` hands it to the installer flows. Without it electron-builder packages
++  // `x.y.z` while the sealed payload declares `x.y.z-<stamp>`, and afterPack rejects the archive.
++  const versionArgs = TEST_BUILD_VERSION === undefined ? [] : [`--config.extraMetadata.version=${TEST_BUILD_VERSION}`, `--config.buildVersion=${TEST_BUILD_VERSION}`]
++  const versionedRun = ((command: string, args: readonly string[], options: Parameters<typeof spawnSync>[2]) =>
++    spawnSync(command, versionArgs.length === 0 ? args : [...args, ...versionArgs], options)) as typeof spawnSync
++  packageDirectory({ cwd: desktopRoot, electronBuilderCli: require.resolve('electron-builder/cli.js'), electronDistPath: join(dirname(require.resolve('electron/package.json')), 'dist'), run: versionedRun })
+ } else if (mode === 'mac') {
+   // The DMGs this release builds, and the CPUs whose interpreter payloads they carry between them.
+   const releaseArchs = macReleaseArchs(process.env)
+@@ -161,12 +174,12 @@ if (mode === 'dir') {
+     builderCli: require.resolve('electron-builder/cli.js'), verifier: join(desktopRoot, 'scripts/verify-mac-smoke.ts'), nodeExecutable: process.execPath })
+ } else if (mode === 'win') {
+   await prepareInterpreters()
+-  packageWindowsInstaller({ ...createWindowsPackageOptions(), desktopRoot, workspaceRoot, run, prepareRuntime,
++  packageWindowsInstaller({ ...createWindowsPackageOptions(), desktopRoot, workspaceRoot, run: channelRun, prepareRuntime,
+     verifier: join(desktopRoot, 'scripts/verify-win-installer.ts') })
+ } else if (mode === 'win-portable') {
+   await prepareInterpreters()
+   const winOptions = createWindowsPackageOptions()
+-  packageWindowsArtifact({ ...winOptions, env: { ...winOptions.env, DSH_PACKAGE_VERIFY_MODE: 'win-portable' }, desktopRoot, workspaceRoot, run, prepareRuntime,
++  packageWindowsArtifact({ ...winOptions, env: { ...winOptions.env, DSH_PACKAGE_VERIFY_MODE: 'win-portable' }, desktopRoot, workspaceRoot, run: channelRun, prepareRuntime,
+     verifier: join(desktopRoot, 'scripts/verify-win-installer.ts') }, 'zip', 'portable archive')
+ } else if (mode === 'linux') {
+   await prepareInterpreters()

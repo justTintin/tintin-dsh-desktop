@@ -8,7 +8,7 @@ import {
   MAX_UPDATE_DOWNLOAD_BYTES,
   UpdateDownloadError,
   type UpdateArtifactRequest,
-} from '../update-download.ts'
+} from '../../../dsh-plugin-desktop/src/update-download.ts'
 import { resolveTintinInstallerRelease } from './tintin-update-check.ts'
 
 /** Failure categories shared with the fixed-endpoint installer downloads. */

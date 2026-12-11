@@ -13,10 +13,7 @@
 // exists, else the loopback default. Only writes when the file is absent,
 // so a URL the user configured later always wins.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveDesktopChannelHome } from '../desktop-channel-home.ts'
-import { DESKTOP_PRODUCT_IDENTITY } from '../product-identity.ts'
 
 // 2026-11-29 用户裁决「不要设置不存在的地址作为兜底，配置什么就是什么」：删除内置默认地址
 // （曾把 http://192.168.111.31:8000 播种进配置，实测不可达）。只在旧客户端配置里取到真实
@@ -43,18 +40,12 @@ function resolveSeedServerUrl(appDataDir: string | undefined): string {
 }
 
 /**
- * Seed the bridge's own config store when absent, resolving the channel home
- * the same way the mirrored bootstrap will. Provisioning must never block
- * startup; without the seed the first-boot wizard still configures the URL.
+ * Seed the bridge's own config store when absent, below the channel home the
+ * caller resolved the way the mirrored bootstrap will. Provisioning must never
+ * block startup; without the seed the first-boot wizard still configures the URL.
  */
-export function seedTinTinDefaults(appDataDir: string | undefined): void {
+export function seedTinTinDefaults(appDataDir: string | undefined, dshHome: string): void {
   try {
-    const resolution = resolveDesktopChannelHome({
-      identity: DESKTOP_PRODUCT_IDENTITY,
-      environment: process.env,
-      homeDirectory: homedir(),
-    })
-    const dshHome = resolution.homeDir
     const storePath = join(dshHome, 'tintin', 'config.json')
     if (existsSync(storePath)) return
     const serverUrl = resolveSeedServerUrl(appDataDir)

@@ -1,0 +1,39 @@
+--- a/src/updates.ts
++++ b/src/updates.ts
+@@ -1,12 +1,14 @@
+ /** Main-process update ownership survives a stopped or broken Profile Host. */
+ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+ import { join } from 'node:path'
+-import { checkForDesktopUpdate, type UpdateCheckResult, type UpdateRequest } from '../../dsh-plugin-desktop/src/update-checker.ts'
+-import { desktopUpdateFilename, downloadDesktopUpdate, type UpdateArtifactRequest } from '../../dsh-plugin-desktop/src/update-download.ts'
++// TinTin: the version check and the installer download go to the channel's own releases (src/tintin/update-source.ts).
++import type { UpdateCheckResult, UpdateRequest } from '../../dsh-plugin-desktop/src/update-checker.ts'
++import type { UpdateArtifactRequest } from '../../dsh-plugin-desktop/src/update-download.ts'
+ import { getOrCreateDesktopInstallationId } from '../../dsh-plugin-desktop/src/desktop-installation-id.ts'
+ import { atomicJson, privateDirectory, readPrivateFile } from './private-files.ts'
+ import { withUpdateArch, type UpdateArch } from './update-arch.ts'
+ import type { NextUpdateState } from './update-state.ts'
++import { TINTIN_UPDATE_SOURCE, tintinInstallerAssetName } from './tintin/update-source.ts'
+ 
+ export interface NextUpdateOptions {
+   version: string
+@@ -115,7 +117,7 @@ export class NextUpdates {
+     if (this.options.packaged && ['darwin', 'win32'].includes(this.options.platform)) {
+       try { installationId = await getOrCreateDesktopInstallationId(this.options.userData) } catch (error) { this.options.log(error) }
+     }
+-    return checkForDesktopUpdate({ currentVersion: this.options.version, channel: 'beta', installationId,
++    return TINTIN_UPDATE_SOURCE.check({ currentVersion: this.options.version, channel: 'tintin', installationId,
+       request: (url, init) => this.options.request(url, this.withArch(init)), signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })
+   }
+   check(background = false): Promise<void> {
+@@ -158,8 +160,8 @@ export class NextUpdates {
+         const directory = this.directory = await mkdtemp(join(downloads, 'download-'))
+         this.set({ phase: 'downloading', version: result.latestVersion, received: 0, total: undefined })
+         let lastProgress = 0
+-        const path = await downloadDesktopUpdate({ platform, version: result.latestVersion, channel: 'beta',
+-          destinationPath: join(directory, desktopUpdateFilename(platform, result.latestVersion, 'beta')),
++        const path = await TINTIN_UPDATE_SOURCE.download({ platform, version: result.latestVersion, channel: 'tintin',
++          destinationPath: join(directory, tintinInstallerAssetName(result.latestVersion)),
+           request: (url, init) => this.options.artifactRequest(url, this.withArch(init)), expectedSha256: result.installerSha256?.[platform],
+           signal: AbortSignal.any([signal, AbortSignal.timeout(60 * 60_000)]), onProgress: (received, total) => {
+             if (Date.now() - lastProgress < 250 && received !== total) return

@@ -175,7 +175,10 @@ if ((Test-Path (Join-Path $threeDir 'VERSION')) -and (Test-Path (Join-Path $thre
 }
 
 # tintin 一等 provider(包内 bundle 自带源文件 → 拷入 openfilm 树并注册)
-$providerSrc = Join-Path $res 'app\node_modules\dsh-tintin-bundle\lib\openfilm\providers\tintin.mjs'
+# 2026-12-11 随上游 v2.0.24-next: 应用装进 app.asar, PowerShell 读不到包内文件——provider 目录改经
+# extraResources 落在 openfilm\tintin-provider(旧的非 asar 布局路径保留兼容)。
+$providerSrc = Join-Path $res 'openfilm\tintin-provider\tintin.mjs'
+if (-not (Test-Path $providerSrc)) { $providerSrc = Join-Path $res 'app\node_modules\dsh-tintin-bundle\lib\openfilm\providers\tintin.mjs' }
 $provDir = Join-Path $ofModules 'openfilm\studio\server\providers'
 if ((Test-Path $providerSrc) -and (Test-Path (Join-Path $provDir 'index.mjs'))) {
   Copy-Item $providerSrc (Join-Path $provDir 'tintin.mjs') -Force

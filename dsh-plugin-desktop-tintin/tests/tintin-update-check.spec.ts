@@ -11,7 +11,7 @@ import {
   TINTIN_RELEASES_ENDPOINT,
   TINTIN_RELEASES_REPO,
 } from '../src/tintin/tintin-update-check.ts'
-import type { UpdateRequest } from '../src/update-checker.ts'
+import type { UpdateRequest } from '../../dsh-plugin-desktop/src/update-checker.ts'
 
 const INSTALLER_DIGEST = 'a'.repeat(64)
 const SIDECAR_DIGEST = 'b'.repeat(64)

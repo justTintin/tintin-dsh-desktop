@@ -1,6 +1,6 @@
 // tests/openfilm-view-contract.spec.ts — 原生 Studio 视图地址/边界校验
 import { describe, expect, it } from 'vitest'
-import { isOpenFilmBounds, isOpenFilmStudioUrl } from '../src/openfilm-view-contract.ts'
+import { isOpenFilmBounds, isOpenFilmStudioUrl } from '../src/tintin/openfilm-view-contract.ts'
 
 describe('isOpenFilmStudioUrl', () => {
   it('接受本机 Studio 地址', () => {

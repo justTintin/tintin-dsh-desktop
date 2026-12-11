@@ -130,8 +130,6 @@ void loopback
 // 浏览器窗口页面（build/tintin-browser.html，2026-09-28 用户裁决：整体按原客户端
 // 实现——页面承载工具条/左栏/右栏/下载栏，原生视图按页面宿主矩形覆盖）
 let pageHostRect: { x: number; y: number; width: number; height: number } | null = null
-/** 内嵌态原生视图挂载后的宿主回调（main-hook 注入的标题条置顶，见 registerBrowserService options）。 */
-let onNativeViewMounted: (() => void) | null = null
 // 媒体嗅探（SRC webview 注入方案的壳侧等价；按平台分区缓冲，页面拉取；
 // 数据面 IPC 与后台捕获窗口在 sniff-capture.ts）
 
@@ -247,7 +245,6 @@ function layoutBrowserWindow(): void {
     try { win.contentView.addChildView(view) } catch { /* 已挂载 */ }
     // 挂载点统一恢复出声（与 detachPlatformView 的摘下静音配对）
     try { view.webContents.audioMuted = false } catch { /* 销毁竞态 */ }
-    try { onNativeViewMounted?.() } catch { /* 宿主回调异常不阻断挂载 */ }
     return
   }
   const win = browserWindow
@@ -532,7 +529,6 @@ export function embedShow(bounds: EmbedRect): { ok: boolean; error?: string } {
   embedOuterRect = nextRect
   if (!wasActive) {
     try { win.contentView.addChildView(embedPageView) } catch { /* 已挂载 */ }
-    try { onNativeViewMounted?.() } catch { /* 宿主回调异常不阻断挂载 */ }
     // 默认落点（2026-11-13 用户裁决「默认进入应该有默认地址」）：首次进入且从未激活
     // 过任何平台视图 → 导航网页浏览器种子页（此前只有白占位+空地址栏）。重入
     // （KeepAlive，平台视图已有现场）不重播种子——挂回由 layoutBrowserWindow 统一处理。
@@ -568,24 +564,26 @@ export function embedClose(): void {
   if (view && !view.webContents.isDestroyed()) view.webContents.close()
 }
 
-export function registerBrowserService(
-  mainWindow: BrowserWindow,
-  options: {
-    pagePreloadPath?: string
-    /** 内嵌态原生视图（UI 页/平台分区）挂进主窗后的宿主回调——标题条 chrome 层重排回顶层用（2026-11-13 报障：弹层被嵌入视图盖住）。 */
-    onNativeViewMounted?: () => void
-  } = {},
-): void {
-  mainWindowRef = mainWindow
-  pagePreloadPath = options.pagePreloadPath ?? null
-  onNativeViewMounted = options.onNativeViewMounted ?? null
-  // App 深链吞掉注册（进程内一次；registerBrowserService 只在首窗创建时进一次）
-  registerDeepLinkSwallow(ctxLog)
-  probeWebTheme() // 主题初始化+导航探针（web 层真值，2026-11-08 白底修复 §16.23）
+/** 宿主窗口导航后重探主题（web 层真值，2026-11-08 白底修复 §16.23）。 */
+function watchHostTheme(host: BrowserWindow): void {
   try {
     const themeMo = (..._args: unknown[]): void => probeWebTheme()
-    for (const ev of ['dom-ready', 'did-navigate', 'did-navigate-in-page'] as const) mainWindow.webContents.on(ev as 'dom-ready', themeMo)
+    for (const ev of ['dom-ready', 'did-navigate', 'did-navigate-in-page'] as const) host.webContents.on(ev as 'dom-ready', themeMo)
   } catch { /* 窗口生命周期竞态 */ }
+}
+
+/** 新主窗接管内嵌宿主并重挂主题探针（2026-12-11 随上游 v2.0.24-next：Next 壳在恢复模式/首启向导后会销毁并重建主窗，而 registerBrowserService 每进程只进一次）。 */
+export function attachBrowserHostWindow(next: BrowserWindow): void {
+  mainWindowRef = next
+  watchHostTheme(next)
+  probeWebTheme()
+}
+
+export function registerBrowserService(mainWindow: BrowserWindow, options: { pagePreloadPath?: string } = {}): void {
+  pagePreloadPath = options.pagePreloadPath ?? null
+  // App 深链吞掉注册（进程内一次；registerBrowserService 只在首窗创建时进一次）
+  registerDeepLinkSwallow(ctxLog)
+  attachBrowserHostWindow(mainWindow) // 主题初始化+导航探针
   // 下载落盘根（2026-11-08 前移：设置页/下载目录展示在注册早期就要用）
   const workspaceDir = (): string => process.env.TINTIN_WORKSPACE_DIR || join(homedir(), 'Documents', 'tintin-workspace')
   // 设置存储/代理应用/清除数据（2026-11-08 第一批 P0「设置入口」；注册即读盘并应用代理）

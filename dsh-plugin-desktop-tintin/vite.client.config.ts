@@ -2,11 +2,14 @@ import { readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, type Plugin } from 'vite'
+import { ONBOARDING_STYLE_ATTRIBUTE } from './src/client/onboarding-style-scope.ts'
 
 const { name } = JSON.parse(readFileSync('package.json', 'utf8'))
 
-// The official Loader owns styles created inside a client factory. Keep the
-// existing native components' CSS active only while their onboarding is shown.
+// The official Loader owns styles created inside a client factory. Keep the existing native
+// components' CSS active only while the Desktop continuation marks the document root
+// (src/client/onboarding.tsx). Stable's `:root:has(...)` scope would restyle the whole document
+// after every DOM change.
 function onboardingStyles(): Plugin {
   return {
     name: 'desktop-onboarding-styles',
@@ -18,7 +21,7 @@ function onboardingStyles(): Plugin {
         if (asset.type !== 'asset' || !file.endsWith('.css')) continue
         // Within @scope, Tailwind's root theme must target the scope itself.
         const source = String(asset.source).replace(/:root,\s*:host\s*\{/gu, ':scope {')
-        const css = `@scope (:root:has(.dshDesktopOnboardingContent)) { ${source} }`
+        const css = `@scope (:root[${ONBOARDING_STYLE_ATTRIBUTE}]) { ${source} }`
         const install = `const style = document.createElement('style'); style.textContent = ${JSON.stringify(css)}; document.head.appendChild(style);`
         const anchor = 'var exports = module.exports;'
         if (!client.code.includes(anchor)) throw new Error('Missing Desktop client factory')

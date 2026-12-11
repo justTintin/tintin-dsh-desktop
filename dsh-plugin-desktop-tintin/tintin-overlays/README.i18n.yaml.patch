@@ -1,0 +1,8 @@
+--- a/README.i18n.yaml
++++ b/README.i18n.yaml
+@@ -1,3 +1,3 @@
+ # Git blob hashes for the confirmed English and Chinese pair.
+-README.md: 62e45ad26d6085933c7dee36c8e69c35be8748cf
+-README.zh.md: 180f873fae4657e9cdb1d260e29a4b86672c8d78
++README.md: e44b4f0a14c1ecd0f6af278f9d6e6dde7c5f0afd
++README.zh.md: 2b5a1f96bc4d557278e7343df259cd71dd5108d3

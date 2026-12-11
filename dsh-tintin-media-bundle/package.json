@@ -9,6 +9,10 @@
     "./client": "./dist/client.js",
     "./package.json": "./package.json"
   },
+  "files": [
+    "index.js",
+    "dist/**"
+  ],
   "dsh": {
     "client": {
       "inject": [

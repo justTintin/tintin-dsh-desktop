@@ -163,7 +163,10 @@ export async function apply(ctx, config) {
 
   // V9: minimal tool so the agent can invoke it on its own, proving the
   // bundle -> defineTool -> agent orchestration seam (主方案 §3.5a 机制证明).
-  const pingServerTool = defineTool({
+  // 两个探针工具与下方 registerTool 的其它定义一样以「定义」形态交给 registerTool，由它 defineTool
+  // 一次：dsh 0.2.2-rc.5 起 defineTool 即时把平铺 parameters 编译成 JSON Schema，再包一层会把编译
+  // 结果的 type:'object' 当成名为 type 的参数而拒绝（2026-12-11 打包产物自举日志实证）。
+  const pingServerTool = {
     name: 'ping_server',
     description: 'Ping the TinTin bridge host and report liveness (pid and server time). Use to verify the TinTin host plugin is reachable.',
     parameters: {},
@@ -178,10 +181,10 @@ export async function apply(ctx, config) {
     async execute() {
       return { ok: true, pid: process.pid, time: Date.now() }
     },
-  })
+  }
 
   // WP-1: prove the TINTIN_BIN_DIR binary chain end to end — agent-invocable.
-  const ffmpegProbeTool = defineTool({
+  const ffmpegProbeTool = {
     name: 'ffmpeg_probe',
     description: 'Report the resolved ffmpeg binary path and its version, proving the TinTin media binary chain (TINTIN_BIN_DIR) is wired. Use to verify ffmpeg availability before media work.',
     parameters: {},
@@ -203,7 +206,7 @@ export async function apply(ctx, config) {
         child.on('close', (code) => resolve({ ok: code === 0, bin, version: out.split('\n')[0]?.slice(0, 80) }))
       })
     },
-  })
+  }
 
   // ── WP-1 foundation: config seam + server bridge ─────────────────────────
   // Config seam: TinTin's server.url lives in this plugin's Config namespace
@@ -278,7 +281,12 @@ export async function apply(ctx, config) {
   // 态副本会过期（existingIds 永不重转换）、会残损（一次重复键曾把客户端逼进
   // 安全模式）。注册失败单预设隔离：清单页可见，不阻断插件。存量 patch 行与
   // 源目录由壳侧 retirePluginRegisteredPresets 在同一次启动内先行清退。
-  ctx.inject(['agentPresets'], (agentPresets) => {
+  // cordis 的 inject 回调首参是注入作用域的 ctx，服务从它上面取（4.1.0 源码 inject()：
+  // "plugin body called with (ctx, config)"）。旧写法把首参当成服务取 .register，每次都抛
+  // "cannot get property "register" without inject"——2026-11-02 记成「注册表就绪前的时序问题」
+  // 并加了单预设隔离；2026-12-11 打包产物（rc.5）自举日志实测 5 个预设全部 unavailable，而
+  // 无条件打印的成功日志把它盖住。单预设隔离保留，成功日志改按实际注册结果留痕。
+  ctx.inject(['agentPresets'], (scope) => {
     let definitions
     try {
       definitions = loadPresetDefinitions(fileURLToPath(new URL('./presets/', import.meta.url)))
@@ -287,19 +295,16 @@ export async function apply(ctx, config) {
       return undefined
     }
     for (const definition of definitions) {
-      // cordis 4.0.6 守卫下服务代理的属性取用可能在注册表就绪前抛错（0.2.2 实测
-      // "cannot get property register without inject"）——单预设隔离且不致命：
-      // 抛错视为该预设本轮不可注册，插件保持激活（详见启动事故 1102 晚）。
+      // 单预设隔离且不致命：一个预设注册失败，其余照常，插件保持激活。
       try {
-        agentPresets.register(definition).catch((error) => {
-          ctx.logger.warn('tintin-bundle: preset %s registration failed: %s', definition.id, error?.message ?? error)
-        })
+        scope.agentPresets.register(definition).then(
+          () => { ctx.logger.info('tintin-bundle: role preset registered: %s', definition.id) },
+          (error) => { ctx.logger.warn('tintin-bundle: preset %s registration failed: %s', definition.id, error?.message ?? error) },
+        )
       } catch (error) {
         ctx.logger.warn('tintin-bundle: preset %s registration unavailable: %s', definition.id, error?.message ?? error)
       }
     }
-    // 实测锚点（2026-10-21）：45/45 会话回落 standard、无任何日志——注册成功要留痕
-    ctx.logger.info('tintin-bundle: role presets registered: %s', definitions.map((definition) => definition.id).join(','))
     return undefined
   }, 'tintin-bundle: role preset registration')
   // 服务名不存在时 inject 永不回调（静默失效）——超时告警把这次情况暴露出来

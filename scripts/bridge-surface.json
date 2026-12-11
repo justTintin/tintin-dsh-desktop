@@ -1,19 +1,42 @@
 {
-  "comment": "桌面壳 preload 暴露面 × TinTin 消费端桥名的单一事实源（2026-10-20 桥面事故后设立）。exposure.preload = 三包（stable/beta/tintin）preload.ts 必须逐字暴露的桥名全集（preload.spec 全量快照 + verify-bridge-surface 双向把关）；exposure.scoped = 由非主 preload 的页面级 preload 暴露的桥（dshDesktopBrowser 属 browser-page-preload），主 preload 出现即为违规；legacyFallbacks = 已废弃桥名，只允许作为显式降级兜底出现在消费端，且同一文件必须引用 pairedPrimary 现行主桥（防新消费点再写死桥）。",
-  "exposure": {
-    "preload": [
-      "__DSH_HOST_PATHS__",
-      "dshDesktopActions",
-      "__DSH_DIRECTORY_PICKER__",
-      "dshDesktopSaveFilePicker",
-      "dshDesktopFolderPicker",
-      "dshDesktopOpenFilm",
-      "dshDesktopBrowserView",
-      "dshDesktop",
-      "dshDesktopSetup"
+  "comment": "桌面壳 preload 暴露面 × TinTin 消费端桥名的单一事实源（2026-10-20 桥面事故后设立）。壳 = channel 指向的 TinTin 通道包（消费端只跑在它的窗口里；通道内上游那部分 preload 与 Beta 逐字相同，由 verify-desktop-variants 把关）。preloads 按窗口类别登记通道内暴露了桥的 preload 源：main = 主窗口（src/preload-app.ts 及其引入的模块 + TinTin 包装层 src/tintin/tintin-preload-app.ts），scoped = 页面级 preload（browser-page-preload / studio-preload），other = 设置壳、账号窗等消费端不运行的窗口（只要求登记）。exposure.preload / exposure.scoped = 对应类别源内 exposeInMainWorld 字面量的全集，与源双向相等（verify-bridge-surface：源里多出未声明桥 = fail，清单里声明而壳已不暴露 = fail）；legacyFallbacks = 已废弃桥名，只允许作为显式降级兜底出现在消费端，且同一文件必须引用 pairedPrimary 现行主桥（防新消费点再写死桥）。",
+  "channel": "dsh-plugin-desktop-tintin",
+  "preloads": {
+    "main": [
+      "dsh-plugin-desktop-tintin/src/preload-app.ts",
+      "dsh-plugin-desktop-tintin/src/preload-locale.ts",
+      "dsh-plugin-desktop-tintin/src/tintin/tintin-preload-app.ts"
     ],
     "scoped": [
-      "dshDesktopBrowser"
+      "dsh-plugin-desktop-tintin/src/tintin/browser-page-preload.ts",
+      "dsh-plugin-desktop-tintin/src/tintin/studio-preload.ts"
+    ],
+    "other": [
+      "dsh-plugin-desktop-tintin/src/preload-platform-account.ts",
+      "dsh-plugin-desktop-tintin/src/preload-shell.ts"
+    ]
+  },
+  "exposure": {
+    "preload": [
+      "__DSH_DIRECTORY_PICKER__",
+      "__DSH_HOST_PATHS__",
+      "__DSH_LOCALE__",
+      "dshDesktop",
+      "dshDesktopBoot",
+      "dshDesktopBrowserView",
+      "dshDesktopFolderPicker",
+      "dshDesktopOpenFilm",
+      "dshDesktopSaveFilePicker",
+      "dshDesktopSetup",
+      "dshOnboarding",
+      "desktopNext",
+      "dshPlatform"
+    ],
+    "scoped": [
+      "dshDesktopBrowser",
+      "openfilmNative",
+      "tintinBrowserPage",
+      "tintinFilmDir"
     ]
   },
   "legacyFallbacks": [

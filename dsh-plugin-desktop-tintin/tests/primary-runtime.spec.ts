@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zipSync } from 'fflate'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
   downloadPrimaryRuntimeAsset, machOArchitectures, parsePrimaryRuntimeLock, prepareOfficeSkillAssets, primaryRuntimePayloadDigest,
   readPrimaryRuntimeLock, smokePrimaryRuntime, unpackPrimaryRuntimeWheel, type PrimaryRuntimeLock,
@@ -17,8 +17,8 @@ const libraryWheel = Buffer.from('UEsDBAoAAAAAAASeLl0sYMPjDAAAAAwAAAAJAAAAc2FtcG
 const relocatedWheel = Buffer.from('UEsDBAoAAAAAAASeLl3x0Nj9FAAAABQAAAAeAAAAc2FtcGxlLTEuMC5kYXRhL3NjcmlwdHMvc2FtcGxlcmVxdWlyZXMgcmVsb2NhdGlvbgpQSwECHgMKAAAAAAAEni5d8dDY/RQAAAAUAAAAHgAAAAAAAAABAAAApIEAAAAAc2FtcGxlLTEuMC5kYXRhL3NjcmlwdHMvc2FtcGxlUEsFBgAAAAABAAEATAAAAFAAAAAAAA==', 'base64')
 const externalLibraryWheel = Buffer.from('UEsDBBQAAAAAAAAAIVyBOE8OHAAAABwAAAAhAAAAc2FtcGxlLTEuMC5kYXRhL3B1cmVsaWIvc2FtcGxlLnB5cmVxdWlyZXMgbGlicmFyeSByZWxvY2F0aW9uClBLAQIUAxQAAAAAAAAAIVyBOE8OHAAAABwAAAAhAAAAAAAAAAAAAACAAQAAAABzYW1wbGUtMS4wLmRhdGEvcHVyZWxpYi9zYW1wbGUucHlQSwUGAAAAAAEAAQBPAAAAWwAAAAAA', 'base64')
 
-it('pins the Darwin and Windows targets Desktop packages and the distributions the Office smoke imports', () => {
-  for (const target of ['mac-arm64', 'mac-x64', 'win-x64'] as const) expect(lock.targets[target].wheels.length).toBeGreaterThan(0)
+it('pins the Darwin, Windows and Linux targets Next packages and the distributions the Office smoke imports', () => {
+  for (const target of ['mac-arm64', 'mac-x64', 'win-x64', 'linux-x64', 'linux-arm64'] as const) expect(lock.targets[target].wheels.length).toBeGreaterThan(0)
   for (const name of ['numpy', 'pandas', 'python-docx', 'python-pptx', 'openpyxl', 'Pillow', 'lxml', 'XlsxWriter']) expect(lock.pythonPackages).toHaveProperty(name)
 })
 
@@ -76,10 +76,10 @@ it('reports a payload of another platform or CPU as not executed unless a launch
   const root = await mkdtemp(join(tmpdir(), 'desktop-foreign-runtime-'))
   try {
     await writeFile(join(root, 'runtime.json'), JSON.stringify({ desktopVersion: '1.0.0', platform: process.platform === 'win32' ? 'darwin' : 'win32', arch: 'x64',
-      python: '3.12.14', node: '24.21.0', pnpm: '11.8.0', pythonPackages: { numpy: '2.3.5' } }))
+      python: '3.12.14', node: '24.21.0', pnpm: '11.28.5', pythonPackages: { numpy: '2.3.5' } }))
     expect(smokePrimaryRuntime(root)).toBe(false)
     await writeFile(join(root, 'runtime.json'), JSON.stringify({ desktopVersion: '1.0.0', platform: process.platform, arch: process.arch === 'x64' ? 'arm64' : 'x64',
-      python: '3.12.14', node: '24.21.0', pnpm: '11.8.0', pythonPackages: { numpy: '2.3.5' } }))
+      python: '3.12.14', node: '24.21.0', pnpm: '11.28.5', pythonPackages: { numpy: '2.3.5' } }))
     expect(smokePrimaryRuntime(root)).toBe(false)
     // A launcher commits to executing the foreign CPU; the missing interpreter is then an error.
     expect(() => smokePrimaryRuntime(root, { launcher: ['/usr/bin/arch', '-x86_64'] })).toThrow()
@@ -104,6 +104,50 @@ it('extracts a hash-verified cached library without a Python installer or networ
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('retries a terminated response body and caches only the complete verified download', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-download-'))
+  const bytes = Buffer.from('complete archive')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const closed = new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) })
+  const request = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([1, 2])); controller.error(closed) },
+  }))).mockImplementation(async () => {
+    expect(await readdir(root)).toEqual([])
+    return new Response(bytes)
+  })
+  vi.stubGlobal('fetch', request)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const archive = await downloadPrimaryRuntimeAsset('https://example.invalid/node.tar.gz', hash, root)
+    expect(await readFile(archive, 'utf8')).toBe('complete archive')
+    expect(await downloadPrimaryRuntimeAsset('https://example.invalid/node.tar.gz', hash, root)).toBe(archive)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(await readdir(root)).toEqual([hash])
+  } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }) }
+})
+
+it.each([
+  ['missing', 1, 'HTTP 404'], ['unavailable', 3, 'HTTP 503'],
+  ['socket', 3, 'UND_ERR_SOCKET'], ['checksum', 1, 'checksum mismatch'],
+] as const)('reports a %s download failure without caching partial or invalid bytes', async (kind, attempts, message) => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-download-failure-'))
+  const url = 'https://example.invalid/python.tar.gz'
+  const request = vi.fn(async () => {
+    if (kind === 'socket') throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } })
+    return new Response('invalid', { status: kind === 'missing' ? 404 : kind === 'unavailable' ? 503 : 200 })
+  })
+  vi.stubGlobal('fetch', request)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const result = downloadPrimaryRuntimeAsset(url, '0'.repeat(64), root)
+    await expect(result).rejects.toThrow(message)
+    await expect(result).rejects.toThrow(url)
+    if (kind !== 'checksum') await expect(result).rejects.toThrow(`after ${attempts} attempt(s)`)
+    expect(request).toHaveBeenCalledTimes(attempts)
+    expect(await readdir(root)).toEqual([])
+  } finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }) }
 })
 
 it('fully extracts a large deflate-compressed wheel entry', async () => {
@@ -176,7 +220,7 @@ it.skipIf(process.platform === 'win32')('rejects expanded interpreter aliases in
   const root = await mkdtemp(join(tmpdir(), 'primary-expanded-aliases-'))
   try {
     await writeFile(join(root, 'runtime.json'), JSON.stringify({ desktopVersion: '1', platform: process.platform, arch: process.arch,
-      python: '3.12.14', node: '24.21.0', pnpm: '11.8.0', pythonPackages: { numpy: '2.3.5' } }))
+      python: '3.12.14', node: '24.21.0', pnpm: '11.28.5', pythonPackages: { numpy: '2.3.5' } }))
     await mkdir(join(root, 'dependencies/python/bin'), { recursive: true })
     for (const name of ['python', 'python3', 'python3.12']) await writeFile(join(root, 'dependencies/python/bin', name), 'interpreter')
     expect(() => { smokePrimaryRuntime(root) }).toThrow('Python commands must be relative aliases')

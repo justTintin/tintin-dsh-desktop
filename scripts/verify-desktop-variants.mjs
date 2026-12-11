@@ -5,56 +5,9 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(import.meta.dirname, '..')
 const nextRoot = join(root, 'dsh-desktop-next')
 const betaRoot = join(root, 'dsh-plugin-desktop-beta')
-// TinTin channel (dsh-plugin-desktop-tintin): its `src` tree mirrors the Beta `src` tree after the identity
-// renaming below, so a shared fix made in Beta is caught here until the channel re-syncs. Only
-// `allowedTintinAdditions` may exist in the channel alone, and only `allowedTintinDifferences` may differ
-// beyond the renaming.
-const betaSrcRoot = join(betaRoot, 'src')
-const tintinSrcRoot = join(root, 'dsh-plugin-desktop-tintin', 'src')
-// TinTin channel-only source additions (browser-domain window wiring lands
-// here in later work packages). Every other file must mirror Beta exactly
-// after the identity renaming below, so shared fixes stay three-way synced.
-const allowedTintinAdditions = new Set([
-  'tintin/main-hook.ts',
-  // TinTin-only file/external-open/screenshot IPC face migrated out of main-hook
-  // (2026-11-19 iron rule 4: baseline-locked files only shrink; see 16.39).
-  'tintin/native-shell-channels.ts',
-  // TinTin-only online-library IPC proxy migrated out of main-hook
-  // (2026-11-24 iron rule 4 shrink + stream/timeout hardening; see 16.49).
-  'tintin/library-proxy.ts',
-  'tintin/first-boot.ts',
-  'tintin-main.ts',
-  'tintin/studio-preload.ts',
-  'tintin/browser-page-preload.ts',
-  'tintin/film-acp.ts',
-  'tintin/film-chat.ts',
-  'tintin/film-model-calls.ts',
-  'tintin/film-turn-changes.ts',
-  // TinTin channel-only update bridge: GitHub Releases check and installer
-  // download (the shared fixed dshdesktop.cn endpoints do not serve tintin).
-  'tintin/tintin-update-check.ts',
-  'tintin/tintin-update-download.ts',
-  // TinTin channel-only first-run browser download (2026-11-13 slim-package
-  // ruling: the 690MB playwright-browsers staging left the installer).
-  'tintin/film-browsers.ts',
-  // TinTin-only 即梦 CLI 技能通道(视频剪辑技能管理页;独立开关 preferInFilm)。
-  'tintin/film-dreamina-channels.ts',
-])
-const normalizeTintin = source => source.toString().replaceAll('dsh-plugin-desktop-beta', 'dsh-plugin-desktop-tintin').replaceAll('DSH Desktop Beta', 'TinTin')
-// The differences the channel may carry against Beta beyond the renaming: the allowlist the former
-// Stable↔Beta mirror granted both editions, carried over unchanged when upstream replaced that comparison
-// with Next↔Beta (v2.0.24-next), so the channel gate accepts exactly what it accepted before.
-const allowedTintinDifferences = new Set([
-  'product-identity.ts',
-  'next-transition-notice.ts',
-  'desktop-dialog-window.ts',
-  'native-ui/desktop-dialog/App.tsx',
-  'electron-runtime.ts',
-  'native-dialog-copy.ts',
-  'update-checker.ts',
-  'update-download.ts',
-  'update-lifecycle.ts',
-])
+// TinTin channel (dsh-plugin-desktop-tintin): Beta's content with the channel identity applied plus
+// the overlays it declares in tintin-overlays/. The model and its registries live in tintin-channel.mjs.
+import { verifyTinTinChannel } from './tintin-channel.mjs'
 
 const SYNCED_FILES = [
   'package.json',
@@ -351,35 +304,6 @@ export function variantSpecificFiles(nextDir = nextRoot, betaDir = betaRoot) {
   })
 }
 
-/**
- * Compare the TinTin channel's `src` tree with the Beta `src` tree it mirrors.
- * @param {string} [betaSrc] - Beta `src` directory.
- * @param {string} [tintinSrc] - TinTin channel `src` directory.
- * @returns {string[]} Sorted `src`-relative POSIX paths, each with its reason.
- */
-export function tintinMirrorDifferences(betaSrc = betaSrcRoot, tintinSrc = tintinSrcRoot) {
-  const differences = []
-  const betaPaths = new Set(listDirectoryFiles(betaSrc, '.'))
-  const tintinPaths = new Set(listDirectoryFiles(tintinSrc, '.'))
-  for (const path of [...new Set([...betaPaths, ...tintinPaths])].sort()) {
-    const inBeta = betaPaths.has(path)
-    const inTintin = tintinPaths.has(path)
-    if (!inBeta) {
-      if (!allowedTintinAdditions.has(path)) differences.push(`src/${path} exists only in the TinTin channel`)
-      continue
-    }
-    if (!inTintin) {
-      differences.push(`src/${path} exists only in Beta`)
-      continue
-    }
-    if (allowedTintinDifferences.has(path)) continue
-    if (normalizeTintin(readFileSync(join(betaSrc, path))) !== readFileSync(join(tintinSrc, path), 'utf8')) {
-      differences.push(`src/${path}`)
-    }
-  }
-  return differences
-}
-
 export function syncVariants(direction = 'beta-to-next') {
   for (const obsolete of OBSOLETE_BETA_FILES) {
     rmSync(join(betaRoot, obsolete), { force: true })
@@ -474,10 +398,7 @@ export function verifyVariants() {
     throw new Error(`Desktop variant source drift between Next and Beta is not declared:\n${differences.map(path => `- ${path}`).join('\n')}`)
   }
 
-  const tintin = tintinMirrorDifferences()
-  if (tintin.length > 0) {
-    throw new Error(`TinTin channel source drift from Beta is not declared:\n${tintin.map(path => `- ${path}`).join('\n')}`)
-  }
+  verifyTinTinChannel()
 
   const betaCheck = expectedBetaCheck()
   const declaredBetaCheck = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.['check:beta']
@@ -492,7 +413,6 @@ export function verifyVariants() {
     ? `; Beta follows upstream ${channels.beta.runtimePackageVersion} and Next ${channels.next.runtimePackageVersion}, so their product versions (${PRODUCT_VERSIONS.beta} and ${PRODUCT_VERSIONS.next}), upstream-family pins and optional bundles, ${UPSTREAM_FAMILY_FILES.join(', ')}, the files below ${UPSTREAM_FAMILY_DIRECTORIES.join(' and ')} and Next-lead lines differ`
     : ''
   process.stdout.write(`verify-desktop-variants: ${String(allPaths.length)} files are aligned between Next and Beta${declared}\n`)
-  process.stdout.write('verify-desktop-variants: the TinTin channel src mirrors Beta, and its channel-only files are declared\n')
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

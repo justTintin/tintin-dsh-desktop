@@ -1512,8 +1512,8 @@
   },
   "scripts": {
     "build": "yarn market:prepare && yarn workspace dsh-community-market build && yarn workspace dsh-plugin-desktop build && yarn workspace dsh-plugin-desktop-beta build && yarn workspace dsh-desktop-next build",
-    "typecheck": "yarn workspace dsh-plugin-desktop-beta typecheck && yarn workspace dsh-community-market typecheck && yarn workspace @agents-anywhere/dsh-tokens-anywhere typecheck && yarn workspace dsh-desktop-next typecheck",
-    "test": "yarn workspace dsh-tintin-bundle test && yarn workspace dsh-tintin-browser test && yarn workspace dsh-tintin-media-bundle test && yarn workspace dsh-tintin-ops-bundle test && yarn workspace dsh-tintin-shared test && yarn workspace dsh-plugin-desktop-beta test && yarn workspace dsh-community-market test && yarn workspace @agents-anywhere/dsh-tokens-anywhere test && yarn workspace dsh-desktop-next test && yarn test:stable-shared",
+    "typecheck": "yarn workspace dsh-plugin-desktop-beta typecheck && yarn workspace dsh-community-market typecheck && yarn workspace @agents-anywhere/dsh-tokens-anywhere typecheck && yarn workspace dsh-desktop-next typecheck && yarn workspace dsh-plugin-desktop-tintin typecheck",
+    "test": "yarn workspace dsh-tintin-bundle test && yarn workspace dsh-tintin-browser test && yarn workspace dsh-tintin-media-bundle test && yarn workspace dsh-tintin-ops-bundle test && yarn workspace dsh-tintin-shared test && yarn workspace dsh-plugin-desktop-beta test && yarn workspace dsh-community-market test && yarn workspace @agents-anywhere/dsh-tokens-anywhere test && yarn workspace dsh-desktop-next test && yarn test:stable-shared && yarn test:tintin-channel",
     "test:bilingual-docs": "node --test scripts/bilingual-docs.test.mjs",
     "check:bilingual-docs": "yarn test:bilingual-docs && node scripts/verify-bilingual-docs.mjs",
     "test:architecture-gates": "node --test scripts/market-dependency-direction.test.mjs",
@@ -1558,6 +1558,7 @@
     "aa:prepare-release": "node scripts/prepare-agents-anywhere-release.mjs",
     "test:aa-connector": "node --test scripts/agents-anywhere-connector.test.mjs",
     "test:aa-release": "node --test scripts/agents-anywhere-release-policy.test.mjs",
+    "test:tintin-channel": "node scripts/test-tintin-channel.mjs",
     "test:beta-variant": "node scripts/test-beta-variant.mjs",
     "test:stable-shared": "node scripts/test-stable-shared.mjs",
     "dev:next": "yarn market:prepare && yarn aa:prepare-release && yarn workspace dsh-community-market build && yarn workspace dsh-desktop-next dev",

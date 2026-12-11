@@ -7,13 +7,11 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { diagnosticLog } from '../developer-logging.ts'
-import type { LogFields } from '../diagnostic-record.ts'
-import { DESKTOP_PRODUCT_IDENTITY, type DesktopProductIdentity } from '../product-identity.ts'
-import { resolveDesktopChannelHome } from '../desktop-channel-home.ts'
+import { diagnosticLog } from './runtime-bridge.ts'
+import { tinTinChannelHome, type TinTinChannelHomeOptions } from './channel-home.ts'
+import type { LogFields } from '../log-record.ts'
 
 /** npmmirror 的 playwright 二进制镜像(1012/1015 阻断先例:主源失败时回退)。 */
 const PLAYWRIGHT_FALLBACK_DOWNLOAD_HOST = 'https://cdn.npmmirror.com/binaries/playwright'
@@ -34,18 +32,18 @@ export function devFilmBrowsersDir(moduleUrl: string | URL = import.meta.url): s
   return resolve(dirname(modulePath), '../../../tintin-resources/playwright-browsers')
 }
 
+export interface FilmBrowsersPaths extends TinTinChannelHomeOptions {
+  /** The channel home the caller already resolved; wins over resolving it again here. */
+  readonly homeDir?: string
+  /** Electron resourcesPath（打包态）；测试注入。 */
+  readonly resourcesPath?: string
+  /** 本模块的 URL（dev staging 定位用）；测试注入。 */
+  readonly moduleUrl?: string | URL
+}
+
 /** 首跑下载目标(通道 home,与影片智能体数据同盘;升级/卸载不清,装一次管所有版本)。 */
-export function runtimeFilmBrowsersDir(
-  options: { identity?: DesktopProductIdentity; environment?: NodeJS.ProcessEnv; homeDirectory?: string } = {},
-): string {
-  return join(
-    resolveDesktopChannelHome({
-      identity: options.identity ?? DESKTOP_PRODUCT_IDENTITY,
-      environment: options.environment ?? process.env,
-      homeDirectory: options.homeDirectory ?? homedir(),
-    }).homeDir,
-    'playwright-browsers',
-  )
+export function runtimeFilmBrowsersDir(options: FilmBrowsersPaths = {}): string {
+  return join(options.homeDir ?? tinTinChannelHome(options).homeDir, 'playwright-browsers')
 }
 
 /** 目录非空 = 已有一版浏览器(具体 revision 由 CLI 对着 playwright-core 的清单校验)。 */
@@ -58,14 +56,12 @@ function hasBrowsers(directory: string): boolean {
 }
 
 /** 解析生效的浏览器目录:staged 优先,否则通道 home(首跑下载落点)。 */
-export function resolveFilmBrowsersDir(
-  paths: { resourcesPath?: string; moduleUrl?: string | URL; homeDirectory?: string } = {},
-): string {
+export function resolveFilmBrowsersDir(paths: FilmBrowsersPaths = {}): string {
   const staged = stagedFilmBrowsersDir(paths.resourcesPath ?? process.resourcesPath ?? '')
   if (hasBrowsers(staged)) return staged
   const dev = devFilmBrowsersDir(paths.moduleUrl ?? import.meta.url)
   if (hasBrowsers(dev)) return dev
-  return runtimeFilmBrowsersDir(paths.homeDirectory === undefined ? {} : { homeDirectory: paths.homeDirectory })
+  return runtimeFilmBrowsersDir(paths)
 }
 
 /** 打包态 CLI(vendored openfilm 里的 playwright-core)与 dev 态 CLI(仓库 staging)。 */

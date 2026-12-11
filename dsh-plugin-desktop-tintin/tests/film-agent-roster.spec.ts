@@ -45,8 +45,15 @@ describe('官方设置页对 tintin-agent 行的认知(vendored openfilm-shell-s
     expect(host).toMatch(/export type HostAgentId = [^;]*'tintin-agent'/)
   })
 
-  it('设置页行图标: tintin-agent 跟 openfilm 同标(聊天 ModelPopover 同款口径)', () => {
+  it('设置页行图标: TinTin智能体画应用图标本身(2026-12-11 用户裁决, 取代 2026-12-04 的 openfilm 同标)', () => {
+    // 原裁决让 tintin-agent 跟 openfilm 同标; 那个 F 形标是 OpenFilm 品牌, 已退役——行图标改用应用图标,
+    // 与聊天侧 BrandLogo 一致。单调标表里不得再出现 tintin-agent, 行与连接帮助对话框都走 TinTinAppIcon。
     const marks = read('tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/lib/provider-marks.ts')
-    expect(marks).toContain("'tintin-agent': 'openfilm'")
+    expect(marks).not.toContain("'tintin-agent': 'openfilm'")
+    expect(marks).toContain("export const AGENT_MARK: Readonly<Record<string, string>> = { codex: 'openai' }")
+    const section = read('tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/settings/AgentsSection.tsx')
+    expect(section).toContain("if (id === 'tintin-agent') return <TinTinAppIcon tile={36} radius={8} />")
+    const help = read('tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/settings/AgentConnectionHelp.tsx')
+    expect(help).toContain("mark={agent.id === 'tintin-agent' ? <TinTinAppIcon tile={48} radius={12} />")
   })
 })

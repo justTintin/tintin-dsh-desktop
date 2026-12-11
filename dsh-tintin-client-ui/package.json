@@ -8,6 +8,10 @@
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
+  "files": [
+    "index.js",
+    "client.js"
+  ],
   "dsh": {
     "client": {
       "platform": "web",

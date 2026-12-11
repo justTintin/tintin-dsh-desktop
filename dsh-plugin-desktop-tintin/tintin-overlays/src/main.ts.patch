@@ -1,0 +1,28 @@
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -67,6 +67,9 @@ import { deElevateAtStartup, lowIntegrityAtStartup, windowsElevation } from './w
+ import { createSandboxLaunchReporter, gpuLaunchFailure, lowIntegrityLaunchDialog, rendererLaunchFailure } from './sandbox-launch.ts'
+ import { pickOutsideProgramDirectory, programDirectory, programDirectoryRefusal, refusedProgramDirectoryOverlap, type ProgramDirectoryOverlap, type ProgramDirectoryPurpose } from './program-directory.ts'
+ import { startCrashReporting } from './crash-reporting.ts'
++// TinTin: the channel's own main-process modules log through this runtime and receive the data
++// directory and each main window (see src/tintin/runtime-bridge.ts; the handlers live in src/tintin/).
++import { attachTinTinMainWindow, attachTinTinRuntime } from './tintin/runtime-bridge.ts'
+ 
+ // Below Medium integrity Chromium cannot start its GPU process and ends the launch without a word (#1564).
+ const lowIntegrity = lowIntegrityAtStartup({ platform: process.platform, argv: process.argv, executable: process.execPath })
+@@ -259,6 +262,7 @@ const runtime = new NextDesktopRuntime({
+     return snapshot
+   },
+ })
++attachTinTinRuntime({ home, record: input => runtime.diagnostics.record(input) })
+ if (ownsInstance) runtime.diagnostics.crashDumps = crashDumps
+ const platformLogin = new PlatformLoginWindow({
+   BrowserWindow, session: partition => session.fromPartition(partition), host: () => runtime.auth,
+@@ -599,6 +603,7 @@ function openMain(): void {
+   if (mainWindow && !mainWindow.isDestroyed()) { show(mainWindow); return }
+   mainWindow = createWindow('preload-app.cjs', true)
+   const owner = mainWindow
++  attachTinTinMainWindow(owner)
+   rendererHealthy = false
+   // The guest owner installs its own navigation, crash and destruction release paths.
+   browserGuests.bind(owner, (guest, name) => desktopShortcuts!.attachGuest(owner, guest, name))
