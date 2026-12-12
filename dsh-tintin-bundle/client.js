@@ -8,335 +8,16 @@ const tintinClient = (() => {
     // 靠右不居中、点击只弹小面板不切换视图。改为常驻居中 Tab 栏 + 主区视图
     // 覆盖层：工作台=harness 会话原生视图；创作/运营/媒体=覆盖层内由视图提供方
     // （window.__tintinViews 注册，media-bundle 挂 Vue 子应用）渲染。
-    function installTintinChrome() {
-      // 析构-重装协议（2026-10-19 用户裁决）：插件启停/HMR 重求值时旧闭包的行/观察器
-      // 仍指着已拆载的 overlay（旧界面退不出/新界面显不出/两行同亮的根源）——先整体
-      // 析构旧实例再装新实例；KeepAlive 挂载态随之清零（启停发生在插件管理页=工作台，不可感知）。
-      window.__tintinChrome?.dispose?.()
-      // 入口视图（工作台=无覆盖层默认态；浏览器=内嵌视图）
-      const VIEWS = [
-        // 素材创作(creation)已整体移除（2026-11-20 用户裁决,git 历史 ≤4976a1f7c4 可考）
-        { id: 'ops', label: '运营工具' },
-        { id: 'media', label: '媒体工具' }, // 技能管理侧栏入口已随 2026-10-30 用户裁决移除(封面插件自带技能管理,各插件自管)
-        { id: 'openfilm', label: '视频剪辑', glyph: '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.2h12"/><path d="M4.6 4.85h.01M7 4.85h.01M9.4 4.85h.01M11.8 4.85h.01"/><path d="M6.9 8.3v3.1l2.9-1.55z"/>' }, // 视频剪辑（2026-10-19 用户裁决：原「OpenFilm」改名）
-      ]
-      let activeId = 'workbench'
-      // 2026-09-24 用户裁决：每视图常驻子元素 KeepAlive（切走仅 display:none，表单/步骤不丢）；mount 每视图只调一次。
-      const viewEls = new Map()
-      // 注册表=window 级单例（2026-10-19 析构-重装协议）：与 chrome 生命周期解耦，
-      // 任何一代模块注册的 provider 进同一张表（重注册按 id 覆盖），重装不丢 provider。
-      const registry = window.__tintinViews ??= {
+    // ── TinTin 视图注册表(window 级单例,2026-10-19 析构-重装协议): 各 bundle 把视图
+    // 提供方注册进来;原生面板正文(apply 里的 main 注册)按 id 挂载它们。
+    // rc.5(2026-12-12) 起侧栏行改壳原生渲染(sidebar.panellist),旧 DOM 注入条已退役
+    // (React 重渲染清注入行:挤行/丢行根因),会话框同步回归 DSH 默认(上下文条撤除)。
+    function installTintinViews() {
+      window.__tintinViews ??= {
         providers: new Map(),
         register(id, provider) { this.providers.set(id, provider); try { window.__tintinChrome?.onProvider?.(id) } catch { /* 未就绪 */ } },
         unregister(id) { this.providers.delete(id) },
       }
-
-      // ── 左侧「插件」区入口（2026-09-28 用户裁决：撤顶部 Tab 栏；入口行克隆插件面板行同层注入）──
-      let entryButtons = []
-      // 原生行定位：文字查找为主（0.2.1 侧栏 aria 化后 includes 兜底），收起态（缩进）
-      // 侧栏只剩图标无文字 → 回退注入时打的 data-tintin-orig-* 标记（React 重建节点
-      // 会丢标记，sidebarMo 每轮重打，见 injectEntries）。
-      let cachedActiveCls = null
-      // rc.5 侧栏(2026-12-12 实测): 窄栏时面板行渲染为纯图标,文字节点不在 DOM——
-      // 文字匹配可能找不到行,补 aria-label 与「侧栏内首个 panelRow 按钮」两级兜底。
-      function findSidebarButton(label) {
-        const inSidebar = (b) => b.closest('[data-pane="sidebar"], [class*="sidebarCol"]')
-        return [...document.querySelectorAll('button')].find(
-          (b) => inSidebar(b) && (b.textContent.trim() === label || b.getAttribute('aria-label') === label),
-        )
-      }
-      function firstSidebarPanelRow() {
-        const inSidebar = (b) => b.closest('[data-pane="sidebar"], [class*="sidebarCol"]')
-        return [...document.querySelectorAll('button')].find(
-          (b) => inSidebar(b) && (b.getAttribute('class') || '').includes('panelRow'),
-        )
-      }
-      function panelRow(label, mark) {
-        const byText = findSidebarButton(label)
-        return byText ?? document.querySelector(`[data-tintin-${mark}]`)
-      }
-      function paintEntries() {
-        // 激活态沿用原生 panelActive 类：行上没有时按同模块前缀推导（panelRow → panelActive）
-        const row = panelRow('插件', 'orig-row')
-        let activeCls = null
-        if (row) {
-          const rowCls = [...row.classList].find((c) => c.endsWith('panelRow'))
-          if (rowCls) activeCls = rowCls.replace(/panelRow$/, 'panelActive')
-        }
-        // 收起态（缩进）行定位/类推导都可能失手——沿用最近一次展开态推导的激活类继续
-        // 涂装（2026-11-13 用户报障「缩进时图标选中焦点与界面不统一」：收起后 React
-        // 重建侧栏恢复原生默认高亮，涂装却因找不到行而停摆=亮着的行≠当前视图）。
-        if (activeCls) cachedActiveCls = activeCls
-        else activeCls = cachedActiveCls
-        // 插件与 tab 单焦点联动（2026-10-16 用户裁决）：tab 激活时熄灭插件行——React
-        // 重渲染会重点亮，由 sidebarMo 的 paintEntries 重摘（toggle 幂等无回环）。
-        // 自动化任务行同管（2026-10-19 报障：原生日程行不受摘除，切 tab 后双行同亮）。
-        const sched = panelRow('自动化任务', 'orig-sched')
-        if (row && activeCls && activeId !== 'workbench') row.classList.toggle(activeCls, false)
-        if (sched && activeCls && activeId !== 'workbench') sched.classList.toggle(activeCls, false)
-        for (const [id, b] of entryButtons) {
-          if (activeCls) b.classList.toggle(activeCls, activeId === id)
-          // 收起态隐藏标题（2026-10-19；2026-11-08 改按注入标记 data-tintin-title 查+行宿主实测宽——宿主 0.2.2 行 DOM 变形后叶子启发式失配，窄栏裁成首字）
-          const t = b.querySelector('[data-tintin-title]'); const rail = b.parentElement || document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-          if (t) t.style.display = ((rail && rail.getBoundingClientRect().width) || 280) > 120 ? '' : 'none'
-        }
-      }
-      function setActive(id) { activeId = id; render() }
-      // 跨视图跳转口（创作模式「打开媒体工具卡」用）：仅放行本表视图、浏览器与工作台
-      window.__tintinActivateView = (id) => {
-        if (id === 'workbench' || id === 'browser' || VIEWS.some((v) => v.id === id)) setActive(id)
-      }
-      function injectEntries() {
-        // rc.5 侧栏(2026-12-12 实测): 窄栏/收起态下面板行可能是纯图标(文字节点不在 DOM),
-        // 文字匹配会落空——三级兜底: 文字 → aria-label → 侧栏内首个 panelRow 按钮。
-        const row = findSidebarButton('插件') ?? firstSidebarPanelRow()
-        if (!row) return false
-        // rc.5(v2.0.24-next) 侧栏改版(2026-12-12 用户报障「菜单挤一行」): 原生面板条目是
-        // 一排横向紧凑标签(panelEntry 内并排),宽度不够整排被侧栏裁切——TinTin 行按旧竖排
-        // 方式注入其中会被裁得看不见(实测:672px 塞 280px,运营工具之后全部不可达)。
-        // 适配 = 纯 CSS 让条内换行:不打 DOM 架(此前的删除+重插自校正与 React 重渲染打成
-        // 无限循环,渲染进程 94s CPU 打死,已废弃),所有入口(原生+TinTin)换行后可见可点。
-        if (!document.getElementById('tintin-rc5-tab-wrap')) {
-          const wrapStyle = document.createElement('style')
-          wrapStyle.id = 'tintin-rc5-tab-wrap'
-          wrapStyle.textContent = '[class*="sidebarCol"] [class*="panelEntry"]{flex-wrap:wrap;row-gap:6px;}[class*="sidebarCol"] [class*="panelEntry"] [class*="panelRow"]{flex:0 0 auto;}'
-          document.head.appendChild(wrapStyle)
-        }
-        row.setAttribute('data-tintin-orig-row', '1')
-        // 自动化任务行移到插件行下（2026-10-19 用户裁决；原生日程行，幂等守卫防 sidebarMo 循环）
-        const sched = [...document.querySelectorAll('button')].find(
-          (b) => b.textContent.trim() === '自动化任务' && b.closest('[data-pane="sidebar"], [class*="sidebarCol"]'),
-        )
-        if (sched) sched.setAttribute('data-tintin-orig-sched', '1')
-        if (sched && sched !== row && sched.previousElementSibling !== row) row.insertAdjacentElement('afterend', sched)
-        const host = row.parentElement
-        if (!host || host.querySelector('[data-tintin-entry]')) return true
-        // 入口行 = 克隆「插件」面板行同层直插（2026-09-28 裁决：布局/行距逐像素一致）；只改标题与点击。
-        // 浏览器行=普通覆盖层视图（client-ui 内嵌驱动；桥缺失时 renderBrowserPanel 兜底）
-        let anchor = sched && sched.previousElementSibling === row ? sched : row
-        for (const v of items) {
-          const b = row.cloneNode(true)
-          b.type = 'button'
-          b.removeAttribute('id'); b.removeAttribute('aria-keyshortcuts'); b.removeAttribute('aria-label')
-          b.setAttribute('data-tintin-entry', v.id)
-          const title = [...b.querySelectorAll('span,div')].find((e) => e.childElementCount === 0 && e.textContent.trim() === '插件')
-          if (title) { title.textContent = v.label; title.dataset.tintinTitle = '1' } // 标记=收起态隐藏查点（2026-11-08 免疫宿主演示层漂移）
-          else b.textContent = v.label
-          // 图标：语义参考原版 Electron，风格对齐 DSH 侧栏 16×16 线稿（stroke currentColor / 线宽 1）
-          const GLYPHS = {
-            media: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.8 5.9v4.2l3.6-2.1z"/>',
-            ops: '<rect x="2" y="5.5" width="12" height="8" rx="1.5"/><path d="M6 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1A1.5 1.5 0 0 1 10 4v1.5"/><path d="M2 8.5h12"/>',
-            browser: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><path d="M8 2c-1.8 1.6-2.8 3.7-2.8 6s1 4.4 2.8 6c1.8-1.6 2.8-3.7 2.8-6S9.8 3.6 8 2z"/>',
-          }
-          const glyphSvg = b.querySelector('[class*=panelGlyph] svg')
-          if (glyphSvg && (GLYPHS[v.id] || v.glyph)) {
-            glyphSvg.setAttribute('viewBox', '0 0 16 16')
-            glyphSvg.setAttribute('width', '16')
-            glyphSvg.setAttribute('height', '16')
-            glyphSvg.setAttribute('fill', 'none')
-            glyphSvg.setAttribute('stroke', 'currentColor')
-            glyphSvg.setAttribute('stroke-width', '1')
-            glyphSvg.innerHTML = GLYPHS[v.id] || v.glyph
-          }
-          b.onclick = (ev) => {
-            ev.stopPropagation()
-            setActive(v.id)
-            b.blur() // 失焦（2026-10-19 报障）：行按钮留焦点时，视图内按空格=HTML 语义再点一次按钮→被切回工作台
-          }
-          entryButtons.push([v.id, b]) // 浏览器行也入册：收起态隐藏标题要覆盖全部克隆行（2026-10-19 报障）
-          anchor.insertAdjacentElement('afterend', b)
-          anchor = b
-        }
-        return true
-      }
-      // 侧栏由 React 管理：MutationObserver 守住注入+联动重摘+原生浮层提权检测
-      // （2026-10-17 二修：设置面板 portal 直挂 body→扫 body 直接子元素；z1000 全屏浮层
-      // 在位→覆盖层降其下 500）。点侧栏其他区域（会话/新会话）=回工作台。
-      function detectNativeOverlay() {
-        // pointer-events:none 的全窗层不是弹层（拖入面具同是 fixed+z1000，2026-10-21 根修：
-        // 旧判定把面具当原生浮层，把覆盖层降到 500，拖文件时工具页整页被面具盖住）
-        const open = [...document.body.children].some((el) => {
-          const s = getComputedStyle(el)
-          return s.position === 'fixed' && s.zIndex === '1000' && s.pointerEvents !== 'none'
-        })
-        overlay.style.zIndex = open ? '500' : '9998'
-      }
-      const bodyMo = new MutationObserver(() => detectNativeOverlay())
-      // 拖放隔离的卸钩（2026-10-21，安装见 overlay 挂 body 之后）
-      let releaseDragIsolation = () => {}
-      // 析构-重装协议（2026-10-19）：摘行/overlay/观察器；注册表 window 级保留不随实例销毁
-      function disposeChrome() {
-        sidebarMo.disconnect(); bodyMo.disconnect(); releaseDragIsolation()
-        for (const el of [...document.querySelectorAll('[data-tintin-entry]'), ...document.querySelectorAll('#tintin-view-overlay')]) el.remove()
-      }
-      /* watchRail 提升到回调可见作用域(原困 try 块,回调外层引用=ReferenceError 每次侧栏变动必炸且自愈全停;2026-11-10) */
-      let railObserved = null
-      const railRO = new ResizeObserver(() => { syncOverlayBounds(); paintEntries() })
-      const watchRail = () => {
-        const root = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-        if (root && railObserved !== root) { railRO.observe(root); railObserved = root }
-      }
-      const sidebarMo = new MutationObserver(() => {
-        syncOverlayBounds() // 兜底：React 重建侧栏节点会孤儿化 ResizeObserver，随变动重测
-        watchRail() // 根被 React 替换后重挂 RO（2026-11-09 收起双修）
-        if (!injectEntries()) return
-        paintEntries() // 联动自愈：React 重渲染恢复插件行高亮时重摘
-        detectNativeOverlay()
-        const root = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-        if (root && !root.__tintinWired) {
-          root.__tintinWired = true
-          root.addEventListener('click', (ev) => {
-            const t = ev.target
-            if (!(t instanceof Element) || t.closest('[data-tintin-entry]')) return
-            // 文本定位放宽为 includes（2026-10-20 报障根修）：0.2.1 侧栏重构后行内
-            // 多节点/aria 化，旧「精确 trim 相等」查不到「插件/新会话」→ 守卫全程
-            // 失明 → 自定义视图下点会话行，原生把会话开在了覆盖层后面，用户看是
-            // 「完全没反应」。
-            const btns = [...root.querySelectorAll('button')]
-            const has = (s) => btns.find((b) => b.textContent.includes(s))
-            // 插件行=工作台入口（2026-10-16 用户裁决：插件与 tab 单焦点联动——点插件行主区回工作台）
-            const row = has('插件')
-            if (row && (t === row || row.contains(t))) { if (activeId !== 'workbench') setActive('workbench'); return }
-            // 上游 panellist 行自带主区页面：收起覆盖层让行接管 + 补一次主区选择；
-            // 会话行没有 panelRow 类，落兜底。
-            const rowClass = row ? [...row.classList].find((c) => c.endsWith('panelRow')) : undefined; const clicked = t.closest('button')
-            if (rowClass && clicked && clicked !== row && clicked.classList.contains(rowClass)) {
-              if (activeId !== 'workbench') setActive('workbench')
-              const label = clicked.textContent.trim()
-              const id = label.includes('自动化任务') || label.includes('Automation tasks') ? 'schedules' : undefined
-              if (id) setTimeout(() => window.__tintinSelectPanel?.(id), 0); return
-            }
-            // 兜底（2026-10-20 报障）：其余任何侧栏点击（会话行/分组/新会话/搜索）
-            // 都先回工作台再放行原生活动。界线（2026-10-21 用户裁决：缩进-还原保持
-            // 进入缩进时的 tab）：优先「新会话」；收起态找不到它时以「插件」行为界——
-            // 其上方（品牌/收起-展开开关）不抢焦点，缩进-还原不重置；其下方（会话
-            // 图标等）仍回工作台；两者都定位不到则不重置（宁可少回一次，不可吃掉 tab）。
-            const newBtn = has('新会话')
-            const bound = newBtn
-              ? newBtn.getBoundingClientRect().top
-              : row
-                ? row.getBoundingClientRect().top
-                : Number.POSITIVE_INFINITY
-            if (activeId !== 'workbench' && t.getBoundingClientRect().top >= bound) setActive('workbench')
-          }, true)
-        }
-      })
-      const armSidebarObserver = () => {
-        sidebarMo.observe(document.querySelector('[class*=sidebarCol]') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] }); bodyMo.observe(document.body, { childList: true })
-        injectEntries()
-        // 不可在此直调 detectNativeOverlay()：overlay 的 const 声明在本闭包更后，
-        // arm 在脚本求值期同步执行会踩 TDZ（1017 启动失败事故）；首个 mutation
-        // 到达时 overlay 早已就绪，检测自会补跑。
-      }
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', armSidebarObserver)
-      else armSidebarObserver()
-      // 首启竞态自愈（2026-10-19 全新 profile 实证）：React 侧栏渲染晚于注入时机且静默 profile 无后续变更→入口行永缺；短轮询注入成功即收
-      const injectPoll = setInterval(() => { if (injectEntries()) clearInterval(injectPoll) }, 400)
-
-      // 动画层（2026-09-25 报障补齐）：入场 slide-up/卡片 stagger/hover 抬升
-      // （SRC 口径 0.2s·12px、0.35s·35ms）；令牌作用域外缓动用字面量兜底。
-      const animStyle = document.createElement('style')
-      animStyle.textContent = ['@keyframes tintin-view-in{from{opacity:0;transform:translateY(12px)}}', '.tintin-view-el{animation:tintin-view-in .22s cubic-bezier(0,0,.2,1)}', '@keyframes tintin-stagger-in{from{opacity:0;transform:translateY(12px)}}', '.tintin-stagger-item{animation:tintin-stagger-in .35s cubic-bezier(0,0,.2,1) backwards}', ...[0,1,2,3,4,5,6,7,8,9,10,11].map((i) => `.tintin-stagger-item:nth-child(${i + 1}){animation-delay:${i * 35}ms}`), '.tintin-grid-card{transition:transform .18s cubic-bezier(0,0,.2,1),box-shadow .18s cubic-bezier(0,0,.2,1),background .12s}', '.tintin-grid-card:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,.12);background:var(--dsw-alias-bg-layer-3,#2a2a2c)}'].join('\n')
-      document.head.appendChild(animStyle)
-
-      const overlay = document.createElement('div')
-      overlay.id = 'tintin-view-overlay'
-      overlay.style.cssText =
-        `position:fixed;inset:0;z-index:9998;display:none;` +
-        `background:var(--dsw-alias-bg-layer-1,#141416);` +
-        `color:var(--dsw-alias-label-primary,#e8e8e6);overflow:auto;`
-      const container = document.createElement('div')
-      container.style.cssText = 'width:100%;min-height:100%;box-sizing:border-box;'
-      overlay.appendChild(container)
-      // 左栏固定常驻（2026-09-28 用户裁决）：覆盖层只占侧栏右侧显示区，
-      // 偏移随侧栏宽度（展开 280px/收起窄栏）实时同步，不再整窗覆盖。
-      function syncOverlayBounds() {
-        const root = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-        const w = root ? root.getBoundingClientRect().width : 0
-        overlay.style.left = Math.round(w) + 'px'
-      }
-      try {
-        // 观察与测量同源（2026-10-19 实机：收侧栏变宽的是 [data-pane=sidebar] 根，sidebarCol 宽度不变→观察者永不触发、left 恒 280 钉死原生视图）
-        // 2026-11-09 报障双修（收起残字+63px 空隙钉在过渡中间值）：宿主收起=class/宽度
-        // 过渡，childList 观察不到；React 重渲染还会替换根节点孤儿化 RO —— 单 RO 不够，
-        // 改四路触发（全部幂等）：RO（根替换即重挂）+ class/style 属性观察 + width 过渡
-        // 结束 + 800ms 值守卫兜底。实测收起后 2.5s 内 paintEntries/syncOverlayBounds 均
-        // 不再有任何触发（hidden:0/6、stage 钉 119）。
-
-        let lastRailW = -1
-        setInterval(() => {
-          watchRail()
-          const w = Math.round((document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')?.getBoundingClientRect().width) ?? -1)
-          if (w !== lastRailW) { lastRailW = w; syncOverlayBounds(); paintEntries() }
-        }, 800)
-        document.addEventListener('transitionend', (e) => {
-          const prop = e.propertyName || ''
-          if (prop.includes('width') || prop.includes('padding') || prop.includes('flex')) { syncOverlayBounds(); paintEntries() }
-        })
-      } catch { /* 无 ResizeObserver 时保持整窗 */ }
-      // 插件重启/HMR 重求值时旧 overlay 仍挂 body（拆载不清 DOM）→ 残壳顶行叠在新聊天列上方（2026-10-19 报障）；安装即清残核
-      for (const stale of [...document.querySelectorAll('#tintin-view-overlay')]) stale.remove()
-      document.body.appendChild(overlay)
-      // 拖放隔离（2026-10-21 用户报障：视频拖不进工具页）：上游聊天组合器在 document 上
-      // 全局监听四类 drag 事件，覆盖层里的拖入区冒泡上去会被接管——dragover 按聊天框状态改写
-      // dropEffect（锁定时置 none，Chromium 之后不再派发 drop），drop 把文件塞进聊天草稿。
-      // 覆盖层可见时在 body 冒泡层截断：目标自己的 @drop/@dragover 已先执行，工具页不受影响。
-      const dragTypes = ['dragenter', 'dragover', 'dragleave', 'drop']
-      const isolateDrag = (event) => { if (overlay.style.display !== 'none') event.stopPropagation() }
-      for (const type of dragTypes) document.body.addEventListener(type, isolateDrag)
-      releaseDragIsolation = () => {
-        for (const type of dragTypes) document.body.removeEventListener(type, isolateDrag)
-      }
-
-      function mountActive() {
-        syncOverlayBounds() // 切视图即重算顶条盖片（依赖 activeId）——安静页面无侧栏变更时停在旧状态=时露原生页头（2026-10-19 报障「时有时无」根因）
-        if (activeId === 'workbench') { overlay.style.display = 'none'; return }
-        overlay.style.display = 'block'; let el = viewEls.get(activeId)
-        if (!el) {
-          el = document.createElement('div')
-          // 入场动画=白名单制（2026-11-09 用户裁决）：默认无动画，仅运营工具/媒体工具
-          // 两个卡片视图保留 slide-up 入场。其余（视频剪辑/封面/浏览器/素材创作）满屏
-          // 密集视图，KeepAlive 靠 display:none 切换 → CSS 动画每次进入重放，
-          // 读感是「加载抖一次」（视频剪辑 2026-10-30 首裁、封面 1109 同诉）。
-          if (activeId === 'ops' || activeId === 'media') el.className = 'tintin-view-el'
-          el.style.cssText = 'width:100%;min-height:100%;box-sizing:border-box;'
-          container.appendChild(el); viewEls.set(activeId, el)
-          const provider = registry.providers.get(activeId); if (provider) {
-            try {
-              provider.mount(el)
-            } catch (e) {
-              console.error('[tintin] view mount failed', e)
-              renderPendingInto(el, '视图加载失败，请重试切换')
-            }
-          } else {
-            renderPendingInto(el, '媒体工具界面搬运中（视图提供方未注册）')
-          }
-        }
-        for (const [id, e] of viewEls) e.style.display = id === activeId ? '' : 'none'
-      }
-
-      function renderPendingInto(el, text) {
-        el.dataset.pending = '1' // provider 迟到时 onProvider 据此重挂真身（KeepAlive 真挂载不受影响）
-        const p = document.createElement('div')
-        p.style.cssText = 'padding:48px 32px;color:var(--dsw-alias-label-tertiary,#8b8b88);font-size:14px;'
-        p.textContent = text
-        el.appendChild(p)
-      }
-
-      function render() {
-        paintEntries()
-        syncOverlayBounds()
-        mountActive()
-      }
-
-      window.__tintinChrome = { dispose: disposeChrome, onProvider: (id) => {
-        // provider 迟到补挂：仅当激活视图还挂着占位（pending）时才重挂，真挂载 KeepAlive 不受影响
-        if (activeId !== id) return
-        const e = viewEls.get(id)
-        if (e?.dataset?.pending) { e.remove(); viewEls.delete(id); mountActive() }
-      }, open: (id) => setActive(id) }
-      injectEntries()
-      render()
     }
 
     // ── WP-2 window.tintin polyfill：旧 preload 桥同签名重建，搬运视图零改动；
@@ -951,7 +632,7 @@ const tintinClient = (() => {
 
     // Install now (see header comment): the media bundle's factory registers
     // its view provider against __tintinViews, which must already exist.
-    installTintinChrome()
+    installTintinViews()
     installTintinBridge()
     installTinTinProvisioning()
 
@@ -1055,6 +736,84 @@ window.__ModuleLoader__.load({
         window.__tintinSelectPanel = (id) => { try { ctx.get('layout')?.selectPanel(id) } catch { /* layout not ready */ } }
         // 本地配置（缓存目录/清理）挂「通用设置」页（2026-09-24 用户裁决）
         ctx.slots.inject('settings.general.item', () => ctx.slots.register({ name: 'settings.general.item', id: 'tintin-local-config', order: -90 }, LocalConfigCard))
+
+        // ── 原生侧栏面板（rc.5 一等注册,2026-12-12 旧 DOM 注入条退役）───────────
+        // 同 upstream ui-schedule/ui-plugin-manager 的注册方式：sidebar.panellist 行
+        // （id/order/label + 图标组件）+ 同 id 的 keyed main 页。行点击由壳内部
+        // selectPanel 完成；选会话/新会话 = selectPanel(null) 回会话原生视图（=工作台）。
+        // 视图正文来自 __tintinViews 注册表：ops/media 由 ops/media-bundle 注册，
+        // openfilm/browser 由 dsh-tintin-client-ui 注册。KeepAlive = window 级常驻宿主
+        // 元素，切走只把宿主摘离 React 专管容器，provider 不卸载（表单/步骤不丢，
+        // 2026-09-24 裁决语义；此前挤一行的根因=克隆行插进了原 panelEntry 横排容器）。
+        const registry = window.__tintinViews
+        registry.holders ??= new Map()
+        // 跨视图跳转桥：媒体工具文案混剪第 4 步仍调 __tintinChrome.open('openfilm')
+        // （useCopywritingMontageStep4Openfilm.ts:90，可选链）——旧 chrome 退役后由面板选择承接。
+        window.__tintinChrome = { open: (view) => { try { ctx.get('layout')?.selectPanel(`tintin-${view}`) } catch { /* layout not ready */ } } }
+        // 行序接在原生行后（plugins=0、schedules=10）；图标=旧 GLYPHS 的 16×16 线稿。
+        const TINTIN_PANELS = [
+          { view: 'ops', label: '运营工具', order: 20, glyph: '<rect x="2" y="5.5" width="12" height="8" rx="1.5"/><path d="M6 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1A1.5 1.5 0 0 1 10 4v1.5"/><path d="M2 8.5h12"/>' },
+          { view: 'media', label: '媒体工具', order: 21, glyph: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6.8 5.9v4.2l3.6-2.1z"/>' },
+          { view: 'openfilm', label: '视频剪辑', order: 22, glyph: '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.2h12"/><path d="M4.6 4.85h.01M7 4.85h.01M9.4 4.85h.01M11.8 4.85h.01"/><path d="M6.9 8.3v3.1l2.9-1.55z"/>' },
+          { view: 'browser', label: '浏览器', order: 23, glyph: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><path d="M8 2c-1.8 1.6-2.8 3.7-2.8 6s1 4.4 2.8 6c1.8-1.6 2.8-3.7 2.8-6S9.8 3.6 8 2z"/>' },
+        ]
+        // 行图标组件：尺寸由壳传入（收起 18/展开 16），激活态涂装归壳——同 TaskManagerIcon。
+        const panelIcon = (glyph) => ({ size }) => h('svg', {
+          viewBox: '0 0 16 16', width: size, height: size, fill: 'none',
+          stroke: 'currentColor', strokeWidth: 1, style: { display: 'block' },
+          dangerouslySetInnerHTML: { __html: glyph },
+        })
+        // keyed main 页正文：挂载 = 把常驻宿主接进 React 专管容器；卸载 = 只摘离不卸载。
+        // provider 迟到（后载插件注册）每 300ms 轮询补挂，挂上/失败即停；失败重进面板自然重试。
+        const panelPage = (p) => () => {
+          const ref = React.useRef(null)
+          const [state, setState] = React.useState(() => (registry.providers.get(p.view) ? 'ready' : 'pending'))
+          React.useEffect(() => {
+            let holder = registry.holders.get(p.view)
+            if (!holder) {
+              holder = document.createElement('div')
+              holder.style.cssText = 'width:100%;min-height:100%;box-sizing:border-box;'
+              registry.holders.set(p.view, holder)
+            }
+            const host = ref.current
+            const mountOnce = () => {
+              if (holder.dataset.mounted) return 'ready'
+              const provider = registry.providers.get(p.view)
+              if (!provider) return 'pending'
+              try { provider.mount(holder); holder.dataset.mounted = '1'; return 'ready' }
+              catch (e) { console.error('[tintin] view mount failed', e); return 'failed' }
+            }
+            const next = mountOnce()
+            setState(next)
+            if (host && holder.parentNode !== host) host.appendChild(holder)
+            let timer = null
+            if (next === 'pending') {
+              timer = setInterval(() => {
+                const s = mountOnce()
+                if (s !== 'pending') { clearInterval(timer); setState(s) }
+              }, 300)
+            }
+            return () => {
+              if (timer) clearInterval(timer)
+              if (host && holder.parentNode === host) host.removeChild(holder)
+            }
+          }, [p.view])
+          return h('div', { style: { width: '100%', height: '100%', overflow: 'auto' } },
+            state !== 'ready' && h('div', {
+              style: { padding: '48px 32px', color: 'var(--dsw-alias-label-tertiary, #8b8b88)', fontSize: '14px' },
+            }, state === 'failed' ? '视图加载失败，请重试切换' : `${p.label}界面搬运中（视图提供方未注册）`),
+            h('div', { ref, style: { width: '100%', minHeight: '100%', display: state === 'ready' ? 'block' : 'none' } }),
+          )
+        }
+        for (const p of TINTIN_PANELS) {
+          const panelId = `tintin-${p.view}`
+          ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+            name: 'sidebar.panellist', id: panelId, order: p.order, label: () => p.label,
+          }, panelIcon(p.glyph)))
+          ctx.slots.inject('main', () => ctx.slots.register({
+            name: 'main', key: panelId, inject: () => ({}),
+          }, panelPage(p)))
+        }
 
         // 首启向导已撤(2026-12-12 用户裁决:客户端不再承载 TinTin 服务端配置,回归 stock 首启)。
 
