@@ -1954,7 +1954,10 @@ ${event.data.error.reason}` : result
         sessionSelect.addEventListener('change', () => { if (sessionSelect.value) void switchSession(sessionSelect.value) })
         approvalAllow.onclick = () => { void answerApproval('allowed-once') }
         approvalReject.onclick = () => { void answerApproval('rejected') }
-        frame.addEventListener('load', () => setNote(''))
+        /* 只在 iframe 兜底模式真导航到 Studio 时清遮罩：追加进 DOM 的空 iframe 会先
+           load 一次 about:blank——不设防会把「正在启动/启动失败」提示瞬间抹掉
+           （2026-12-12 dev 实测：运行时未安装时整窗只剩纯黑，用户无从知道原因）。 */
+        frame.addEventListener('load', () => { if (frame.getAttribute('src')) setNote('') })
         void syncProject()
       }
 
