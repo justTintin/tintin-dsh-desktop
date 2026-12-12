@@ -124,8 +124,8 @@ export function tintinChannelModules(tintin = join(root, TINTIN_PACKAGE)) {
 }
 
 const BINARY_EXTENSIONS = new Set(['.png', '.ico', '.icns', '.webp', '.jpg', '.jpeg', '.gif', '.ttf', '.otf', '.woff', '.woff2', '.tgz', '.zip', '.exe', '.bin'])
-/** Output and dependencies, never source. */
-const IGNORED_DIRECTORIES = new Set(['node_modules', 'lib', 'dist', 'dist-hot', '.desktop-build', 'tintin-resources'])
+/** Output and dependencies, never source. `.desktop-next` = 框架的引导状态目录(运行时写在包旁,非源码)。 */
+const IGNORED_DIRECTORIES = new Set(['node_modules', 'lib', 'dist', 'dist-hot', '.desktop-build', 'tintin-resources', '.desktop-next'])
 
 export const isBinary = path => BINARY_EXTENSIONS.has(path.slice(path.lastIndexOf('.')).toLowerCase())
 

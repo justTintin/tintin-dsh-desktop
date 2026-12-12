@@ -179,14 +179,19 @@ function cloneSource(stagingRoot, commit) {
   run('git', ['init', '--quiet'], checkout)
   run('git', ['remote', 'add', 'origin', sourceRepository], checkout)
   // 逐候选浅拉(fetch 直连 URL,不经 remote): 直连失败自动切国内镜像,全部失败才抛。
+  // 2026-12-12 打包实测: 直连超时被杀后 git 留下的 shallow.lock 死锁文件会毒化后续全部
+  // 镜像候选(「Another git process seems to be running」),清目录又 EBUSY——每次失败后
+  // 清锁,再换下一个源。
   const { candidates, labels } = fetchEndpointCandidates()
   let lastError
   for (const [index, candidate] of candidates.entries()) {
     console.log(`[aa] 浅拉上游 commit ${commit.slice(0, 12)}(经 ${labels[index]})…`)
     try {
       run('git', ['fetch', '--depth=1', '--no-tags', candidate, commit], checkout)
+      lastError = undefined // 成功即清:候选源逐级降级时,不得把前一个失败源的旧错再抛一遍
       break
     } catch (error) {
+      try { rmSync(join(checkout, '.git', 'shallow.lock'), { force: true }) } catch { /* 无锁可清 */ }
       lastError = error
       console.log(`[aa] ${labels[index]} 拉取失败(${error instanceof Error ? error.message : String(error)}),试下一个源…`)
     }

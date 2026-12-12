@@ -37,10 +37,22 @@ const tintinClient = (() => {
       // 侧栏只剩图标无文字 → 回退注入时打的 data-tintin-orig-* 标记（React 重建节点
       // 会丢标记，sidebarMo 每轮重打，见 injectEntries）。
       let cachedActiveCls = null
-      function panelRow(label, mark) {
-        const byText = [...document.querySelectorAll('button')].find(
-          (b) => b.textContent.trim() === label && b.closest('[data-pane="sidebar"], [class*="sidebarCol"]'),
+      // rc.5 侧栏(2026-12-12 实测): 窄栏时面板行渲染为纯图标,文字节点不在 DOM——
+      // 文字匹配可能找不到行,补 aria-label 与「侧栏内首个 panelRow 按钮」两级兜底。
+      function findSidebarButton(label) {
+        const inSidebar = (b) => b.closest('[data-pane="sidebar"], [class*="sidebarCol"]')
+        return [...document.querySelectorAll('button')].find(
+          (b) => inSidebar(b) && (b.textContent.trim() === label || b.getAttribute('aria-label') === label),
         )
+      }
+      function firstSidebarPanelRow() {
+        const inSidebar = (b) => b.closest('[data-pane="sidebar"], [class*="sidebarCol"]')
+        return [...document.querySelectorAll('button')].find(
+          (b) => inSidebar(b) && (b.getAttribute('class') || '').includes('panelRow'),
+        )
+      }
+      function panelRow(label, mark) {
+        const byText = findSidebarButton(label)
         return byText ?? document.querySelector(`[data-tintin-${mark}]`)
       }
       function paintEntries() {
@@ -75,12 +87,21 @@ const tintinClient = (() => {
         if (id === 'workbench' || id === 'browser' || VIEWS.some((v) => v.id === id)) setActive(id)
       }
       function injectEntries() {
-        const row = [...document.querySelectorAll('button')].find(
-          (b) => b.textContent.trim() === '插件' && b.closest('[data-pane="sidebar"], [class*="sidebarCol"]'),
-        )
+        // rc.5 侧栏(2026-12-12 实测): 窄栏/收起态下面板行可能是纯图标(文字节点不在 DOM),
+        // 文字匹配会落空——三级兜底: 文字 → aria-label → 侧栏内首个 panelRow 按钮。
+        const row = findSidebarButton('插件') ?? firstSidebarPanelRow()
         if (!row) return false
-        // 原生行打标记：收起态（缩进）无文字时 paintEntries 靠它定位（幂等重打——
-        // React 重建节点会丢标记，sidebarMo 每轮重跑本函数补上）
+        // rc.5(v2.0.24-next) 侧栏改版(2026-12-12 用户报障「菜单挤一行」): 原生面板条目是
+        // 一排横向紧凑标签(panelEntry 内并排),宽度不够整排被侧栏裁切——TinTin 行按旧竖排
+        // 方式注入其中会被裁得看不见(实测:672px 塞 280px,运营工具之后全部不可达)。
+        // 适配 = 纯 CSS 让条内换行:不打 DOM 架(此前的删除+重插自校正与 React 重渲染打成
+        // 无限循环,渲染进程 94s CPU 打死,已废弃),所有入口(原生+TinTin)换行后可见可点。
+        if (!document.getElementById('tintin-rc5-tab-wrap')) {
+          const wrapStyle = document.createElement('style')
+          wrapStyle.id = 'tintin-rc5-tab-wrap'
+          wrapStyle.textContent = '[class*="sidebarCol"] [class*="panelEntry"]{flex-wrap:wrap;row-gap:6px;}[class*="sidebarCol"] [class*="panelEntry"] [class*="panelRow"]{flex:0 0 auto;}'
+          document.head.appendChild(wrapStyle)
+        }
         row.setAttribute('data-tintin-orig-row', '1')
         // 自动化任务行移到插件行下（2026-10-19 用户裁决；原生日程行，幂等守卫防 sidebarMo 循环）
         const sched = [...document.querySelectorAll('button')].find(
@@ -92,7 +113,6 @@ const tintinClient = (() => {
         if (!host || host.querySelector('[data-tintin-entry]')) return true
         // 入口行 = 克隆「插件」面板行同层直插（2026-09-28 裁决：布局/行距逐像素一致）；只改标题与点击。
         // 浏览器行=普通覆盖层视图（client-ui 内嵌驱动；桥缺失时 renderBrowserPanel 兜底）
-        const items = [...VIEWS, { id: 'browser', label: '浏览器' }]
         let anchor = sched && sched.previousElementSibling === row ? sched : row
         for (const v of items) {
           const b = row.cloneNode(true)
