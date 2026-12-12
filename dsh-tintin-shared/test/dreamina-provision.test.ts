@@ -32,6 +32,20 @@ describe('ensureDreaminaCli(首跑自愈装配,2026-11-24)', () => {
     expect(readFileSync(join(home, '.dreamina_cli', 'version.json'), 'utf8')).toContain('1.4.21')
   })
 
+  it('下载路径=官方安装脚本当前写法(2026-12-12:二进制与 SKILL.md 在 dreamina_cli_beta/ 下,version.json 在上一级)', async () => {
+    const home = tempHome()
+    const asked: string[] = []
+    const recording = (async (url: URL | string) => { asked.push(String(url)); return stubFetch(BIN_BODY)(url) }) as unknown as typeof fetch
+    const out = await ensureDreaminaCli({ homeDir: home, platform: 'linux', arch: 'x64', fetchImpl: recording })
+    expect(out.ok).toBe(true)
+    expect(asked).toHaveLength(3)
+    // 旧路径(上一级目录下直接取二进制与 SKILL.md)当日实测 404——装配必失败,即梦按钮全灰。
+    expect(asked[0]).toMatch(/\/dreamina_cli_beta\/dreamina_cli_linux_amd64$/)
+    expect(asked[1]).toMatch(/\/dreamina_cli_beta\/SKILL\.md$/)
+    // 官方脚本 VERSION_URL 原文。
+    expect(asked[2]).toBe('https://lf3-static.bytednsdoc.com/obj/eden-cn/psj_hupthlyk/ljhwZthlaukjlkulzlp/version.json')
+  })
+
   it('二进制已存在→幂等跳过(零下载)', async () => {
     const home = tempHome()
     mkdirSync(join(home, 'bin'), { recursive: true })

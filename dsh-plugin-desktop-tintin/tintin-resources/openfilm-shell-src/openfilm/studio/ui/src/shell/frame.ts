@@ -1,7 +1,8 @@
 /**
- * What crosses between Studio's shell and the edit, OpenFilm-internal: NOT part of Studio's public interface. Any
- * workbench (the canvas, a plugin someone made) reaches the shell through `openfilm/studio` (studio/index), which is
- * read from the frame here; the edit reaches the rest of it through studio/internal. A workbench is an element with a
+ * What crosses between Studio's shell and a workbench: the frame the shell holds of the project, and the wiring a
+ * workbench tells it (`openfilm/studio` Frame and Wiring, `openfilm/studio/react` useFrame and usePublishWiring); the
+ * wiring's library fields are the edit's, for the library's panes it fills. Most of what a workbench reads of the
+ * project is `openfilm/studio` (studio/index), read from the frame here. A workbench is an element with a
  * React root of its own (plugins/edit, plugins/canvas, components/surfaces), so no context reaches it: the sides share
  * these stores, read with useSyncExternalStore.
  *
@@ -16,13 +17,12 @@
  * Both are written in a layout effect, so the other side is drawn with the new value before the page is painted.
  */
 import * as React from 'react';
-import type { CaptionsActions } from '@/components/library/CaptionsPane';
-import type { CoversActions } from '@/components/library/CoversPane';
+import { usePageInFront } from '@/lib/page-front';
 import type { LibraryActions } from '@/components/library/LibraryDrawer';
 import type { SpeakVoice } from '@/lib/library-voices';
 import type { Recorder } from '@/components/RecordPane';
 import type { BlockSizer } from '@/lib/workspace-preview';
-import type { WorkspaceResource } from '@/lib/workspace-resources';
+import type { MediaSources, WorkspaceResource } from '@/lib/workspace-resources';
 import type { useProjectFrame } from './ProjectFrame';
 
 /** A value kept outside React, with those told when it changes. */
@@ -56,10 +56,19 @@ function sameFields<T extends object>(a: T, b: T): boolean {
  * Keep `value` in `store` while the component is there: written when a field of it changed, and taken out when the
  * component goes (unless another has written its own meanwhile).
  */
-function usePublish<T extends object>(store: Pick<Store<T | null>, 'get' | 'set'>, value: T): void {
+/**
+ * Keep `value` told in `store` while the component is there and `on` (a page behind the one in front tells nothing:
+ * lib/page-front); taken back when it goes or stops being on, told again when it is on again.
+ */
+function usePublish<T extends object>(store: Pick<Store<T | null>, 'get' | 'set'>, value: T, on = true): void {
   const told = React.useRef<T | null>(null);
   React.useLayoutEffect(() => {
-    if (told.current && sameFields(told.current, value)) return;
+    if (!on) {
+      if (told.current && store.get() === told.current) store.set(null);
+      told.current = null;
+      return;
+    }
+    if (told.current && sameFields(told.current, value) && store.get() === told.current) return;
     told.current = value;
     store.set(value);
   });
@@ -74,11 +83,34 @@ type FrameState = ReturnType<typeof useProjectFrame>;
 /** That, as a workbench is given it: with the page's places there (the shell draws no workbench before they are). */
 export type Frame = Omit<FrameState, 'slots'> & { slots: NonNullable<FrameState['slots']> };
 
+/** The frame of the page in front: what the shell and the app act with (its toast, its Settings, its blocks). */
 export const frameStore = createStore<FrameState | null>(null);
 
-/** The shell's: keep the project's frame told. */
-export function usePublishFrame(value: FrameState): void {
-  usePublish(frameStore, value);
+/*
+ * Every project's frame in the window, by its project: the page in front's and those kept behind it (lib/page-front).
+ * What each page's own workbench draws with (useFrame), behind as well as in front.
+ */
+const framesById = new Map<string, FrameState>();
+const framesTold = new Set<() => void>();
+const tellFrames = () => { for (const listener of [...framesTold]) listener(); };
+/** Several told when one of the frames changes. */
+export const frames = {
+  get: (projectId: string): FrameState | null => framesById.get(projectId) ?? null,
+  subscribe(listener: () => void): () => void { framesTold.add(listener); return () => { framesTold.delete(listener); }; },
+};
+
+/**
+ * The shell's: keep the project's frame told, to its workbench always (`frames`) and as the page's while it is in
+ * front (`on`: frameStore).
+ */
+export function usePublishFrame(value: FrameState, on = true): void {
+  usePublish(frameStore, value, on);
+  const projectId = value.projectId;
+  const slot = React.useMemo(() => ({
+    get: () => framesById.get(projectId) ?? null,
+    set: (next: FrameState | null) => { if (next) framesById.set(projectId, next); else framesById.delete(projectId); tellFrames(); },
+  }), [projectId]);
+  usePublish(slot, value);
 }
 
 /**
@@ -88,8 +120,8 @@ export function usePublishFrame(value: FrameState): void {
  */
 export function useFrame(projectId: string): Frame {
   const kept = React.useRef<Frame | null>(null);
-  const frame = React.useSyncExternalStore(frameStore.subscribe, () => {
-    const now = frameStore.get();
+  const frame = React.useSyncExternalStore(frames.subscribe, () => {
+    const now = frames.get(projectId);
     if (now?.projectId === projectId && now.slots) kept.current = now as Frame;
     return kept.current?.projectId === projectId ? kept.current : null;
   });
@@ -105,20 +137,17 @@ export interface Wiring {
   srcsInUse?: () => readonly string[];
   /** Stop what plays: the canvas is about to be shown over the workbench. */
   pause?: () => void;
-  /** Motion was picked: the workbench opens what Motion is worked in. */
-  motionShown?: () => void;
   /**
    * What the workbench has on the page's top bar, which the shell draws (shell/top-bar). `tools`: its own buttons, drawn
    * before the workbench switch. `menu`: a menu of its own that pops up at the pointer, kept in the bar (a right click
    * on it is quiet, as on the bar). Both are drawn in the shell's React root, so nothing in them reads a context of the
-   * workbench's; each is the same one until what it shows changes. `film`: what the workbench knows of the film, said on
-   * the project's card. `coverFromFrame`: make the picture at the playhead the project's cover.
+   * workbench's; each is the same one until what it shows changes. `about`: what the workbench knows of the project,
+   * said on the project's card (ProjectAbout).
    */
   topBar?: {
     tools: React.ReactNode;
     menu: React.ReactNode;
-    film: { durationMs: number; stage: { w: number; h: number }; fps: number; clips: number };
-    coverFromFrame: () => void;
+    about: import('@/components/ProjectCard').ProjectAbout;
   };
   /**
    * How the workbench's own blocks are drawn where the panels are docked (lib/workspace-preview BlockSizer): the
@@ -137,8 +166,11 @@ export interface Wiring {
     /** The file of the media pane in hand, shown in the workbench's viewer and inspector (null: none), and whether it is one of Saved. */
     pickedPath: string | null;
     pickedSaved: boolean;
+    /** the project the file picked is of, when it is another's (the drawer's Projects) */
+    pickedFrom?: string | null;
     /** Take a file of the media pane in hand (null: let go). `saved`: one of Saved. `quiet`: in hand only, what plays and the panes left as they are. */
-    pick: (file: WorkspaceResource | null, how?: { saved?: boolean; quiet?: boolean }) => void;
+    /** `from`: a file of another project's media (its id, how its files are reached): shown from there, copied in when used */
+    pick: (file: WorkspaceResource | null, how?: { saved?: boolean; quiet?: boolean; from?: { project: string; sources: MediaSources } }) => void;
     /** The files the film's clips play (each clip's `src`): the media pane marks them, and counts them before one is deleted. */
     usedSrcs: readonly string[];
     /** Files of the project are going to the trash: their clips taken off the film first (null, or why not). */
@@ -157,10 +189,11 @@ export interface Wiring {
      * into; and `begin`, called as a try starts.
      */
     preview: { bar: HTMLDivElement | null; picture: HTMLDivElement | null; dismissRef: React.RefObject<() => boolean>; begin: () => void };
-    /** Where a caption track comes from (components/library/CaptionsPane). */
-    captions: CaptionsActions;
-    /** While a cover is open: its looks and its picture (components/library/CoversPane). */
-    covers?: CoversActions;
+    /** Where a caption track comes from, as the plugin that makes captions reads it (studio/parts `drawer.captions`). */
+    captions: unknown;
+    /** While a cover is open: its looks (their categories, the drawer's lines) and what the plugin that makes covers reads
+        (studio/parts `drawer.covers`). */
+    covers?: { looks?: { categories?: readonly { id: string; name: Record<string, string> & { en: string } }[] } | null };
     /** Words spoken in a voice of the library, put on the film at the playhead: null, or why not. */
     speak: SpeakVoice;
     /** Recording from the microphone (the voice-over's Record line), the workbench's own: it goes on while the drawer shows other things. */
@@ -192,12 +225,14 @@ function resolveWiring(): void {
 }
 
 /** A workbench's, under its workbench's name (`edit` for the edit): keep its wiring told while it is there. */
-export function usePublishWiring(workbench: string, value: Wiring): void {
+export function usePublishWiring(workbench: string, value: Wiring, projectId?: string): void {
   const slot = React.useMemo(() => ({
     get: () => wirings.get(workbench) ?? null,
     set: (next: Wiring | null) => { if (next) wirings.set(workbench, next); else wirings.delete(workbench); resolveWiring(); wiringsTold.set(wiringsTold.get() + 1); },
   }), [workbench]);
-  usePublish(slot, value);
+  /* `projectId`: the project of the workbench telling it; one whose page is behind the one in front tells nothing */
+  const front = usePageInFront(projectId ?? '');
+  usePublish(slot, value, projectId == null || front);
 }
 
 /** One workbench's own wiring (null: it told none): how one workbench reaches another, read when it is needed. */
@@ -221,11 +256,12 @@ export function useWiringsOf<K extends keyof Wiring>(field: K): ReadonlyMap<stri
 }
 
 /** The shell's: tell which workbench is shown (null: none is), before the page is painted. */
-export function usePublishShown(workbench: string | null): void {
+export function usePublishShown(workbench: string | null, front = true): void {
   React.useLayoutEffect(() => {
+    if (!front) return;
     benchShown = workbench;
     resolveWiring();
-  }, [workbench]);
+  }, [workbench, front]);
 }
 
 /**

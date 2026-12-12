@@ -16,7 +16,7 @@ import z from '@deepseek-ai/schemastery'
 import { createMachineIdResolver } from 'dsh-tintin-shared/lib/machine-id-store.js'
 import { installSkillPackage } from 'dsh-tintin-shared/lib/skills-install.js'
 import { findLegacyConfigDir, planImportedSettingsRecovery, planLegacyMigration, readImportedTintinSection } from './lib/legacy-config.js'
-import { mergeConfigDocs, mergeTintinConfigStore, readTintinConfigStore, stripEmptyObjectLeaves } from 'dsh-tintin-shared/lib/tintin-config-store.js'
+import { mergeConfigDocs, mergeTintinConfigStore, readStudioTintinProviderUrl, readTintinConfigStore, stripEmptyObjectLeaves } from 'dsh-tintin-shared/lib/tintin-config-store.js'
 import {
   createServerUrlResolver,
   createHttpRequest,
@@ -99,17 +99,16 @@ export function resolveBinary(bin) {
 // TinTin settings namespace schema (server.url 等本地配置), schemastery form
 // (settings.register 需要 z schema——image-generation:14 先例). schemastery 无
 // optional 修饰（实测 optional 为 undefined）；空对象 schema 全可选，读取处
-// 自行判空（server?.url）。字段约束随 WP-5 设置卡细化。
+// 自行判空（server?.url）。
 // TinTin settings namespace schema (schemastery; no .optional() exists — nested
-// default({}) keeps absent sections valid). Declaring server.url makes the
-// harness settings UI render the field as the 服务器地址 card (WP-5a); the
-// host reads it defensively either way. Seeded on first boot by the shell
-// (tintin-first-boot.ts) so a fresh install is usable without manual RPC.
+// default({}) keeps absent sections valid). 2026-12-12 用户裁决:客户端不再承载
+// TinTin 服务端配置——设置卡与首启向导已撤,客户端回归 stock(模型在 设置→模型
+// 用 api-key 自配);server.url 字段保留只为读存量机器的旧值(解析链回退档),地址
+// 的唯一配置点=视频剪辑插件「自定义服务」(providers.json,readStudioTintinProviderUrl)。
 const TintinConfig = z.object({
   server: z.object({
     url: z.string().volatile(),
-    // First-boot wizard marker: false until the user has confirmed a server
-    // address through the setup overlay (probe → models → provider config).
+    // First-boot wizard marker(向导已撤):存量机器的旧值,仅随 store 一并保留。
     provisioned: z.boolean().default(false).volatile(),
     // Studio 内建媒体功能（生成字幕等）走服务端 OpenAI 兼容 /v1 端点：
     // 默认启用（2026-10-23 用户裁决：服务端的服务商 = 视频剪辑的默认服务商；
@@ -328,8 +327,13 @@ export async function apply(ctx, config) {
     return typeof v === 'string' && TINTIN_SURFACES.includes(v) ? v : null
   }
   const baseServerUrl = createServerUrlResolver({
+    // 第一源(2026-12-12 用户裁决):视频剪辑插件「自定义服务」写的 providers.json
+    // custom[id=tintin].url —— 客户端不再承载 TinTin 服务端配置,主进程消费链
+    // (素材库/服务端技能/TTS-ASR 兼容面等)与剪辑工作台同地址。
+    readStudioProvider: () => readStudioTintinProviderUrl(process.env.DSH_HOME),
     // 类型守卫：schemastery 对 volatile 字段缺值时可能编译出空对象占位，
     // 真值判断会放行 "[object Object]" 进解析链（2026-09-28 实测 Invalid URL 根因）。
+    // legacy 档:存量机器设置卡/向导写进存储的 server.url,客户端入口已撤,只读不写。
     readConfig: (key) => {
       if (key !== 'server.url') return undefined
       const v = config?.server?.url
@@ -952,50 +956,12 @@ export async function apply(ctx, config) {
       },
     })
 
-    // Workspace directory ensure for client-side first-boot provisioning.
+    // Workspace directory ensure for the client-side boot-time default workspace
+    // (installTinTinProvisioning in client.js; the first-boot wizard that used to
+    // share this step was retired on 2026-12-12).
     const disposeWorkspaceEnsure = registerWorkspaceEnsureRoute({ webServer: webCtx.webServer, isTrustedRequest, sendJson, mkdirSync, defaultWorkspaceDir })
-
-    // First-boot setup wizard probe: the browser cannot reach an arbitrary LAN
-    // address directly (cross-origin), so the host probes the candidate server
-    // (health + model list) on its behalf and returns what the provider config
-    // should contain.
-    const disposeSetupProbe = webCtx.webServer.register({
-      kind: 'exact',
-      path: '/tintin/setup/probe',
-      handler: async (req, res) => {
-        if (req.method !== 'POST' || !isTrustedRequest(req, true)) {
-          sendJson(res, req.method === 'POST' ? 403 : 405, { error: 'Request rejected.' })
-          return
-        }
-        const chunks = []
-        for await (const c of req) chunks.push(c)
-        let base
-        try { base = JSON.parse(Buffer.concat(chunks).toString('utf8')).url } catch { base = null }
-        base = typeof base === 'string' ? base.replace(/\/+$/u, '') : ''
-        if (!/^https?:\/\/[^\s/]+/i.test(base)) {
-          sendJson(res, 400, { error: '地址需形如 http://<主机>:<端口>' })
-          return
-        }
-        try {
-          const health = await fetch(`${base}/health`, { signal: AbortSignal.timeout(8000) })
-          if (!health.ok) throw new Error(`/health 返回 ${String(health.status)}`)
-          // 模型列表唯一接口=服务端标准 /v1/models(2026-10-29 用户裁决;/llm/models 遗留接口退役)
-          const modelsRes = await fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(8000) })
-          if (!modelsRes.ok) throw new Error(`/v1/models 返回 ${String(modelsRes.status)}`)
-          const data = await modelsRes.json()
-          const rows = Array.isArray(data?.data) ? data.data : []
-          const models = rows
-            .filter((m) => typeof m?.id === 'string' && m.id)
-            .map((m, i) => ({ id: String(m.id), name: String(m?.name ?? m.id), isDefault: i === 0 }))
-          if (!models.length) throw new Error('服务端未返回模型列表')
-          const preferred = models.find((m) => m.isDefault) ?? models[0]
-          sendJson(res, 200, { result: { ok: true, base, models, preferred } })
-        } catch (error) {
-          ctx.logger.warn('tintin-bundle: setup probe %s failed: %s', base, error?.message ?? error)
-          sendJson(res, 502, { error: `无法连接 ${base}：${error instanceof Error ? error.message : String(error)}` })
-        }
-      },
-    })
+    // 首启向导的 /tintin/setup/probe 已随向导一并撤除(2026-12-12 用户裁决:客户端不再
+    // 承载 TinTin 服务端配置;地址唯一配置点=视频剪辑「自定义服务」,宿主不再代探测)。
 
     return async () => {
       disposePing()
@@ -1008,7 +974,6 @@ export async function apply(ctx, config) {
       disposeMedia()
       disposeSse()
       disposeWorkspaceEnsure()
-      disposeSetupProbe()
     }
   }, 'tintin-bundle: probe routes'))
   ctx.logger.info('tintin-bundle host ready')

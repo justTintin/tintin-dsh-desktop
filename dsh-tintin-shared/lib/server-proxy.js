@@ -13,17 +13,27 @@ import { URL } from 'node:url'
 
 /**
  * Server URL resolution chain (SRC getServerUrl, L72-93):
- *   1. config `server.url` (live, set from the settings card)
- *   2. TinTin-owned store <DSH_HOME>/tintin/config.json (0.1.7: the settings
+ *   1. Studio 插件「自定义服务」的地址(2026-12-12 用户裁决:客户端不再承载 TinTin
+ *      服务端配置,各插件找自己的插件配置——即 <DSH_HOME>/openfilm-studio/
+ *      providers.json 的 custom[id=tintin].url,与剪辑工作台同源)
+ *   2. config `server.url` (legacy fallback:存量机器的设置卡/向导所写;客户端入口
+ *      已撤,只读不写)
+ *   3. TinTin-owned store <DSH_HOME>/tintin/config.json (0.1.7: the settings
  *      service refuses writes for overlay-inserted host plugins, so TinTin's
- *      own config persists here — wizard/card/migrations all write this file)
- *   3. ai_config.json `server_url` / `server.url` (legacy desktop fallback)
+ *      own config persists here — wizard/card/migrations all wrote this file)
+ *   4. ai_config.json `server_url` / `server.url` (legacy desktop fallback)
  * 无内置默认地址（2026-11-29 用户裁决）：链上皆未配置时返回空串，请求层显式报错。
- * `readConfig` is injected by the host (WP-1 config seam); `readTintinStore`
- * and `readAiConfig` are file readers, absent by default.
+ * `readStudioProvider`/`readConfig` are injected by the host (WP-1 config seam);
+ * `readTintinStore` and `readAiConfig` are file readers, absent by default.
  */
-export function createServerUrlResolver({ readConfig, readTintinStore, readAiConfig } = {}) {
+export function createServerUrlResolver({ readStudioProvider, readConfig, readTintinStore, readAiConfig } = {}) {
   return function getServerUrl() {
+    if (typeof readStudioProvider === 'function') {
+      try {
+        const u = readStudioProvider()
+        if (typeof u === 'string' && u) return u.replace(/\/$/, '')
+      } catch { /* fall through */ }
+    }
     if (typeof readConfig === 'function') {
       try {
         const u = readConfig('server.url')

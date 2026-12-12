@@ -6,10 +6,10 @@
 import { BrowserWindow } from 'electron'
 import { copyFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, isAbsolute, join, resolve } from 'node:path'
-import type { Dialog, IpcMain, Shell, WebContentsView } from 'electron'
+import type { Dialog, IpcMain, OpenDialogOptions, OpenDialogReturnValue, Shell, WebContents, WebContentsView } from 'electron'
 import { registerFilmDreaminaChannels } from './film-dreamina-channels.ts'
 
-/** 注册 openfilm:native:reveal-path / pick-folder / open-external / capture 四通道。
+/** 注册 openfilm:native:reveal-path / pick-folder / pick-files / open-external / capture 文件面 IPC handlers。
  *  open-external 只放行 https/http(2026-11-19 即梦设备码登录事故:Studio 视图
  *  setWindowOpenHandler 无条件 deny,封面编辑器 iframe 的 target=_blank 被吞,
  *  授权流程卡死)——与 electron-shell-generation 的外开白名单同口径。 */
@@ -22,6 +22,10 @@ export function registerNativeShellChannels(deps: {
   channelHome: () => string
 }): void {
   const { ipcMain, shell, dialog, getStudioView } = deps
+  const windowOf = (sender: WebContents): BrowserWindow | null => {
+    const window = BrowserWindow.fromWebContents(sender)
+    return window && !window.isDestroyed() ? window : null
+  }
   /* 页面侧 tintinFilmDir 偶发为空(嵌入页 /open 无 /projects 路由): 主进程从 studio.json
      recent[0] 回退解析影片项目目录(与 library:download 同款兜底,2026-11-24 用户报障
      「预览失败:未定位到影片项目目录」即此缝)。 */
@@ -37,16 +41,38 @@ export function registerNativeShellChannels(deps: {
     if (path) shell.showItemInFolder(path)
     return { ok: true }
   })
+  /* 对话框选项按官方 src/folder-dialog.mjs(folderDialogOptions/filesDialogOptions)1:1(2026-12-12 随 0.5.5):
+     页面发来的都查过 —— 短文字(120 字封顶), 起始目录只收完整路径(`at`; 聊天的 chooseFolder 仍发 defaultPath, 一并认)。 */
+  const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null)
+  const words = (payload: unknown): { title: string; button: string | null; at: string | null } => {
+    const o = (payload && typeof payload === 'object' ? payload : {}) as { title?: unknown; button?: unknown; at?: unknown; defaultPath?: unknown }
+    const at = [o.at, o.defaultPath].find((one) => typeof one === 'string' && one.length < 4096 && isAbsolute(one))
+    return { title: text(o.title) ?? '', button: text(o.button), at: typeof at === 'string' ? at : null }
+  }
+  const open = (event: { sender: WebContents }, dialogOptions: OpenDialogOptions): Promise<OpenDialogReturnValue> => {
+    const window = windowOf(event.sender)
+    return window ? dialog.showOpenDialog(window, dialogOptions) : dialog.showOpenDialog(dialogOptions)
+  }
   ipcMain.handle('openfilm:native:pick-folder', async (event, payload: unknown) => {
-    const options = (payload ?? {}) as { title?: string; defaultPath?: string }
-    const window = BrowserWindow.fromWebContents(event.sender)
-    const dialogOptions = {
-      ...(options.title ? { title: options.title } : {}),
-      ...(options.defaultPath ? { defaultPath: options.defaultPath } : {}),
-      properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
-    }
-    const result = window ? await dialog.showOpenDialog(window, dialogOptions) : await dialog.showOpenDialog(dialogOptions)
-    return result.canceled ? null : result.filePaths[0] ?? null
+    const { title, button, at } = words(payload)
+    const result = await open(event, {
+      title: title || 'Open Project',
+      /* macOS 的这个对话框不显示标题: 话说在 message 行 */
+      message: title || 'Open Project',
+      buttonLabel: button ?? 'Open',
+      ...(at ? { defaultPath: at } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+  })
+  /* 媒体面板/素材库的「导入」(官方 filesDialogOptions): 一次可选多个文件(取消=空数组) */
+  ipcMain.handle('openfilm:native:pick-files', async (event, payload: unknown) => {
+    const { title, button } = words(payload)
+    const result = await open(event, {
+      title: title || 'Choose files', message: title || 'Choose files', ...(button ? { buttonLabel: button } : {}),
+      properties: ['openFile', 'multiSelections'],
+    })
+    return result.canceled ? [] : result.filePaths
   })
   ipcMain.handle('openfilm:native:open-external', (_event, payload: unknown) => {
     const raw = String((payload as { url?: unknown } | null)?.url ?? '')

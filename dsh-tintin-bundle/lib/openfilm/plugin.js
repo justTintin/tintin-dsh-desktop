@@ -41,7 +41,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defaultWorkspaceDir } from '../context-task.js'
 import { syncProvidersAt, syncProvidersFile } from './providers-seed.js'
-import { lastStudioProject, resolveOpenfilmRuntime, seedStudioRecents, startStudio, studioEnv, tintinStudioHome } from './studio-runtime.js'
+import { ensureStudioBrowser, lastStudioProject, renderArgs, resolveOpenfilmRuntime, seedStudioRecents, startStudio, studioEnv, tintinStudioHome } from './studio-runtime.js'
 import { srtToVtt } from './srt-vtt.js'
 import { syncOpenfilmLibs } from './libs-sync.js'
 import { restoreOpenfilmLibraryPrefs, syncOpenfilmLibrary } from './library-sync.js'
@@ -73,7 +73,7 @@ export function createOpenfilmSync({ getServerUrl, logger = console, openaiCompa
     const studioHome = tintinStudioHome()
     const seededRecents = seedStudioRecents({ studioHome, sourceHome: join(homedir(), '.openfilm'), log: (message) => logger.info('tintin-bundle: openfilm %s', message) })
     if (seededRecents.status === 'seeded') logger.info('tintin-bundle: openfilm recent projects seeded (%d)', seededRecents.count)
-    // The agent's CLI (`openfilm open/get`) must reach the same isolated Studio
+    // The agent's CLI (`openfilm open`, `openfilm media get`) must reach the same isolated Studio
     // the embedded view shows and the client library. Child shells inherit these.
     if (!process.env.OPENFILM_HOME) process.env.OPENFILM_HOME = studioHome
     if (!process.env.OPENFILM_STUDIO_PORT) process.env.OPENFILM_STUDIO_PORT = '4788'
@@ -108,7 +108,9 @@ export function createOpenfilmSync({ getServerUrl, logger = console, openaiCompa
  */
 
 const PROJECT_FILE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.mp4', '.mov', '.webm', '.mp3', '.wav', '.m4a', '.vtt', '.srt', '.ttf', '.otf'])
-const PROJECT_SKIP = new Set(['.film', '.git', 'node_modules', '.cache'])
+/* Studio 在项目里的文件夹(0.5 起 .openfilm, 官方 PROJECT_DIR; .film 是 0.5 之前的, 升级时被服务端并入)——
+   2026-12-12 随 OpenFilm 0.5.5。两个都跳过: 旧项目在服务端搬运前还带着 .film。 */
+const PROJECT_SKIP = new Set(['.openfilm', '.film', '.git', 'node_modules', '.cache'])
 
 /** The film project a renderer names must actually be one (film.html at its root). */
 function requireFilmProject(project) {
@@ -187,6 +189,9 @@ function readSkillMeta(file) {
     return { name: field('name'), description: field('description') }
   } catch { return { name: '', description: '' } }
 }
+
+/** 无头壳没等到时给界面的一句话(界面自己会加「视频剪辑启动失败：」和「点击这里重试」)。 */
+export const STUDIO_BROWSER_PENDING = '影片浏览器尚未就位（升级或首装后要下载一次，通常是网络不畅），请稍后重试'
 
 /**
  * Renderer channels: Studio address, the project's @ files, file import, and
@@ -288,8 +293,9 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
         return { path, project: payload.project }
       } catch (error) { return { error: error instanceof Error ? error.message : String(error) } }
     },
-    // 引用配图落盘（2026-10-21 第二批对齐：桌面端 .film/refs/<turn>-<n>.jpg 契约）——
-    // 渲染层把 Studio 给的引用帧图取回为 base64 JPEG，这里负责安全落盘并回相对路径
+    // 引用配图落盘（2026-10-21 第二批对齐：桌面端 <Studio 文件夹>/refs/<turn>-<n>.jpg 契约；2026-12-12 随 0.5.5
+    // 改 .openfilm）—— 渲染层把 Studio 给的引用帧图取回为 base64 JPEG，这里负责安全落盘并回相对路径。
+    // (现行主路径是主进程 desktop:chat:ref-image → film-chat.ts, 本通道与之同位。)
     'openfilm:saveRefImage': async (args) => {
       try {
         const payload = args?.[0] ?? {}
@@ -299,10 +305,10 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
         const bytes = Buffer.from(String(payload.base64 || ''), 'base64')
         if (!project || !turnId || !Number.isInteger(n) || n < 1 || n > 99) return { error: '参数不合法' }
         if (!bytes.length) return { error: '空图片' }
-        const dir = join(project, '.film', 'refs')
+        const dir = join(project, '.openfilm', 'refs')
         mkdirSync(dir, { recursive: true })
         writeFileSync(join(dir, `${turnId}-${n}.jpg`), bytes)
-        return { path: `.film/refs/${turnId}-${n}.jpg` }
+        return { path: `.openfilm/refs/${turnId}-${n}.jpg` }
       } catch (error) { return { error: error instanceof Error ? error.message : String(error) } }
     },
     // 导出到视频剪辑项目（2026-10-21 用户裁决：文案混剪/仿视频交付替换「服务端生成」）——
@@ -387,9 +393,8 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
         if (!project || !existsSync(join(project, 'film.html'))) return { error: '不是影片项目（缺 film.html）' }
         const runtime = resolveOpenfilmRuntime({ env: process.env, bundleDir: bundleRoot })
         if (!runtime) { kickOpenfilmProvision(); return { error: 'OpenFilm 运行时未安装：请重装 TinTin 安装包（已后台下载，稍后重试）' } }
-        const argv = [runtime.cli, 'render']
-        if (payload.out) argv.push(String(payload.out))
-        if (payload.fps) argv.push('--fps', String(payload.fps))
+        /* 0.5.5: `openfilm film render`(命令行见 studio-runtime renderArgs, 与 film_tools film_render 同口径) */
+        const argv = [runtime.cli, ...renderArgs(payload)]
         const started = Date.now()
         const result = await new Promise((resolveFn, rejectFn) => {
           const child = spawn(runtime.node, argv, { cwd: project, env: studioEnv(runtime, process.env), windowsHide: true })
@@ -402,7 +407,7 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
           child.on('close', (code) => {
             clearTimeout(timer)
             if (code === 0) resolveFn({ stdout, stderr })
-            else rejectFn(new Error(`openfilm render 退出码 ${String(code)}：${(stderr || stdout).trim().slice(-600)}`))
+            else rejectFn(new Error(`openfilm film render 退出码 ${String(code)}：${(stderr || stdout).trim().slice(-600)}`))
           })
         })
         const match = /([^\s"'\\/]+\.mp4)/i.exec(result.stdout) || /([^\s"'\\/]+\.mp4)/i.exec(result.stderr)
@@ -418,11 +423,14 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
         if (!project || !existsSync(join(project, 'film.html'))) return { error: '不是影片项目' }
         const runtime = resolveOpenfilmRuntime({ env: process.env, bundleDir: bundleRoot })
         if (!runtime) { kickOpenfilmProvision(); return { error: 'OpenFilm 运行时未安装：请重装 TinTin 安装包（已后台下载，稍后重试）' } }
+        const env = { ...process.env, OPENFILM_LIBRARY: libraryDir() }
+        /* 拉起 Studio 前先有无头壳(2026-12-12):运行时在 45s 启动超时里自己走主源下载,被限速的链路每次都超时 */
+        if (!(await ensureStudioBrowser(runtime, env)).ready) return { error: STUDIO_BROWSER_PENDING }
         const run = await startStudio({
           runtime,
           homeDir: homedir(),
           folder: project,
-          env: { ...process.env, OPENFILM_LIBRARY: libraryDir() },
+          env,
           openaiCompatUrl: typeof compatUrl === 'function' ? compatUrl() : '',
         })
         return { url: run.url, project: run.project || project }
@@ -437,11 +445,13 @@ export function createOpenfilmChannels({ sync, httpRequest, compatUrl }) {
         if (!runtime) {
           return { error: 'OpenFilm 运行时未安装：请重装 TinTin 安装包（或先运行 node dsh-tintin-bundle/scripts/fetch-openfilm-runtime.mjs）' }
         }
+        const env = { ...process.env, OPENFILM_LIBRARY: libraryDir() }
+        if (!(await ensureStudioBrowser(runtime, env)).ready) return { error: STUDIO_BROWSER_PENDING }
         const run = await startStudio({
           runtime,
           homeDir: homedir(),
           folder: lastStudioProject(tintinStudioHome()),
-          env: { ...process.env, OPENFILM_LIBRARY: libraryDir() },
+          env,
           openaiCompatUrl: typeof compatUrl === 'function' ? compatUrl() : '',
         })
         return { url: run.url, origin: run.origin, project: run.project }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import openfilm, { polling } from './openfilm.mjs';
 import { steadily } from './common.mjs';
+import { servicesReady } from './index.mjs';
 
 const KEY = 'ofk_test0123456789';
 /** A fake OpenFilm service on 127.0.0.1: `reply` answers each request; `seen` keeps them. */
@@ -14,6 +15,8 @@ let reply = () => [404, {}];
 const seen = [];
 
 before(async () => {
+  /* the services it runs models of, whose models say what each makes (the registry gives them to it) */
+  await servicesReady();
   server = createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -52,7 +55,7 @@ test('file-backed references upload as streams, while a restarted client recover
   assert.equal(generations,1);assert.equal(uploads,1,'recovery uses the original task instead of re-uploading consumed inputs');
   await mkdir(join(root,'assets'));await second.files[0].commit(join(root,second.files[0].path));await second.complete();await second.cleanup();
   assert.equal(await readFile(join(root,'assets/out.mp3'),'utf8'),'audio');
-  assert.deepEqual(await readdir(join(root,'.film/media-runs')),[],'only a confirmed local save clears the request and staging journal');
+  assert.deepEqual(await readdir(join(root,'.openfilm/media-runs')),[],'only a confirmed local save clears the request and staging journal');
 });
 
 const ctx = (files = {}, model) => ({
@@ -75,7 +78,7 @@ test('what it offers is what the service says now: the kinds it knows, voices wi
   /* what a model makes is what the provider it is run at says */
   assert.deepEqual(openfilm.models.video, [
     { id: 'openrouter/bytedance/seedance-2.0-fast', name: 'Seedance 2.0 Fast',
-      spec: { ratios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'], seconds: [4, 15], refs: 9, frames: true, voice: true, voiceNeedsVisual: true, clip: true, sizes: ['480p', '720p'] } },
+      spec: { ratios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21'], seconds: [4, 15], refs: 9, frames: true, voice: true, voiceNeedsVisual: true, clip: true, sizes: ['480p', '720p'], defaultResolution: '720p' } },
     { id: 'openrouter/alibaba/wan-3.0', name: 'Wan 3.0', spec: { refs: 10, clip: 5, voice: 5, frames: true } },
   ]);
   assert.equal(openfilm.models.tts[0].spec, undefined, 'a voice has none');
@@ -388,4 +391,28 @@ test('a run the service refused is over: the same settings make a new run; one w
   await assert.rejects(openfilm.run('tts', args, { ...ctx(), root }));
   await assert.rejects(openfilm.run('tts', args, { ...ctx(), root }));
   assert.equal(new Set(keys()).size, 1, 'kept to recover');
+});
+
+test('a legacy 503 that reports a refunded media task stops polling after the first failed GET', async () => {
+  seen.length = 0;
+  reply = (req) => req.method === 'POST' ? [202, { status: 'running' }]
+    : [503, { error: 'command_failed', message: 'provider busy', refunded: 4 }];
+  await assert.rejects(openfilm.run('tts', { text: 'hi', voice: 'v', out: 'hello' }, ctx()), /provider busy/);
+  const requests = seen.filter((r) => r.url.pathname === '/v1/media/run');
+  assert.deepEqual(requests.map((r) => r.method), ['POST', 'GET']);
+  assert.equal(requests[1].url.searchParams.get('key'), requests[0].headers['idempotency-key']);
+});
+
+test('supplier reconciliation stops polling and preserves the original request for recovery', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'openfilm-reconciliation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  seen.length = 0;
+  reply = (req) => [202, { status: req.method === 'GET' ? 'reconciliation' : 'running' }];
+  const args = { text: 'hi', voice: 'v', out: 'hello' };
+  const context = { ...ctx(), root };
+  await assert.rejects(openfilm.run('tts', args, context), /could not confirm the supplier's result/);
+  await assert.rejects(openfilm.run('tts', args, context), /could not confirm the supplier's result/);
+  const requests = seen.filter((r) => r.url.pathname === '/v1/media/run');
+  assert.deepEqual(requests.map((r) => r.method), ['POST', 'GET', 'GET']);
+  for (const req of requests.slice(1)) assert.equal(req.url.searchParams.get('key'), requests[0].headers['idempotency-key']);
 });

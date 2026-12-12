@@ -5,3 +5,6 @@
 /openfilm/
 /playwright-browsers/
 /openfilm-libs/
+# build-time junction → openfilm/node_modules/openfilm/plugins (the workbench plugins' page
+# sources; created by dsh-tintin-bundle/openfilm-shell/build.mjs, 2026-12-12 with OpenFilm 0.5.5)
+/plugins/

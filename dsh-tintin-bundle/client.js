@@ -774,6 +774,9 @@ const tintinClient = (() => {
         // 2026-09-24 补链：serverPing（SRC env-ipc.js pingServer 契约）——
         // context.ts/useAudioGen 等经它取服务端地址做媒体直连基址。
         serverPing: () => call('env:serverPing', { args: [] }),
+        // 2026-12-12:serverUrl——解析链现值(视频剪辑「自定义服务」优先)。客户端不再
+        // 承载 TinTin 服务端配置,这里只读现值(开机默认工作区 ensure 的门用它)。
+        serverUrl: () => call('env:serverUrl', { args: [] }),
         // 固定缓存目录（$DSH_HOME/tintin/cache，2026-09-23 裁决不做设置项）——渲染层 readCacheDir 数据源。
         cacheDir: () => call('env:cacheDir', { args: [] }),
         // 清空固定缓存目录内容（设置卡「本地配置 → 立即清理」用）。
@@ -902,13 +905,16 @@ const tintinClient = (() => {
           } catch { /* credentials RPC unavailable — 忽略 */ }
         } catch { /* describe 失败 → 下次加载重试 */ }
 
+        // 服务端地址现值经 env:serverUrl 取主进程解析链(2026-12-12 用户裁决:客户端
+        // 不再承载 TinTin 服务端配置——第一位=视频剪辑「自定义服务」的地址,回退=存量
+        // 存储的 server.url)。
         let serverUrl = ''
         try {
-          const cfg = await window.tintin?.config?.get?.()
-          const raw = cfg?.value?.server?.url
+          const r = await window.tintin?.env?.serverUrl?.()
+          const raw = r?.url
           if (typeof raw === 'string' && raw.length > 0) serverUrl = raw.replace(/\/+$/u, '')
-        } catch { /* store read failure → treat as unconfigured */ }
-        if (serverUrl.length === 0) return // 未配置——等首启向导或设置卡
+        } catch { /* bridge absent → treat as unconfigured */ }
+        if (serverUrl.length === 0) return // 未配置——去视频剪辑的「自定义服务」里配置
 
         // Workspace half(宿主先 mkdir,再走公开幂等 RPC)
         try {
@@ -933,96 +939,15 @@ const tintinClient = (() => {
   })()
 
 // ── 插件定义（factory 期执行；React 只在此处可用）────────────────────────
-// 设置卡走 settings.plugin.item slot（ConfigurablePluginsTab 契约：key 列表分发、
-// 卡片组件由插件 client 贡献——image-generation 同款）。
+// 设置卡(2026-12-12 用户裁决撤除):曾挂 settings.plugin.item 的「TinTin 服务器」
+// 卡(地址输入+测试连接+三轴版本)随「客户端不承载 TinTin 服务端配置」一并移除——
+// 地址的唯一配置点=视频剪辑插件的「自定义服务」;客户端回归 stock(模型在
+// 设置→模型 用 api-key 自配)。「本地配置」卡(缓存目录/清理)与本裁决无关,保留。
 window.__ModuleLoader__.load({
   id: 'dsh-tintin-bundle',
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
-
-    function TintinSettingsCard() {
-      const [url, setUrl] = React.useState('')
-      const [state, setState] = React.useState('loading') // loading|ready|saving|saved|error
-      const [error, setError] = React.useState('')
-      // 三轴版本（2026-10-26 用户裁决）：上游 DSH / 桌面渠道 / TinTin 业务插件；
-      // 段缺失=「未知」不阻塞（开发态/缺供应商包属常态），挂载取一次不轮询。
-      const [versions, setVersions] = React.useState(null)
-      React.useEffect(() => {
-        // 读自有存储合并视图（0.1.7 起本插件条目配置设置服务拒写，持久化在 tintin/config.json）
-        window.tintin?.config?.get?.().then((res) => {
-          const u = res?.value?.server?.url
-          setUrl(typeof u === 'string' ? u : '')
-          setState('ready')
-        }).catch((e) => { setError(String(e?.message ?? e)); setState('error') })
-        window.tintin?.server?.tintinVersions?.().then((v) => setVersions(v && typeof v === 'object' ? v : null)).catch(() => {})
-      }, [])
-      const save = () => {
-        setState('saving'); setError('')
-        window.tintin?.config?.merge?.({ server: { url: url.replace(/\/$/u, '') } })
-          .then(() => setState('saved'))
-          .catch((e) => { setError(String(e?.message ?? e)); setState('error') })
-      }
-      // 测试连接（对齐 SRC useSettingsGeneral.pingServer）：env:serverPing 回显地址+在线态+延迟，成功回填实际地址。
-      const [pingState, setPingState] = React.useState('idle') // idle|pinging|done
-      const [pingText, setPingText] = React.useState('')
-      const pingOk = pingText.includes('运行中')
-      const testConnection = () => {
-        setPingState('pinging'); setPingText('')
-        window.tintin?.env?.serverPing?.().then((r) => {
-          if (r?.url && typeof r.url === 'string') setUrl(r.url)
-          setPingText(r?.online ? `${r.url} · 运行中（${r.latencyMs}ms）` : `${r?.url || ''} · 离线`)
-          setPingState('done')
-        }).catch(() => { setPingText('检测失败'); setPingState('done') })
-      }
-      return h('div', { style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' } },
-        h('div', { style: { fontSize: '15px', fontWeight: 600 } }, 'TinTin 服务器'),
-        h('div', { style: { display: 'flex', gap: '8px' } },
-          h('input', {
-            value: url,
-            onChange: (e) => { setUrl(e.target.value); setState('ready') },
-            placeholder: 'http://192.168.0.10:8000',
-            style: {
-              flex: 1, minWidth: 0, height: '34px', padding: '0 12px', font: 'inherit',
-              border: '0.5px solid var(--dsw-alias-border-l4, #555)', borderRadius: '8px',
-              background: 'var(--dsw-alias-bg-layer-3, transparent)', color: 'inherit',
-            },
-          }),
-          h('button', {
-            type: 'button', onClick: save, disabled: state === 'saving' || state === 'loading',
-            style: {
-              appearance: 'none', font: 'inherit', padding: '0 16px', height: '34px', cursor: 'pointer',
-              border: '0.5px solid transparent', borderRadius: '8px',
-              background: 'var(--dsw-alias-label-primary, #4f7cff)', color: 'var(--dsw-alias-bg-layer-3, #fff)',
-            },
-          }, state === 'saving' ? '保存中…' : '保存'),
-          h('button', {
-            type: 'button', onClick: testConnection, disabled: pingState === 'pinging',
-            style: {
-              appearance: 'none', font: 'inherit', padding: '0 16px', height: '34px', cursor: 'pointer',
-              border: '0.5px solid var(--dsw-alias-border-l4, #555)', borderRadius: '8px',
-              background: 'transparent', color: 'inherit',
-            },
-          }, pingState === 'pinging' ? '检测中…' : '测试连接'),
-        ),
-        pingState === 'done' && pingText && h('span', {
-          style: { fontSize: '12px', color: pingOk ? '#4ade80' : '#f87171' },
-        }, pingText),
-        state === 'saved' && h('span', { style: { fontSize: '12px', color: '#4ade80' } }, '已保存'),
-        state === 'error' && h('span', { style: { fontSize: '12px', color: '#f87171' } }, `保存失败：${error}`),
-        h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary, #888)' } },
-          'AI 推理服务地址（FastAPI）。修改后模型提供方的 API 地址需在「设置 → 模型 → TinTin」同步更新。'),
-        // 版本信息区块（三轴；桌面渠道版本带打包时间戳属正常——packaging 追加）
-        versions && h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '0.5px solid var(--dsw-alias-border-l4, #555)', paddingTop: '8px', marginTop: '2px' } },
-          h('div', { style: { fontSize: '13px', fontWeight: 600 } }, '版本信息'),
-          h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #aaa)' } },
-            `上游 DSH：${versions.dsh || '未知'}　·　桌面渠道：${versions.desktop ? `${versions.desktop.name} ${versions.desktop.version}` : '未知（开发态）'}`),
-          ...((versions.plugins || []).length ? [h('div', { key: 'plugins', style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px' } },
-            versions.plugins.map((p) => h('span', { key: p.name, style: { fontSize: '12px', fontFamily: 'monospace', color: 'var(--dsw-alias-label-tertiary, #888)' } }, `${p.name} ${p.version}`)),
-          )] : []),
-        ),
-      )
-    }
 
     // 本地配置卡（2026-09-24 用户裁决：挂「通用设置」页 settings.general.item 插槽；
     // 缓存目录默认=本机工作区目录，「更改」弹目录选择器持久化 local.cacheDir）。
@@ -1108,15 +1033,10 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         // 侧栏守卫把上游 panellist 行（0.2.1 的「自动化任务」）让给上游页面时，用它补一次主区选择。
         window.__tintinSelectPanel = (id) => { try { ctx.get('layout')?.selectPanel(id) } catch { /* layout not ready */ } }
-        ctx.slots.inject('settings.plugin.item', () => ctx.slots.register({ name: 'settings.plugin.item', key: 'dsh-tintin-bundle', order: -90 }, TintinSettingsCard))
         // 本地配置（缓存目录/清理）挂「通用设置」页（2026-09-24 用户裁决）
         ctx.slots.inject('settings.general.item', () => ctx.slots.register({ name: 'settings.general.item', id: 'tintin-local-config', order: -90 }, LocalConfigCard))
 
-        // First-boot setup wizard (2026-09-24 user ruling): prompt for the
-        // SERVER ADDRESS (host:port), not an API key — probe it host-side
-        // (browser→LAN is cross-origin), fetch the model list, then configure
-        // the tintin-server provider and default model from the answer.
-        void maybeShowSetupWizard()
+        // 首启向导已撤(2026-12-12 用户裁决:客户端不再承载 TinTin 服务端配置,回归 stock 首启)。
 
         // P0-V3 probe: proves this client module executed inside the workbench
         // renderer and that same-origin host routing answers it.
@@ -1130,79 +1050,3 @@ window.__ModuleLoader__.load({
     }
   },
 })
-
-async function maybeShowSetupWizard() {
-  // Provisioned 状态与预填地址读 TinTin 自有存储合并视图（0.1.7 起设置服务拒写宿主插件条目）；
-  // Settings may still be loading when plugins activate; retry briefly.
-  let value
-  for (let i = 0; i < 10 && value === undefined; i++) {
-    try {
-      const res = await window.tintin?.config?.get?.()
-      value = res?.value
-    } catch { /* retry */ }
-    if (value === undefined) await new Promise((r) => setTimeout(r, 1500))
-  }
-  if (!value || value?.server?.provisioned === true) return
-
-  const el = document.createElement('div')
-  el.id = 'tintin-setup-wizard'
-  el.style.cssText = 'position:fixed;inset:0;z-index:13000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);backdrop-filter:blur(2px);'
-  el.innerHTML = [
-    '<div style="width:min(460px,92vw);padding:28px;border-radius:16px;background:var(--dsw-alias-bg-layer-2,#1e1e20);color:var(--dsw-alias-label-primary,#e8e8e6);box-shadow:0 12px 40px rgba(0,0,0,.4);font-family:inherit">',
-    '  <div style="font-size:20px;font-weight:700;margin-bottom:6px">欢迎使用 TinTin</div>',
-    '  <div style="font-size:13px;color:var(--dsw-alias-label-tertiary,#8b8b88);margin-bottom:18px">配置 TinTin 服务端地址（AI 能力服务，含端口）。聊天模型请在「设置 → 模型」里用 api-key 自行配置。</div>',
-    '  <input id="tintin-setup-url" style="width:100%;box-sizing:border-box;height:40px;padding:0 14px;font:inherit;font-size:14px;border:.5px solid var(--dsw-alias-border-l4,#555);border-radius:10px;background:var(--dsw-alias-bg-layer-3,transparent);color:inherit" placeholder="http://192.168.0.10:8000" />',
-    '  <div id="tintin-setup-status" style="min-height:20px;margin-top:10px;font-size:12.5px;color:var(--dsw-alias-label-tertiary,#8b8b88)"></div>',
-    '  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">',
-    '    <button id="tintin-setup-skip" style="appearance:none;font:inherit;font-size:13px;padding:8px 14px;border-radius:8px;border:.5px solid var(--dsw-alias-border-l4,#555);background:transparent;color:var(--dsw-alias-label-secondary,#bbb);cursor:pointer">暂不配置</button>',
-    '    <button id="tintin-setup-go" style="appearance:none;font:inherit;font-size:13px;font-weight:600;padding:8px 20px;border-radius:8px;border:0;background:var(--dsw-alias-label-primary,#4f7cff);color:#fff;cursor:pointer">测试并配置</button>',
-    '  </div>',
-    '</div>',
-  ].join('')
-  document.body.appendChild(el)
-  const input = el.querySelector('#tintin-setup-url')
-  const status = el.querySelector('#tintin-setup-status')
-  const go = el.querySelector('#tintin-setup-go')
-  const skip = el.querySelector('#tintin-setup-skip')
-  // 字符串守卫：schemastery volatile 占位符若未被存储层剥净，不能进输入框
-  const prefill = value?.server?.url
-  input.value = typeof prefill === 'string' ? prefill : ''
-
-  const setBusy = (busy, text, isError) => {
-    go.disabled = busy
-    go.textContent = busy ? '连接中…' : '测试并配置'
-    status.textContent = text ?? ''
-    status.style.color = isError ? '#f87171' : (text && text.includes('✓') ? '#4ade80' : 'var(--dsw-alias-label-tertiary,#8b8b88)')
-  }
-  const finish = async (url) => {
-    // 2026-11-01 用户裁决:DSH 模型回归 api-key 自配 —— 向导只登记服务端地址
-    // (素材创作/封面/视频剪辑/技能市场等能力面使用),不再写 provider/默认模型;
-    // 聊天模型由用户在 设置→模型 自行配置。
-    await window.tintin?.config?.merge?.({ server: { url, provisioned: true } })
-  }
-
-  skip.onclick = async () => {
-    try { await window.tintin?.config?.merge?.({ server: { provisioned: true } }) } catch { /* keep default */ }
-    el.remove()
-  }
-  go.onclick = async () => {
-    const url = input.value.trim().replace(/\/+$/u, '')
-    if (!/^https?:\/\/[^\s/]+/i.test(url)) { setBusy(false, '地址需形如 http://<主机>:<端口>', true); return }
-    setBusy(true, `正在连接 ${url} …`)
-    try {
-      const r = await fetch('/tintin/setup/probe', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ url }),
-      })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) throw new Error(j.error ?? `HTTP ${String(r.status)}`)
-      setBusy(true, '✓ 连接成功，正在保存服务端地址…')
-      await finish(url)
-      status.textContent = '✓ 配置完成，即将刷新…'
-      status.style.color = '#4ade80'
-      setTimeout(() => location.reload(), 900)
-    } catch (e) {
-      setBusy(false, e instanceof Error ? e.message : String(e), true)
-    }
-  }
-}

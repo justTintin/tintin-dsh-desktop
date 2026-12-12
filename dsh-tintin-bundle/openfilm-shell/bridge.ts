@@ -10,16 +10,26 @@
  * (TinTin 的 studio-preload.ts 实现;官方为 src/preload.cjs)。Imported before Studio's modules and the chat's:
  * Studio reads its host as it loads.
  *
- * TinTin 适配(2026-11-19 重做于 0.4.0 官方壳桥基底;原文件 apps/desktop/shell/bridge.ts):
+ * TinTin 适配(2026-11-19 重做于 0.4.0 官方壳桥基底;2026-12-12 随上游 0.4.0→0.5.5 升级三方合并重放;
+ * 原文件 apps/desktop/shell/bridge.ts):
  *   1. name 'TinTin';2. update 面走官方形态(更新由 TinTin 桌面自身通道承担, native.updateState 恒 off);
  *   3. tabs 为单视图壳的桩;4. 项目跟随=影片目录(tintinFilmDir)按路径匹配, 嵌入页在 /open 无 /projects
- *   路由 —— place() 的路由守卫与 projectChanged 的 id 守卫拆除, 聊天列恒显;5. 库面板盖聊天列
+ *   路由 —— place() 的路由守卫与 projectChanged 的 URL id 守卫拆除, 聊天列恒显;0.5.5 的「部分」(part, 时间线)
+ *   语义照搬: 页面显示影片的一部分时 chat 仍是影片的, within 记该部分文件夹;5. 库面板盖聊天列
  *   (libraryDock 'chat') 且默认展开(2026-11-07 用户裁决延续);6. products/skills 过滤两桥移植;
  *   7. 技能入口改发 show-examples{kind:'skill'} 开 0.4 Community(旧 0.2.7 弹窗退役)。
  */
 import { flushSync } from 'react-dom';
 import { productContextOf } from './tintin-products';
-import type { CommunityItem, HostAgent, HostAsk, HostProject as Project, HostUpdate, HostUpdateState, StudioCommand, StudioHost, StudioRef, StudioSelection } from 'openfilm/studio-ui/lib/host.ts';
+import type { HostSkillKept, HostSkillLook } from 'openfilm/studio-ui/lib/host.ts';
+import { linkIntoPart, referenceIntoPart, referenceOutOfPart } from 'openfilm/studio-ui/lib/references.ts';
+import { answerPartTabs, partTabs, setPartAim, setRunningTurns, showPart, type PartAimBy, type PartTabsAsk, type PartTabsShown, type PartTurn } from 'openfilm/studio-ui/lib/part-tabs.ts';
+/* 上游为 '../src/…'(apps/desktop/shell → apps/desktop/src);本工程里那几个单文件 vendor 在
+   tintin-resources/src(fetch-openfilm-shell.mjs 的 '../src/…', 与聊天树的 '../../src/…' 同一处) */
+import { typedAddress } from '../../dsh-plugin-desktop-tintin/tintin-resources/src/browser-policy.mjs';
+import { macInset, windowsInset } from '../../dsh-plugin-desktop-tintin/tintin-resources/src/titlebar.mjs';
+import { DESKTOP_TITLEBAR_HEIGHT, workspaceChatWidth } from 'openfilm/studio-ui/lib/workspaces.ts';
+import type { CommunityItem, HostAgent, HostAsk, ConversationManagerSlot, HostConversationEdit, HostConversationList, HostProjectConversations, HostProject as Project, HostUpdate, HostUpdateState, HostWorkbench, HostWorkbenchWindow, Reference, ReferenceSelection, StudioCommand, StudioHost, StudioReferences } from 'openfilm/studio-ui/lib/host.ts';
 
 type Listener<T> = (value: T) => void;
 type Stop = () => void;
@@ -31,10 +41,22 @@ interface Native {
   pathForFile(file: File): string;
   revealPath(path: string): Promise<void>;
   pickFolder(options?: { title?: string; button?: string; at?: string }): Promise<string | null>;
+  pickFiles(options?: { title?: string; button?: string }): Promise<string[]>;
   capture(rect: { x: number; y: number; width: number; height: number }): Promise<string | null>;
   agents: NonNullable<StudioHost['agents']>;
   /* the connectors (src/connectors.mjs) — TinTin: Studio 设置的连接器面, 空实现(集成智能体不走它) */
   connectors: NonNullable<StudioHost['connectors']>;
+  /* the window's conversations (src/conversations-ipc / chat-ipc.mjs) — TinTin: studio-preload.ts 按同一面实现
+     (会话清单/改名/置顶/归档/删除落在影片目录的会话存储, 单视图壳无跨标签通知) */
+  conversations: Required<Pick<NonNullable<StudioHost['conversations']>, 'list' | 'listMany'>> & {
+    /* `message`: a new conversation's first message, sent by its chat as it opens */
+    open(projectId: string, sessionId: string | null, message?: string): Promise<unknown>;
+    onSelect(listener: Listener<{projectId: string; sessionId: string | null; message?: string}>): Stop;
+    edit(projectId: string, sessionId: string, edit: HostConversationEdit): Promise<boolean>;
+    onEdit(listener: Listener<{projectId: string; sessionId: string; edit: HostConversationEdit}>): Stop;
+    publish(projectId: string, list: HostConversationList | null): void;
+    onChanged(listener: Listener<{projectId: string}>): Stop;
+  };
   /* the window's tabs (TinTin: 单视图壳的桩) */
   tabs: NonNullable<StudioHost['tabs']>;
   localAgents: Record<string, unknown>;
@@ -48,9 +70,29 @@ interface Native {
   setTheme(theme: Theme): void;
   setLanguage(language: string): void;
   onFullScreen(listener: Listener<boolean>): Stop;
+  zoomFactor(): number;
+  zoomed(): void;
   onToggleChat(listener: Listener<void>): Stop;
   onOpenSettings(listener: Listener<void>): Stop;
   onStudioBrowser(listener: Listener<unknown>): Stop;
+  /* the browser (src/browser.mjs): an agent drives a tab of this page's project (src/browser-door.mjs) */
+  browser?: { open(text: string): Promise<string | null>; onShow?(listener: Listener<{ projectId: string }>): Stop };
+  /* the editors in windows of their own (src/workbench-windows.mjs): this page's own (null: the main window's page) */
+  window?: { projectId: string; workbench: string } | null;
+  windows?: {
+    list(): Promise<HostWorkbenchWindow[]>;
+    onChange(listener: Listener<HostWorkbenchWindow[]>): Stop;
+    open(request: { projectId: string; page: string; workbench: string; at?: { x: number; y: number } | null }): Promise<unknown>;
+    show(projectId: string, workbench: string): Promise<unknown>;
+    dock(): Promise<unknown>;
+    raise(): Promise<unknown>;
+    title(text: string): void;
+    toChat(kind: string, value: unknown): void;
+    toMain(command: { type: 'open'; link: string }): void;
+    onFromWindow(listener: Listener<{ kind: string; value: unknown }>): Stop;
+    toWindows(kind: string, value: unknown): void;
+    onToStudio(listener: Listener<{ kind: string; value: unknown }>): Stop;
+  };
   onFfmpeg(listener: Listener<unknown>): Stop;
   onUpdate(listener: Listener<unknown>): Stop;
   restartToUpdate(): Promise<{ ok: boolean; error?: string }>;
@@ -63,6 +105,12 @@ interface Native {
 
 const native = (window as unknown as { openfilmNative: Native }).openfilmNative;
 const hello = native.hello();
+/**
+ * This page's own window, when it shows one workbench of a project's alone (src/workbench-windows.mjs: an editor taken
+ * out of the main window, beside it): no chat here, what is pointed at goes to the project's chat in the main window,
+ * and what that chat points at in this workbench comes here. Null: the main window's page.
+ */
+export const ownWindow = native.window ?? null;
 
 /** A value that tells its listeners when it changes. */
 function signal<T>(value: T) {
@@ -74,38 +122,57 @@ function signal<T>(value: T) {
   };
 }
 const events = <T,>() => signal<T>(undefined as T);
+const workbench = signal<HostWorkbench | null>(null);
 
 /* ── the chat's column, left of Studio: open or not, how wide, and the assets drawer over it ── */
-const TOP_BAR = 32;
+const TOP_BAR = DESKTOP_TITLEBAR_HEIGHT;
 const column = document.getElementById('of-chat')!;
-const layout = { open: true, width: 420, min: 340, studioMin: 640, side: 'left' as 'left' | 'right', libraryDock: 'chat' as 'left' | 'right' | 'bottom' | 'chat' };
+const layout = { open: true, width: 420, min: 340, studioMin: 640, side: 'left' as 'left' | 'right', libraryDock: 'chat' as 'left' | 'right' | 'bottom' | 'chat' | 'top' };
 /** the assets open in the column (Studio draws them, above the composer); `bottom`: the composer's height, all the
     chat shows then. TinTin(2026-11-07 用户裁决): 默认展开 —— 库面板常驻聊天列, 素材按钮可收起回完整聊天。 */
 const assets = { open: true, bottom: 120, beside: 120 };
+/** the assets in the column: over the chat (`chat`) or above it (`top`, the column split, the chat below them) */
+const inColumn = () => layout.libraryDock === 'chat' || layout.libraryDock === 'top';
+/** above the chat and open: how much of the column's top Studio's drawer takes */
+let assetsTop = 0;
 const assetsSignal = signal(false);
 const assetsOverlaySignal = signal(false);
+/** the column's side and where the library goes (in the column, or docked beside it): the chat's … menu sets them,
+    Studio keeps them for every workbench */
+type Placement = { side: 'left' | 'right'; libraryDock: 'left' | 'right' | 'bottom' | 'chat' | 'top' };
+const placementSignal = signal<Placement>({ side: layout.side, libraryDock: layout.libraryDock });
 const chatOpenSignal = signal(true);
 
 /** The column's width as the window allows it: Studio keeps its least width, the chat its own while it fits. */
 let workspaceBounds: { left: number; top: number; width: number; height: number } | null = null;
-const shownWidth = () => workspaceBounds && layout.open ? workspaceBounds.width : (layout.open ? Math.max(Math.min(layout.width, innerWidth - layout.studioMin), Math.min(layout.min, innerWidth)) : 0);
-const panelState = () => ({ open: layout.open, width: shownWidth(), preferredWidth: layout.width, assets: { open: assets.open && (layout.libraryDock !== 'chat' || layout.open), bottom: assets.bottom, beside: assets.beside } });
+let workspaceLeft = 0;
+const shownWidth = () => workspaceBounds && layout.open ? workspaceBounds.width : (layout.open ? workspaceChatWidth(Math.max(0, innerWidth - workspaceLeft), layout.width, layout.min, layout.studioMin) : 0);
+const panelState = () => ({ open: layout.open, width: shownWidth(), preferredWidth: layout.width, side: layout.side, libraryDock: layout.libraryDock, assets: { open: assets.open && (!inColumn() || layout.open), bottom: assets.bottom, beside: assets.beside } });
 const panelListeners = new Set<Listener<ReturnType<typeof panelState>>>();
 
-/** TinTin: 嵌入页在 /open, 不走 /projects 路由 —— 聊天列恒显(0.3 形态; 官方的路由判定拆除)。
-    The column never moves or resizes for the assets: the chat shows only its composer then (libraryDock 'chat'). */
-const overlay = () => assets.open && layout.open && layout.libraryDock === 'chat';
 function place() {
-  column.hidden = !layout.open;
+  /* a project's page has its conversations; the window's home has a chat too, where a conversation begun makes a
+     folder of its own (chat/src/components/HomeChat). A page that showed a project and left it keeps that project's
+     chat mounted, hidden, while the projects cover it */
+  /* TinTin: 嵌入页在 /open(302 到 /), 项目按影片目录解析而非 /projects 路由 —— 聊天列恒显(0.3 形态);
+     官方的 `!onProject() && project.get() !== null` 路由判定不适用 */
+  column.hidden = Boolean(ownWindow) || !layout.open;
+  const topAssetsHeight = layout.libraryDock === 'top' && assets.open ? assetsTop : 0;
   column.style.width = `${shownWidth()}px`;
-  column.style.top = `${workspaceBounds?.top ?? TOP_BAR}px`;
-  /* 上游 place() 同款:分割线把手(shell.css .workspace-chat-divider right:-5px)与 1px 分界线
-     (border-right)的 CSS 规则都挂在 data-side/data-workspace-bounds 上——2026-11-24 用户报障
-     「会话和画面之间没有分割线,不可拖动」的根因即 vendor 跟线时丢了这两处 */
+  column.style.top = `${(workspaceBounds?.top ?? TOP_BAR) + topAssetsHeight}px`;
+  column.style.left = workspaceBounds ? `${workspaceBounds.left}px` : layout.side === 'left' ? `${workspaceLeft}px` : 'auto';
+  column.style.right = workspaceBounds ? 'auto' : layout.side === 'right' ? '0px' : 'auto';
+  column.style.bottom = workspaceBounds ? 'auto' : '0px';
+  column.style.height = workspaceBounds ? `${Math.max(0, workspaceBounds.height - topAssetsHeight)}px` : 'auto';
   column.toggleAttribute('data-workspace-bounds', workspaceBounds !== null);
   column.dataset.side = layout.side;
-  column.toggleAttribute('data-assets-open', overlay());
-  assetsOverlaySignal.set(overlay());
+  /* 分割线把手(shell.css .workspace-chat-divider right:-5px)与 1px 分界线的 CSS 规则都挂在这两个属性上
+     (2026-11-24 用户报障「会话和画面之间没有分割线,不可拖动」的根因即 vendor 跟线时丢了它们) */
+  /* the column never moves or resizes for the assets: the chat shows only its composer then, and the rest of the
+     column lets the drawer under it be seen and used (shell.css) */
+  const overlay = assets.open && layout.open && layout.libraryDock === 'chat';
+  column.toggleAttribute('data-assets-open', overlay);
+  assetsOverlaySignal.set(overlay);
   const state = panelState();
   for (const listener of panelListeners) listener(state);
 }
@@ -115,7 +182,7 @@ function setChatOpen(open: boolean) {
   if (open === layout.open) return;
   layout.open = open;
   flushSync(() => {
-    if (!open && assets.open && layout.libraryDock === 'chat') { assets.open = false; assetsSignal.set(false); }
+    if (!open && assets.open && inColumn()) { assets.open = false; assetsSignal.set(false); }
     place();
     chatOpenSignal.set(open);
   });
@@ -127,9 +194,16 @@ function setChatWidth(width: number, done = false) {
   place();
   if (done) native.saveLayout({ chatOpen: layout.open, chatWidth: layout.width });
 }
+function setPlacement(placement: Placement) {
+  if (layout.side === placement.side && layout.libraryDock === placement.libraryDock) return;
+  layout.side = placement.side; layout.libraryDock = placement.libraryDock;
+  if (assets.open && inColumn() && !layout.open) setChatOpen(true);
+  place();
+  placementSignal.set({ side: layout.side, libraryDock: layout.libraryDock });
+}
 function setAssetsOpen(open: boolean) {
-  if (open && !layout.open && layout.libraryDock === 'chat') setChatOpen(true);
-  assets.open = open && (layout.libraryDock !== 'chat' || layout.open);
+  if (open && !layout.open && inColumn()) setChatOpen(true);
+  assets.open = open && (!inColumn() || layout.open);
   /* the chat folding to its composer and Studio's drawer appearing are one frame: neither is seen without the other */
   flushSync(() => {
     assetsSignal.set(assets.open);
@@ -159,33 +233,202 @@ language.on((next) => native.setLanguage(next));
 /* ── the project Studio shows: TinTin 按「影片目录」解析 —— 嵌入页在 /open, 不走 /projects 路由;
    影片目录由 studio-preload 轮询 openfilm:currentProject 经 tintinFilmDir 提供 ── */
 const project = signal<Project | null>(null);
+const conversationList = signal<HostProjectConversations | null>(null);
+const titleSlot = signal<HTMLElement | null>(null);
+const managerSlot = signal<ConversationManagerSlot | null>(null);
+/* a conversation asked for (with a new one's first message) before the project's chat listens, given to it once it does */
+let pendingConversation: { projectId: string; sessionId: string | null; message?: string } | null = null;
+let conversationAction: { projectId: string; select: (id: string | null, message?: string) => void } | null = null;
+/* the chat of the project shown changes its own conversations (the sidebar asks it; another window's sidebar too) */
+let conversationEditor: { projectId: string; edit: (id: string, edit: HostConversationEdit) => boolean } | null = null;
+native.conversations.onEdit(request => {
+  if (request.projectId === chatProjectId() && conversationEditor?.projectId === request.projectId) conversationEditor.edit(request.sessionId, request.edit);
+});
+
+function selectConversation(request: {projectId: string; sessionId: string | null; message?: string}) {
+  if (request.projectId !== chatProjectId()) return;
+  setChatOpen(true);
+  if (assets.open && layout.libraryDock === 'chat') setAssetsOpen(false);
+  if (conversationAction?.projectId === request.projectId) conversationAction.select(request.sessionId, request.message);
+  else pendingConversation = request; // a cold project may still be reading its on-disk chat
+}
+native.conversations.onSelect(selectConversation);
+/* the chat's conversations, for this page's sidebar, and told to the app for the other tabs' (only when they change) */
+let publishedChats: { projectId: string; told: string } | null = null;
+function publishConversations(next: HostProjectConversations | null) {
+  conversationList.set(next);
+  if (next) {
+    const { projectId: id, ...list } = next;
+    const told = JSON.stringify(list);
+    if (publishedChats?.projectId === id && publishedChats.told === told) return;
+    if (publishedChats && publishedChats.projectId !== id) native.conversations.publish(publishedChats.projectId, null);
+    publishedChats = { projectId: id, told };
+    native.conversations.publish(id, list);
+  } else if (publishedChats) {
+    native.conversations.publish(publishedChats.projectId, null);
+    publishedChats = null;
+  }
+}
 let projectReady: Promise<void> = Promise.resolve();
 let projectRequest = 0;
+/** The project in the page's address (`/projects/<id>`; null: none — the embedded page opens at `/open`). Kept as
+ *  upstream's: 0.5.5's parts read it (a timeline of the film is a project of its own, and the page's address names it
+ *  while Studio shows it; follow() then keeps the chat the film's, `within` that part's folder). */
+const projectId = () => /^\/projects\/([\w-]+)/.exec(location.pathname)?.[1] ?? null;
 function projectChanged(next: Project, request?: number) {
+  /* TinTin: 官方此处有 `if (next.id !== projectId()) return;`(聊天项目=地址里的项目); 嵌入页无 /projects 路由,
+     项目按影片目录解析(follow), 该守卫拆除 */
+  const current = project.get();
+  /* Studio says so of the project its page shows (each time that page's events connect, on a rename): a part of the
+     chat's project (a timeline, its own project in one of its folders) leaves the chat the project's, as follow() does.
+     Taken, it made the timeline the chat's project: its own conversations, and no tabs for the chat to read. */
+  if (request === undefined && current && current.id !== next.id && partFolder(current.path, next.path)) return;
   if (request === undefined) projectRequest += 1;
   else if (request !== projectRequest) return;
-  const current = project.get();
   if (current?.id === next.id && current.name === next.name && current.path === next.path) return;
   project.set({ id: next.id, name: next.name, path: next.path });
   place(); /* 项目解析落地即重排: 聊天列此刻才具备显示条件(嵌入无 /projects 路由) */
 }
-async function follow() {
-  /* TinTin: 按「影片目录」匹配 Studio 的项目(影片目录由 studio-preload 轮询
-     openfilm:currentProject 经 tintinFilmDir 提供; 嵌入页在 /open, 无 /projects 路由)。 */
-  const request = ++projectRequest;
-  let filmDir: string | null = null;
+/*
+ * A part of the chat's project shown (a timeline of its film, a compound clip's film: a project in one of its folders,
+ * not listed): the chat stays the project's, and what Studio points at there is named from the project's folder
+ * (lib/references linkOutOfPart). `within`: that folder (`timelines/Vertical/`), '' while the project itself is shown.
+ */
+let within = '';
+/*
+ * The project whose chat this page shows: the one shown, or, while a part of one is (a timeline: its own project in
+ * `timelines/<name>/`, its id in the address), the project around it. Conversations are the chat's, so a sidebar's
+ * click on one of them, on a timeline, opens it here; asked by the address's id, it went to the app as another
+ * project's, which put the timeline away for the project's main film.
+ */
+const chatProjectId = () => project.get()?.id ?? projectId(); /* TinTin: 聊天的项目=按影片目录解析出的那个(见 follow), 其次才是地址里的 */
+/** `path`'s folder in the project at `around` ('' for none of its), as a link writes it. */
+function partFolder(around: string, path: string): string {
+  const [a, p] = [around, path].map((x) => x.replace(/\\/g, '/').replace(/\/+$/, ''));
+  return p.startsWith(`${a}/`) ? `${p.slice(a.length + 1)}/` : '';
+}
+async function followPart(id: string, request: number, listed: readonly Project[]) {
+  const around = project.get();
+  const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
+  const body = await res.json() as { project?: Project };
+  const path = body.project?.path;
+  if (id !== projectId() || !path) return;
+  if (around && partFolder(around.path, path)) {
+    if (request === projectRequest && around === project.get()) within = partFolder(around.path, path);
+    return;
+  }
+  /* the page opened on a part (reloaded there, the app reopened on it): no project of the chat's yet, or the part's
+     own, which Studio's events gave as the page's first (a real run, 2026-12-04: the chat showed the timeline's own
+     conversations, and the tabs no conversation). The chat is the listed project's around it; its reads from before
+     cannot put the part back */
+  const outer = listed.filter((p) => partFolder(p.path, path)).sort((a, b) => b.path.length - a.path.length)[0];
+  if (!outer) { if (request === projectRequest) within = ''; return; }
+  if (project.get() !== around && project.get()?.id !== id) return;
+  projectRequest += 1;
+  within = partFolder(outer.path, path);
+  project.set({ id: outer.id, name: outer.name, path: outer.path });
+}
+/** TinTin: 影片目录 —— studio-preload 轮询 openfilm:currentProject 经 window.tintinFilmDir 提供(嵌入页在 /open,
+ *  无 /projects 路由可依赖); 尾部分隔符剥掉以便与 Studio 项目路径比对。 */
+async function tintinFilmDir(): Promise<string | null> {
   try {
     const filmDirBridge = (window as unknown as { tintinFilmDir?: () => Promise<string> }).tintinFilmDir;
-    if (typeof filmDirBridge === 'function') filmDir = await filmDirBridge();
-  } catch { filmDir = null }
-  filmDir = typeof filmDir === 'string' && filmDir ? filmDir.replace(/[\\/]+$/, '') : null;
+    const dir = typeof filmDirBridge === 'function' ? await filmDirBridge() : null;
+    return typeof dir === 'string' && dir ? dir.replace(/[\\/]+$/, '') : null;
+  } catch { return null }
+}
+async function follow() {
+  /* Reads from before a rename or a previous visit cannot restore an old folder. */
+  const request = ++projectRequest;
+  /* TinTin: 按「影片目录」匹配 Studio 的项目(官方按地址里的项目 id; 嵌入页无 /projects 路由)。 */
+  const filmDir = await tintinFilmDir();
   if (!filmDir) return; // Keep the chat mounted while the project list covers it.
+  const id = projectId();
   try {
     const res = await fetch('/api/projects');
     const body = await res.json() as { projects?: Project[] };
-    const found = (body.projects ?? []).find((p) => p.path.replace(/[\\/]+$/, '') === filmDir);
-    if (found) projectChanged({ id: found.id, name: found.name, path: found.path }, request);
+    const listed = body.projects ?? [];
+    const own = listed.find((p) => p.path.replace(/[\\/]+$/, '') === filmDir);
+    if (!own) return;
+    let shown = '';
+    /* the page shows a part of the film (a timeline: its own project in one of the film's folders, not listed): the
+       chat stays the film's, and what Studio points at there is named from the film's folder (as followPart does);
+       another project the page went to is not taken as the chat's (the film's folder is) */
+    if (id && id !== own.id && !listed.some((p) => p.id === id)) {
+      const part = await fetch(`/api/projects/${encodeURIComponent(id)}`);
+      const path = (await part.json() as { project?: Project }).project?.path;
+      if (request !== projectRequest) return;
+      shown = path ? partFolder(own.path, path) : '';
+    }
+    within = shown;
+    projectChanged(own, request);
   } catch { /* told next time the address changes */ }
+}
+/* ── the editors in windows of their own (src/workbench-windows.mjs), as the app says they are now ── */
+let benchList: readonly HostWorkbenchWindow[] = [];
+const benchListeners = new Set<() => void>();
+function setBenches(list: unknown) {
+  const was = benchList;
+  benchList = Array.isArray(list) ? list as HostWorkbenchWindow[] : [];
+  for (const listener of [...benchListeners]) listener();
+  /* one of this page's project opened: told where the chat's agent is and what its turns write */
+  const id = chatProjectId();
+  if (!ownWindow && id && benchList.some((w) => w.projectId === id && !was.some((x) => x.projectId === w.projectId && x.workbench === w.workbench))) tellWindows();
+}
+void native.windows?.list().then(setBenches, () => {});
+native.windows?.onChange(setBenches);
+/** What the chat points at, for this project's editors in windows of their own (in the chat's words: each takes it into its part). */
+function toWindows(kind: string, value: unknown) {
+  if (ownWindow || !native.windows) return;
+  const id = chatProjectId();
+  if (id && benchList.some((w) => w.projectId === id)) native.windows.toWindows(kind, value);
+}
+/** The chat's turns and aim, for an editor's window just opened (else told as they change). */
+function tellWindows() {
+  toWindows('turns', turnsRunning);
+  toWindows('aim', layout.open ? aimOfChat : null);
+}
+
+/*
+ * The agent's turns running, by the folder of the project they run in (the chat's record names projects so), told to
+ * Studio by each project's id (lib/part-tabs): the parts Studio says each writes show its conversation's agent. Every
+ * project the chat has shown here is told, so a turn ending in a project not shown still ends there.
+ */
+let turnsRunning: ReadonlyArray<PartTurn & { project: string }> = [];
+const projectIds = new Map<string, string>();
+function tellTurns() {
+  const own = project.get();
+  if (own) projectIds.set(own.path, own.id);
+  for (const [path, id] of projectIds) setRunningTurns(id, turnsRunning.filter((x) => x.project === path).map(({ project: _, ...turn }) => turn));
+  toWindows('turns', turnsRunning);
+}
+project.on(() => tellTurns());
+/* where the chat's agent is (lib/part-tabs setPartAim), on the chat's project's tabs while the chat is open */
+let aimOfChat: { by: PartAimBy; last?: readonly string[] } | null = null;
+function tellAim() {
+  const own = project.get();
+  /* an editor's own window: as the main window's chat said it (only while it is open) */
+  setPartAim(aimOfChat && own && (ownWindow || layout.open) ? { owner: own.id, ...aimOfChat } : null);
+  toWindows('aim', layout.open ? aimOfChat : null);
+}
+project.on(() => tellAim());
+chatOpenSignal.on(() => tellAim());
+/** The parts of the chat's project as Studio shows them (lib/part-tabs), else null (another project's, or none). */
+function partsOfChat(): PartTabsShown | null {
+  const now = partTabs.get();
+  const own = project.get();
+  return now && own && now.owner === own.id ? now : null;
+}
+/** What Studio points at, as the chat names it; and the chat's references, as Studio does (null: not in the part shown). */
+const toChat = (reference: Reference) => referenceOutOfPart(reference, within);
+const toStudio = (reference: Reference) => referenceIntoPart(reference, within);
+function selectionToChat(next: ReferenceSelection): ReferenceSelection {
+  const around = project.get();
+  if (!within || !around) return next;
+  return {
+    ...next, projectId: around.id, refs: next.refs.map(toChat),
+    ...(next.range ? { range: toChat(next.range) } : {}), ...(next.moment ? { moment: toChat(next.moment) } : {}),
+  };
 }
 for (const method of ['pushState', 'replaceState'] as const) {
   const original = history[method].bind(history);
@@ -198,16 +441,18 @@ projectReady = follow();
 setInterval(() => { void follow().then(() => place()) }, 2500);
 
 /* ── between Studio and the chat: what is selected, what is referenced, what Studio is asked to show ── */
-const selection = signal<StudioSelection | null>(null);
-const refer = events<StudioRef>();
+const selection = signal<ReferenceSelection | null>(null);
+const refer = events<Reference>();
 /* a reference taken out of the message being written, from Studio (what it marked closed there) */
-const unrefer = events<StudioRef>();
-/* a skill tried in the Community (Studio 0.4), to be named in the message; and "Add a skill" */
-const skillPicked = events<{ name: string; description: string; title?: string; newConversation?: boolean }>();
+const unrefer = events<Reference>();
+/* a skill tried in Studio's library, to be named in the message; and "Add a skill" */
+const skillPicked = events<{ name: string; description: string; title?: string; newConversation?: boolean; say?: string }>();
 const skillAdd = events<void>();
-const asked = events<{ text: string; refs: StudioRef[] }>();
+const asked = events<{ text: string; refs: Reference[] }>();
 /** what the pointer is over in Studio (null: nothing), for the chat to light its pills that point at it */
-const hover = signal<StudioRef | null>(null);
+const hover = signal<Reference | null>(null);
+/** what Studio answers about references (StudioHost `serve`): what a link names, where a picture is taken from */
+let studio: StudioReferences | null = null;
 let command: ((command: StudioCommand) => void) | null = null;
 const fullScreen = signal(false);
 native.onFullScreen((full) => fullScreen.set(full));
@@ -216,46 +461,46 @@ native.onFullScreen((full) => fullScreen.set(full));
     (SkillsLibrary/SkillsDialog)随 0.4 退役, 注入按钮改发 show-examples{kind:'skill'}
     开 0.4 Community 的技能区 —— 与官方 openfilm:// 深链同一条命令面。 */
 export function requestShowSkills(): void {
-  command?.({ type: 'show-examples', open: { kind: 'skill' } });
+  /* 不带技能名(官方带 name 的是打开某个技能的页): Community 开在它自己的首页 */
+  command?.({ type: 'show-examples', open: { kind: 'skill', name: undefined! } });
 }
 
 /*
- * ── a reference's picture of the viewer (StudioRefImage `viewer`): what the person sees there now, taken by the app as
- * they point at it. The picture's overlays (selection frames, handles, Studio's toolbars) step aside for that frame;
- * the subtitles stay, they are part of the picture. Without a viewer on screen, or when the app cannot take it, the
- * reference goes without a picture.
+ * ── a reference's picture of what its workbench shows (lib/references `viewer`): what the person sees there now,
+ * taken by the app as they point at it, from the element the workbench names (Studio `serve`'s `frame`: the film's
+ * picture for OpenFilm's own things). The overlays (selection frames, handles, toolbars) step aside for that frame;
+ * what is part of the picture stays. Without the element on screen, or when the app cannot take it, the reference
+ * goes without a picture.
  */
 let pictured: Promise<void> = Promise.resolve();
 const captureStyle = document.createElement('style');
-captureStyle.textContent = '[data-capturing] [data-film-select], [data-capturing] [data-capture-hide] { visibility: hidden !important; }';
+captureStyle.textContent = '[data-capturing] [data-capture-hide] { visibility: hidden !important; }';
 document.head.append(captureStyle);
 const nextFrame = () => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); });
-async function withPicture(ref: StudioRef): Promise<StudioRef> {
-  const image = ref.image;
-  if (!image?.viewer) return ref;
-  const { image: _viewer, ...bare } = ref;
+async function withPicture(reference: Reference): Promise<Reference> {
+  const image = reference.image;
+  if (!image?.viewer) return reference;
+  const { image: _viewer, ...bare } = reference;
   document.documentElement.toggleAttribute('data-capturing', true);
   try {
     await nextFrame();
-    const film = [...document.querySelectorAll<HTMLIFrameElement>('iframe[title="film"]')]
-      .find((f) => f.getBoundingClientRect().width > 0 && getComputedStyle(f).visibility !== 'hidden');
-    if (!film) return bare as StudioRef;
-    const r = film.getBoundingClientRect();
+    const frame = studio?.frame(reference) ?? null;
+    if (!frame) return bare;
+    const r = frame.element.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return bare;
     let box = { x: r.left, y: r.top, width: r.width, height: r.height };
     if (image.crop && image.stage?.w) {
       const k = r.width / image.stage.w;
-      /* an element is shown with what is around it (a line of text alone is a strip the agent cannot place); a region
-         is what the person drew, as drawn */
-      const pad = ref.kind === 'layer' ? Math.max(120, Math.max(image.crop.w, image.crop.h) / 2) : 0;
+      const pad = frame.pad;
       const crop = { x: image.crop.x - pad, y: image.crop.y - pad, w: image.crop.w + 2 * pad, h: image.crop.h + 2 * pad };
       const left = Math.max(r.left, r.left + crop.x * k);
       const top = Math.max(r.top, r.top + crop.y * k);
       const right = Math.min(r.right, r.left + (crop.x + crop.w) * k);
-      const bottom = Math.min(r.bottom, r.top + (crop.x + crop.h) * k);
+      const bottom = Math.min(r.bottom, r.top + (crop.y + crop.h) * k);
       box = { x: left, y: top, width: right - left, height: bottom - top };
     }
     const jpeg = await native.capture(box).catch(() => null);
-    return (jpeg ? { ...bare, image: { src: `data:image/jpeg;base64,${jpeg}` } } : bare) as StudioRef;
+    return jpeg ? { ...bare, image: { src: `data:image/jpeg;base64,${jpeg}` } } : bare;
   } finally {
     document.documentElement.toggleAttribute('data-capturing', false);
   }
@@ -263,10 +508,10 @@ async function withPicture(ref: StudioRef): Promise<StudioRef> {
 
 /* ── what an agent's command asks before it spends (Studio words it): the chat shows it above its composer ── */
 const asks = signal<HostAsk[]>([]);
-let answerAsk: (id: string, allow: boolean) => void = () => {};
+let answerAsk: (id: string, allow: boolean, feedback?: string) => void = () => {};
 
 /* ── Settings → Developer (kept by the app): Studio switches it, the chat shows each turn's log and changes by it ── */
-interface AppPrefs { developer: boolean; changes: boolean; notify?: boolean }
+interface AppPrefs { developer: boolean; changes: boolean; notify?: boolean; tray?: boolean }
 const developerOf = (prefs: AppPrefs) => ({ logs: prefs.developer === true, changes: prefs.changes !== false });
 const developer = {
   get: async () => developerOf(await native.prefs.get()),
@@ -284,7 +529,8 @@ const notifications = {
   onChange: (listener: Listener<boolean>) => native.prefs.onChange((prefs) => listener(prefs.notify === true)),
 };
 
-/* ── the app's update: TinTin 桌面的更新走自身通道, Studio 顶栏恒 off(native.updateState 恒 off) ── */
+/* ── the app's update, for Studio's top bar: a version downloaded and ready, Restart to install it (src/updates.mjs).
+     TinTin: 桌面的更新走自身通道, native.updateState 恒 off ── */
 const WAITING = ['agent-busy', 'exporting', 'install-failed'] as const;
 function shownUpdate(state: unknown): HostUpdate | null {
   const s = state as { status?: string; availableVersion?: string | null; error?: string | null } | null;
@@ -294,11 +540,13 @@ function shownUpdate(state: unknown): HostUpdate | null {
 }
 const update: NonNullable<StudioHost['update']> = {
   onChange(listener) {
+    /* the state the app started with, unless a newer one came first */
     let told = false;
     void hello.then((h) => { if (!told) listener(shownUpdate(h.update)); });
     return native.onUpdate((state) => { told = true; listener(shownUpdate(state)); });
   },
   restart: native.restartToUpdate,
+  /* the whole state, for Settings → About: now, then every change */
   onState(listener) {
     let told = false;
     void native.updateState().then((s) => { if (!told && s) listener(s as HostUpdateState); });
@@ -307,55 +555,120 @@ const update: NonNullable<StudioHost['update']> = {
   check: async () => (await native.checkForUpdate()) as HostUpdateState | null,
 };
 
+/** The page shows a project (its chat is its conversations); else it is the window's home, or a page that left one. */
+const onProject = () => /^\/projects\/[\w-]+/.test(location.pathname);
+
 /* ── Studio's host ── */
 const mac = native.platform === 'darwin';
 const windows = native.platform === 'win32';
-/** the window's own controls: macOS's traffic lights end at 66 px (Studio's logo a little after them); Windows draws
-    its buttons over the top bar's right */
-const INSET = 74;
-const INSET_RIGHT = 138;
+/* the window's own controls: macOS's traffic lights in the top bar's left, Studio's logo a little after them; Windows
+   draws its buttons over the bar's right. The page zoomed (View → Zoom In / Out), they stay in the bar, which grows or
+   shrinks with it (src/main.mjs moves them), and the room kept for them is in the page's px (src/titlebar.mjs) */
+const zoom = signal(native.zoomFactor());
+addEventListener('resize', () => {
+  const z = native.zoomFactor();
+  if (z === zoom.get()) return;
+  zoom.set(z);
+  native.zoomed();
+});
+native.zoomed();
+const macRoom = () => (fullScreen.get() ? 0 : macInset(zoom.get()));
 
-const host: StudioHost = {
+export const host: StudioHost = {
   version: 1,
   name: 'TinTin',
   projectChanged,
-  ...(mac ? { titlebar: { get inset() { return fullScreen.get() ? 0 : INSET; }, onChange: (listener: Listener<number>) => { fullScreen.on((full) => listener(full ? 0 : INSET)); } } } : {}),
-  ...(windows ? { titlebar: { inset: 6, insetRight: INSET_RIGHT } } : {}),
-  /* in order, each with its picture: two pointed at quickly must not swap or share a screenshot */
-  refer: (ref) => {
-    if (!layout.open) setChatOpen(true);
-    pictured = pictured.then(() => withPicture(ref)).then((done) => refer.set(done));
+  conversations: {
+    get: conversationList.get,
+    subscribe: conversationList.on,
+    list: async id => {
+      const current = conversationList.get();
+      return current?.projectId === id ? current : native.conversations.list(id);
+    },
+    listMany: native.conversations.listMany,
+    open: async (id, sessionId) => {
+      if (id !== chatProjectId()) return native.conversations.open(id, sessionId);
+      selectConversation({ projectId: id, sessionId });
+      return true;
+    },
+    edit: async (id, sessionId, change) => {
+      if (id === chatProjectId() && conversationEditor?.projectId === id) return conversationEditor.edit(sessionId, change);
+      return native.conversations.edit(id, sessionId, change);
+    },
+    setTitleSlot: titleSlot.set,
+    setManagerSlot: managerSlot.set,
+    onChanged: listener => native.conversations.onChanged(({ projectId }) => listener(projectId)),
   },
-  unrefer: (ref) => { pictured = pictured.then(() => unrefer.set(ref)); },
-  onSelection: (next) => selection.set(next),
-  onHover: (ref) => hover.set(ref ?? null),
+  workbenchChanged: workbench.set,
+  ...(mac ? { titlebar: { get inset() { return macRoom(); }, onChange: (listener: Listener<number>) => { fullScreen.on(() => listener(macRoom())); zoom.on(() => listener(macRoom())); } } } : {}),
+  /* TinTin: Windows 左侧留白 6(0.4.0 基底上的既有适配, 嵌入视图顶栏左侧); 右侧随上游按缩放取值(不缩放即 138) */
+  ...(windows ? { titlebar: { inset: 6, get insetRight() { return windowsInset(zoom.get()); }, onChange: (listener: (inset: number, insetRight?: number) => void) => { zoom.on((z) => listener(6, windowsInset(z))); } } } : {}),
+  /* in order, each with its picture: two pointed at quickly must not swap or share a screenshot */
+  refer: (reference) => {
+    setChatOpen(true);
+    pictured = pictured.then(() => withPicture(reference)).then((done) => refer.set(toChat(done)));
+  },
+  /* after any reference still being pictured, so one closed at once is not put back after */
+  unrefer: (reference) => { pictured = pictured.then(() => unrefer.set(toChat(reference))); },
+  /* a part of the window as it is on screen, the overlays that ask to step aside hidden meanwhile (withPicture's way) */
+  capture: async (rect) => {
+    document.documentElement.toggleAttribute('data-capturing', true);
+    try {
+      await nextFrame();
+      const jpeg = await native.capture(rect).catch(() => null);
+      return jpeg ? `data:image/jpeg;base64,${jpeg}` : null;
+    } finally {
+      document.documentElement.toggleAttribute('data-capturing', false);
+    }
+  },
+  onSelection: (next) => selection.set(selectionToChat(next)),
+  onHover: (reference) => hover.set(reference ? toChat(reference) : null),
+  serve: (answers) => { studio = answers; },
   onCommand: (listener) => {
     command = listener;
-    /* the app's openfilm:// deep link (official) — TinTin has no such links, guarded optional */
+    /* an editor's own window: what the main window's chat points at is told to it by the app */
+    if (ownWindow) return;
+    /* an openfilm:// link opens the Community on what it names: the one that opened the app, once Studio listens
+       (TinTin has no such links: the native members are optional and guarded) */
     void native.takeLink?.().then((link) => { if (link?.uid) listener({ type: 'show-examples', open: { kind: 'skill', name: link.uid } }); }, () => {});
-    native.onOpenLink?.((link) => command?.({ type: 'show-examples', open: { kind: 'skill', name: link.uid } }));
+    /* and those that come while the app runs */
+    native.onOpenLink?.((link) => { if (link.uid) command?.({ type: 'show-examples', open: { kind: 'skill', name: link.uid } }); });
+    /* an agent drives a tab of the project's browser: its Browser workbench shown, so the person sees what it does */
+    native.browser?.onShow?.((shown) => { if (typeof shown?.projectId === 'string') command?.({ type: 'show-workbench', projectId: shown.projectId, workbench: 'browser' }); });
   },
   settings: { onOpen: (listener) => native.onOpenSettings(listener) },
+  ...(native.browser ? { browser: {
+    address: (text: string) => {
+      const address = typedAddress(text, { search: () => '' });
+      return address && /^https?:\/\//i.test(address) ? address : null;
+    },
+    open: (url: string) => native.browser!.open(url),
+  } } : {}),
   /* read live: Studio may read the panel before or after the kept layout arrives */
   panel: {
     label: 'Chat',
     get open() { return layout.open; },
     get width() { return shownWidth(); },
     get preferredWidth() { return layout.width; },
+    get side() { return layout.side; },
+    get libraryDock() { return layout.libraryDock; },
     get assets() { return panelState().assets; },
     setOpen: setChatOpen,
     setAssetsOpen,
     setWidth: (width, done) => setChatWidth(width, done === true),
-    setBounds(bounds) {
-      if (bounds && !Object.values(bounds).every((value) => Number.isFinite(value) && value >= 0)) return;
-      if (JSON.stringify(workspaceBounds) === JSON.stringify(bounds)) return;
+    setBounds(bounds, left = 0) {
+      if (bounds && !Object.values(bounds).every(value => Number.isFinite(value) && value >= 0)) return;
+      if (!Number.isFinite(left) || left < 0) return;
+      if (workspaceLeft === left && JSON.stringify(workspaceBounds) === JSON.stringify(bounds)) return;
       workspaceBounds = bounds;
+      workspaceLeft = left;
       place();
     },
-    setPlacement(placement) {
-      if (layout.side === placement.side && layout.libraryDock === placement.libraryDock) return;
-      layout.side = placement.side; layout.libraryDock = placement.libraryDock;
-      if (assets.open && layout.libraryDock === 'chat' && !layout.open) setChatOpen(true);
+    setPlacement,
+    setAssetsTop(height) {
+      const next = Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
+      if (next === assetsTop) return;
+      assetsTop = next;
       place();
     },
     onChange: (listener) => { panelListeners.add(listener); listener(panelState()); return () => { panelListeners.delete(listener); }; },
@@ -365,13 +678,100 @@ const host: StudioHost = {
   asks: { show: (list, answer) => { answerAsk = answer; asks.set(list); } },
   developer,
   notifications,
+  /* 上游在 Windows 挂 `tray`(Settings › General「× 收进通知区域」, src/tray.mjs) —— TinTin 的编辑器嵌在客户端
+     窗口内, 没有自己的窗口/托盘, 该成员不挂(StudioHost 可选成员), 设置页随之不出这一项 */
   update,
-  folders: { pick: native.pickFolder, pathOf: native.pathForFile },
+  folders: { pick: native.pickFolder, pickFiles: native.pickFiles, pathOf: native.pathForFile },
   tabs: native.tabs,
-  useSkill: (skill) => skillPicked.set(skill),
-  skills: { add: () => skillAdd.set(undefined) },
-  ask: (request) => { if (!layout.open) setChatOpen(true); asked.set(request); },
+  useSkill: (skill) => { setChatOpen(true); skillPicked.set(skill); },
+  skills: {
+    add: () => skillAdd.set(undefined),
+    /* read, then kept among the person's own or let go, from Studio's own page (publishing one: library/CodeSourcePage),
+       as the dialog does (src/skills-ipc.mjs) */
+    preview: (url) => (native.skills['preview'] as unknown as (url: string) => Promise<HostSkillLook>)(url),
+    previewFolder: (path, words) => (native.skills['previewFolder'] as unknown as (path: string | null, words: { title: string; button: string }) => Promise<HostSkillLook>)(path, words),
+    commit: (id) => (native.skills['commit'] as unknown as (id: string) => Promise<HostSkillKept>)(id),
+    discard: async (id) => { await (native.skills['discard'] as unknown as (id: string) => Promise<unknown>)(id); },
+  },
+  ask: (request) => { setChatOpen(true); asked.set({ ...request, refs: request.refs.map(toChat) }); },
 };
+/** The references of the message being written, numbered in Studio by their place (one not in the part shown keeps its place as nothing there). */
+function draftInStudio(references: Reference[]) {
+  command?.({
+    type: 'draft-references',
+    references: references.map((r) => toStudio(r) ?? { id: `chat:${r.id}`, owner: r.owner, kind: r.kind, label: r.label, facts: r.facts }),
+  });
+}
+/* what a tab of the project's parts asks of the chat (the chat's listener; an editor's window's tabs ask it too) */
+let partAsker: Listener<PartTabsAsk> | null = null;
+
+/* ── an editor in a window of its own and the main window's chat (src/workbench-windows.mjs) ── */
+if (native.windows) {
+  const benchApi = native.windows;
+  host.windows = {
+    self: ownWindow,
+    list: () => benchList,
+    subscribe: (listener) => { benchListeners.add(listener); return () => { benchListeners.delete(listener); }; },
+    open: (request) => { void benchApi.open(request); },
+    show: (projectId, name) => { void benchApi.show(projectId, name); },
+    dock: () => { void benchApi.dock(); },
+    raise: () => { void benchApi.raise(); },
+    setTitle: (title) => benchApi.title(title),
+    toMain: (request) => benchApi.toMain(request),
+  };
+  /* either page: a command for its Studio (the way back into the main window; a link an editor's window gave) */
+  benchApi.onToStudio(({ kind, value }) => {
+    if (kind === 'command') { if (value && typeof value === 'object') command?.(value as StudioCommand); return; }
+    if (!ownWindow) return;
+    /* what the main window's chat points at, in its words: taken into the part this page shows, as the chat's own page does */
+    switch (kind) {
+      case 'show': { const shown = toStudio(value as Reference); if (shown) command?.({ type: 'show-reference', reference: shown }); break; }
+      case 'open': {
+        const link = String(value);
+        const part = partsOfChat()?.tabs.find((tab) => tab.file === link.replace(/[#?].*$/, ''));
+        if (part) { showPart(part.id); break; }
+        const shown = linkIntoPart(link, within);
+        if (shown !== null) command?.({ type: 'open', link: shown });
+        break;
+      }
+      case 'highlight': command?.({ type: 'highlight-reference', reference: value ? toStudio(value as Reference) : null }); break;
+      case 'draft': draftInStudio(Array.isArray(value) ? value as Reference[] : []); break;
+      case 'turns': turnsRunning = Array.isArray(value) ? value as typeof turnsRunning : []; tellTurns(); break;
+      case 'aim': aimOfChat = value && typeof value === 'object' ? value as typeof aimOfChat : null; tellAim(); break;
+    }
+  });
+  if (ownWindow) {
+    /* no chat here: what Studio points at goes to the project's chat in the main window, in the chat's words */
+    delete host.panel;
+    delete host.tabs;
+    delete host.conversations;
+    /* what an agent asks before it spends is in the main window's chat */
+    host.asks = { show: () => {} };
+    host.refer = (reference) => { pictured = pictured.then(() => withPicture(reference)).then((done) => benchApi.toChat('refer', toChat(done))); };
+    host.unrefer = (reference) => { pictured = pictured.then(() => benchApi.toChat('unrefer', toChat(reference))); };
+    host.onSelection = (next) => benchApi.toChat('selection', selectionToChat(next));
+    host.onHover = (reference) => benchApi.toChat('hover', reference ? toChat(reference) : null);
+    host.ask = (request) => benchApi.toChat('ask', { ...request, refs: request.refs.map(toChat) });
+    host.useSkill = (skill) => benchApi.toChat('skill', skill);
+    answerPartTabs((ask) => benchApi.toChat('part-ask', ask));
+    /* the chat's turns and aim, as they are now (told again as they change) */
+    benchApi.toChat('hello', null);
+  } else {
+    /* what this project's editors in windows of their own point at, for the chat (pictured and in its words there) */
+    benchApi.onFromWindow(({ kind, value }) => {
+      switch (kind) {
+        case 'refer': setChatOpen(true); pictured = pictured.then(() => refer.set(value as Reference)); break;
+        case 'unrefer': pictured = pictured.then(() => unrefer.set(value as Reference)); break;
+        case 'selection': if (value && typeof value === 'object') selection.set(value as ReferenceSelection); break;
+        case 'hover': hover.set((value ?? null) as Reference | null); break;
+        case 'ask': setChatOpen(true); asked.set(value as { text: string; refs: Reference[] }); break;
+        case 'skill': setChatOpen(true); skillPicked.set(value as { name: string; description: string }); break;
+        case 'part-ask': partAsker?.(value as PartTabsAsk); break;
+        case 'hello': tellWindows(); break;
+      }
+    });
+  }
+}
 (window as unknown as { openfilmHost: StudioHost }).openfilmHost = host;
 
 /* the layout the app kept: the panel starts as it was, before Studio first reads it */
@@ -387,29 +787,6 @@ const ready = hello.then((h) => {
 });
 
 /* ── the chat's bridge ── */
-/** Where a reference takes the person: the clip selected, the moment, the range marked, the box shown, the track, the
-    file. A layer whose place on the picture Studio told is shown as that box (it is what was pointed at); one without,
-    by its clip. */
-function commandFor(ref: StudioRef): StudioCommand {
-  switch (ref.kind) {
-    case 'clip': return { type: 'select-clip', id: ref.id, loc: ref.loc, seek: true };
-    case 'layer': return ref.box && typeof ref.time === 'number'
-      ? { type: 'show-box', time: ref.time, box: ref.box }
-      : { type: 'select-clip', id: ref.clipId, loc: ref.loc, seek: true };
-    case 'region': return { type: 'show-box', time: ref.time, box: ref.box };
-    case 'time': return { type: 'seek', time: ref.time };
-    case 'range': return { type: 'show-range', start: ref.start, end: ref.end };
-    case 'track': return { type: 'show-track', track: ref.track };
-    case 'file': return { type: 'show-file', path: ref.path };
-    case 'node': return { type: 'show-node', id: ref.id };
-    case 'subtitle': return { type: 'show-subtitle', start: ref.start, end: ref.end };
-    /* another film: the examples, where it came from */
-    case 'example': return { type: 'show-examples', open: { kind: 'example', id: ref.id } };
-    /* a voice: Services, where its service is connected */
-    case 'voice': return { type: 'settings', section: 'providers' };
-  }
-}
-
 (window as unknown as { openfilmDesktop: unknown }).openfilmDesktop = {
   bridgeVersion: '1',
   platform: native.platform,
@@ -436,16 +813,69 @@ function commandFor(ref: StudioRef): StudioCommand {
   onTheme: theme.on,
   onLanguage: language.on,
   onProject: (listener: Listener<Project>) => project.on((p) => { if (p) listener(p); }),
+  publishConversations: publishConversations,
+  conversationManagerSlot: managerSlot.get,
+  onConversationManagerSlot: managerSlot.on,
+  conversationTitleSlot: titleSlot.get,
+  onConversationTitleSlot: titleSlot.on,
+  onEditConversation: (projectId: string, change: (id: string, edit: HostConversationEdit) => boolean) => {
+    const editor = { projectId, edit: change };
+    conversationEditor = editor;
+    return () => { if (conversationEditor === editor) conversationEditor = null; };
+  },
+  onSelectConversation: (projectId: string, select: (id: string | null, message?: string) => void) => {
+    const action = { projectId, select };
+    conversationAction = action;
+    if (pendingConversation?.projectId === projectId) {
+      const request = pendingConversation;
+      pendingConversation = null;
+      select(request.sessionId, request.message);
+    }
+    return () => { if (conversationAction === action) conversationAction = null; };
+  },
+  workbench: workbench.get,
+  onWorkbench: workbench.on,
+  showWorkbench: (projectId: string, id: string) => command?.({ type: 'show-workbench', projectId, workbench: id }),
+  setEditorHidden: (projectId: string, hidden: boolean) => command?.({ type: 'set-editor-hidden', projectId, hidden }),
+  /* a conversation of a project shown in its tab; a new one's first message sent by its chat (the chat at home) */
+  openConversation: (projectId: string, sessionId: string | null, message?: string) => native.conversations.open(projectId, sessionId, message),
   onChatOpen: chatOpenSignal.on,
   onStudioBrowser: native.onStudioBrowser,
   /* Studio failing to start leaves no page to tell: the app shows that itself */
   onStudioFailed: () => () => {},
   onRefer: refer.on,
   onUnrefer: unrefer.on,
-  onSelection: (listener: Listener<StudioSelection>) => selection.on((s) => { if (s) listener(s); }),
+  onSelection: (listener: Listener<ReferenceSelection>) => selection.on((s) => { if (s) listener(s); }),
   onFfmpeg: native.onFfmpeg,
-  showInStudio: (ref: StudioRef) => command?.(commandFor(ref)),
-  openInStudio: (link: string) => command?.({ type: 'open', link }),
+  showInStudio: (reference: Reference) => {
+    toWindows('show', reference);
+    const shown = toStudio(reference);
+    if (shown) command?.({ type: 'show-reference', reference: shown });
+  },
+  openInStudio: (link: string) => {
+    toWindows('open', link);
+    /* a part's own file (a timeline's film): that part shown */
+    const part = partsOfChat()?.tabs.find((tab) => tab.file === link.replace(/[#?].*$/, ''));
+    if (part) { showPart(part.id); return; }
+    const shown = linkIntoPart(link, within);
+    if (shown !== null) command?.({ type: 'open', link: shown });
+  },
+  /** the folder of the project Studio shows, a part of the chat's ('' the project itself: lib/references linkOutOfPart) */
+  shownPart: () => within,
+  /* the project's parts as tabs (a film's timelines), which one is in front, and what the turns do to them */
+  partTabs: partsOfChat,
+  onPartTabs: (listener: Listener<PartTabsShown | null>) => partTabs.subscribe(() => listener(partsOfChat())),
+  showPart,
+  /* the turns running now, each by the folder of its project */
+  setTurnsRunning(list: ReadonlyArray<PartTurn & { project: string }>) { turnsRunning = list; tellTurns(); },
+  /* the chat's conversation and its agent, and the parts the message being written names: the tabs say where it is */
+  setPartAim(aim: { by: PartAimBy; last?: readonly string[] } | null) { aimOfChat = aim; tellAim(); },
+  /* what a tab asks of the chat (undo a turn, show its conversation, name the part), while the chat takes it */
+  onPartAsk: (listener: Listener<PartTabsAsk>) => {
+    partAsker = listener;
+    const stop = answerPartTabs(listener);
+    return () => { if (partAsker === listener) partAsker = null; stop(); };
+  },
   /* an example's folder on this computer (Studio fetches it when needed), for a reference to one in a message sent */
   async exampleFolder(id: string) {
     const res = await fetch(`/api/examples/${encodeURIComponent(id)}/folder`, { method: 'POST' });
@@ -458,13 +888,51 @@ function commandFor(ref: StudioRef): StudioCommand {
   onUseSkill: skillPicked.on,
   onAsk: asked.on,
   onAddSkill: skillAdd.on,
-  useSkill: (skill: { name: string; description: string; title?: string; newConversation?: boolean }) => skillPicked.set(skill),
+  useSkill: (skill: { name: string; description: string; title?: string; newConversation?: boolean; say?: string }) => skillPicked.set(skill),
   /* a reference made in the chat (⌘L there, the @ menu) gets its picture as Studio's own do */
-  withPicture: (ref: StudioRef) => { const done = pictured.then(() => withPicture(ref)); pictured = done.then(() => {}); return done; },
+  withPicture: (reference: Reference) => {
+    const shown = toStudio(reference);
+    /* not in the part shown: no picture of it to take here */
+    if (!shown) { const { image, ...bare } = reference; return Promise.resolve(image?.viewer ? bare : reference); }
+    const done = pictured.then(() => withPicture(shown)).then(toChat);
+    pictured = done.then(() => {});
+    return done;
+  },
+  /* the references of a message about to be sent, finished by their workbenches (an example's folder fetched); those
+     not in the part shown as they are */
+  completeInStudio: async (references: Reference[]): Promise<Reference[]> => {
+    const shown = references.map(toStudio);
+    const asked = shown.filter((r): r is Reference => r !== null);
+    try {
+      if (!studio || !asked.length) return references;
+      const done = await studio.complete(asked);
+      let i = 0;
+      return shown.map((r, at) => (r ? toChat(done[i++] ?? r) : references[at]));
+    } catch { return references; }
+  },
+  /* what links name, as Studio's workbenches describe them (an agent's links in its reply; none: not described, or
+     not in the part shown) */
+  describeInStudio: async (links: string[]): Promise<Array<Reference | null>> => {
+    const shown = links.map((link) => linkIntoPart(link, within));
+    const asked = shown.filter((l): l is string => l !== null);
+    try {
+      if (!studio || !asked.length) return links.map(() => null);
+      const found = await studio.describe(asked);
+      let i = 0;
+      return shown.map((l) => { if (l === null) return null; const r = found[i++]; return r ? toChat(r) : null; });
+    } catch { return links.map(() => null); }
+  },
   /* what a pill hovered in the chat points at, lit in Studio while it is (null: none); and the references of the
      message being written, numbered there */
-  highlightInStudio: (ref: StudioRef | null) => command?.({ type: 'highlight', ref }),
-  draftRefsInStudio: (refs: StudioRef[]) => command?.({ type: 'draft-refs', refs }),
+  highlightInStudio: (reference: Reference | null) => {
+    toWindows('highlight', reference);
+    command?.({ type: 'highlight-reference', reference: reference ? toStudio(reference) : null });
+  },
+  /* numbered by their place: one not in the part shown keeps its place as nothing there (no link, an id of its own) */
+  draftRefsInStudio: (references: Reference[]) => {
+    toWindows('draft', references);
+    draftInStudio(references);
+  },
   onStudioHover: hover.on,
   /* the project's files, for the @ menu: Studio's own listing (this page is Studio's, so its API is too) */
   async projectFiles() {
@@ -479,6 +947,10 @@ function commandFor(ref: StudioRef): StudioCommand {
   onAssets: assetsSignal.on,
   assetsOverlay: () => assetsOverlaySignal.get(),
   onAssetsOverlay: assetsOverlaySignal.on,
+  /* the column's side and the library's place, from the chat's … menu (Studio keeps them, told through the panel) */
+  placement: placementSignal.get,
+  onPlacement: placementSignal.on,
+  setPlacement,
   setComposerHeight(px: number, besidePx?: number) {
     const bottom = Math.round(px);
     if (!Number.isFinite(bottom) || bottom < 40) return;
@@ -491,7 +963,7 @@ function commandFor(ref: StudioRef): StudioCommand {
   },
   /* a menu of the chat's floats in its own layer over everything: nothing to make room for */
   setMenuOpen() {},
-  /* the chat's record of each project, in its .film/chat and .film/logs */
+  /* the chat's record of each project, in its .openfilm/chat and .openfilm/logs */
   chat: native.chat,
   /* TinTin (2026-10-31 用户裁决): 聊天菜单里的技能=已安装的技能 —— 服务端技能只有装进
      编导 home(film-agent-home/skills)才对智能体可见, 未装的不进 / 与 @ 菜单; 社区界面的
@@ -538,7 +1010,7 @@ function commandFor(ref: StudioRef): StudioCommand {
       return texts;
     },
   },
-  asks: { get: asks.get, onChange: asks.on, answer: (id: string, allow: boolean) => answerAsk(id, allow) },
+  asks: { get: asks.get, onChange: asks.on, answer: (id: string, allow: boolean, feedback?: string) => answerAsk(id, allow, feedback) },
   developer,
 };
 

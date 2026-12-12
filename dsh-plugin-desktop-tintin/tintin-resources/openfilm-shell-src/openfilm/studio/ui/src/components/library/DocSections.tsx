@@ -34,26 +34,6 @@ export function DocSection({ title, note, children }: { title: string; note?: st
   );
 }
 
-/**
- * The page's facts in one bar under its head, as an app store sums an app up: each a small name, its value large, a
- * word under it; ruled apart, no box.
- */
-export function InfoBar({ items }: { items: ReadonlyArray<{ key: string; name: string; value: React.ReactNode; note?: string } | null | false> }) {
-  const shown = items.filter((f): f is { key: string; name: string; value: React.ReactNode; note?: string } => Boolean(f));
-  if (!shown.length) return null;
-  return (
-    <div className="grid border-b border-[var(--border)] py-5 [grid-template-columns:repeat(auto-fit,minmax(120px,1fr))]" data-info-bar="">
-      {shown.map((f, i) => (
-        <div key={f.key} className={`flex min-w-0 flex-col items-center gap-1.5 px-3 text-center ${i ? 'border-l border-[var(--border)]' : ''}`}>
-          <span className="max-w-full truncate whitespace-nowrap text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-faint)]">{f.name}</span>
-          <span className="flex h-[22px] items-center text-[16px] font-semibold text-[var(--text)]">{f.value}</span>
-          {f.note ? <span className="max-w-full truncate text-[12px] text-[var(--text-muted)]">{f.note}</span> : null}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Lines with a lead ("When to use it: …"), the lead a shade brighter. */
 export function DocLines({ lines }: { lines: readonly { lead?: string; text: string }[] }) {
   return (
@@ -94,9 +74,13 @@ const exampleWords = (e: PluginExample) => (typeof e === 'string' ? { say: e, do
  * What to say to the agent: one list, a request on each line as the person would write it, what the agent then does
  * under it; a click on the line puts the request in the chat (where there is one).
  */
-export function DocAgent({ examples, put }: { examples: readonly PluginExample[]; put: string }) {
+export function DocAgent({ examples, put, sayable = true }: {
+  examples: readonly PluginExample[]; put: string;
+  /** whether a request may be put in the chat (a skill not here or turned off: its agent would not have it), where there is one */
+  sayable?: boolean;
+}) {
   const say = (text: string) => { studioHost?.ask?.({ text, refs: [] }); closePlugins(); };
-  const canSay = Boolean(studioHost?.ask);
+  const canSay = sayable && Boolean(studioHost?.ask);
   return (
     <ul className="overflow-hidden rounded-[12px] border border-[var(--border)]" data-doc-agent="">
       {examples.map(exampleWords).map(({ say: text, does }) => {

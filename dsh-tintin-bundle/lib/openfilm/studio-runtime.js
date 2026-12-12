@@ -8,7 +8,7 @@
 // run.json 存在但指纹不符(旧构建/官方 app 启动的服务)时,结束陈旧实例并以当前
 // 资源重启。指纹 = openfilm 包版本 + editor dist(index.html + 资产名)摘要,落
 // 在本模块,main-hook 不再自行解释 run.json。
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -219,6 +219,21 @@ export function seedStudioRecents({ studioHome, sourceHome, log = () => {} }) {
 export const studioPageUrl = (run) => (run ? `${run.origin}/open?key=${encodeURIComponent(run.key)}` : '')
 
 /**
+ * The words of a render on the vendored CLI, after `openfilm`: `film render` (0.5.5, 2026-12-12: a render is the
+ * film library's action — `openfilm film render`; the top-level `openfilm render` of 0.4 is gone, and answers
+ * "Unknown option" with exit code 2). The output path is `--out`: the positional argument is a stretch of the film
+ * (`a-b`), as it was in 0.4. film_tools' film_render and the host's openfilm:renderProject both spawn it.
+ * @param {{ out?: unknown, fps?: unknown }} [options]
+ * @returns {string[]}
+ */
+export function renderArgs({ out, fps } = {}) {
+  const args = ['film', 'render']
+  if (out) args.push('--out', String(out))
+  if (fps) args.push('--fps', String(fps))
+  return args
+}
+
+/**
  * Locate the vendored OpenFilm runtime ({ root, node, cli, browsers, source }).
  * 运行时归属校验(2026-10-23 实障:陈旧 env 指向旧拷贝,伺服旧 shell 构建,页面桥
  * 失配黑屏)——候选顺序以 app 自有资源为先:TINTIN_BIN_DIR(桌面主进程只从自身
@@ -271,6 +286,100 @@ export function studioEnv(runtime, env = process.env, { openaiCompatUrl } = {}) 
   const compat = String(openaiCompatUrl || '').trim().replace(/\/+$/, '')
   if (compat && String(next.TINTIN_SERVER_URL || '').trim() === '') next.TINTIN_SERVER_URL = compat
   return next
+}
+
+/** npmmirror 的 playwright 二进制镜像(与桌面主进程 src/tintin/film-browsers.ts 同一个兜底源)。 */
+const PLAYWRIGHT_MIRROR = 'https://cdn.npmmirror.com/binaries/playwright'
+
+/**
+ * The headless shell Studio draws pages in (0.5.5 draws with it by default, `src/browser.mjs`):
+ * the build the vendored playwright-core asks for, in the directory the Studio child is told to
+ * use. `ready` says its INSTALLATION_COMPLETE is there. It is also `true` when nothing can be
+ * told (no manifest, no directory): then the runtime's own first-run download stands.
+ * @param {{ cli: string }} runtime
+ * @param {Record<string, string | undefined>} childEnvironment what the Studio child gets (studioEnv)
+ * @returns {{ ready: boolean, marker?: string, cli?: string }}
+ */
+export function studioBrowser(runtime, childEnvironment) {
+  try {
+    const playwright = join(dirname(runtime.cli), '..', '..', 'playwright-core')
+    const shell = (JSON.parse(readFileSync(join(playwright, 'browsers.json'), 'utf8')).browsers ?? [])
+      .find((browser) => browser.name === 'chromium-headless-shell')
+    const directory = String(childEnvironment.PLAYWRIGHT_BROWSERS_PATH || '').trim()
+    if (typeof shell?.revision !== 'string' || directory === '') return { ready: true }
+    const marker = join(directory, `chromium_headless_shell-${shell.revision}`, 'INSTALLATION_COMPLETE')
+    return { ready: existsSync(marker), marker, cli: join(playwright, 'cli.js') }
+  } catch {
+    return { ready: true }
+  }
+}
+
+/** 整树停(同 external-child-reaper.js 的写法):只停直接子进程时,detached 的或别的平台上的子孙会活下来。 */
+function killTree(child) {
+  if (child.pid === undefined) return
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    return
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
+  }
+}
+
+/**
+ * Have the headless shell before Studio is started, and never let `openfilm open` fetch it
+ * itself: its own download goes to the primary host, and inside the 45s Studio start timeout a
+ * throttled link gets only a fraction of the 118MB before it is cut (measured 2026-12-12:
+ * 0.5MiB/s on the primary host, 9s for the whole shell on npmmirror).
+ *
+ * The desktop main process provisions the browsers at boot, headless shell first
+ * (src/tintin/film-browsers.ts). This waits for that, looking every 500ms, and runs the same
+ * `install` from the mirror itself meanwhile — it is idempotent, and playwright's own registry
+ * lock makes one wait for the other — so a click also recovers a machine whose boot-time
+ * download failed. Resolved when the shell is there, or `timeoutMs` later; an installer still
+ * running is then stopped with its whole tree.
+ * @param {{ node: string, cli: string, browsers?: string | null } | null | undefined} runtime
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{ timeoutMs?: number }} [options]
+ * @returns {Promise<{ ready: boolean, waitedMs: number }>}
+ */
+export function ensureStudioBrowser(runtime, env = process.env, { timeoutMs = 150_000 } = {}) {
+  const childEnvironment = studioEnv(runtime, env)
+  const state = studioBrowser(runtime, childEnvironment)
+  if (state.ready || state.cli === undefined) return Promise.resolve({ ready: state.ready, waitedMs: 0 })
+  const startedAt = Date.now()
+  return new Promise((resolvePromise) => {
+    let installer = null
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearInterval(poll)
+      clearTimeout(timer)
+      clearTimeout(grace)
+      if (installer && installer.pid !== undefined && installer.exitCode === null) killTree(installer)
+      resolvePromise({ ready: existsSync(state.marker), waitedMs: Date.now() - startedAt })
+    }
+    /* 主进程的启动期补齐可能正下着同一个目录:它先装好就不等自己这一份 */
+    const poll = setInterval(() => { if (existsSync(state.marker)) finish() }, 500)
+    const timer = setTimeout(finish, timeoutMs)
+    /* 自己这一份先退了(镜像不通等):再给主进程那一份 2s,然后照实报未就位 */
+    let grace
+    try {
+      installer = spawn(runtime.node, [state.cli, 'install', 'chromium-headless-shell'], {
+        env: { ...childEnvironment, PLAYWRIGHT_DOWNLOAD_HOST: PLAYWRIGHT_MIRROR },
+        stdio: 'ignore',
+        detached: process.platform !== 'win32', /* 自成进程组,才停得掉整棵树 */
+        windowsHide: true,
+      })
+      installer.once('error', () => { grace = setTimeout(finish, 2000) })
+      installer.once('exit', () => { grace = setTimeout(finish, existsSync(state.marker) ? 0 : 2000) })
+    } catch {
+      grace = setTimeout(finish, 2000)
+    }
+  })
 }
 
 /**

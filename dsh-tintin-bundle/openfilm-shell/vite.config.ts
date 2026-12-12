@@ -9,6 +9,7 @@ import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
 import type { Plugin as PostcssPlugin } from 'postcss';
 import { dirname, join, normalize, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 /* 0.4 workbench 多入口+页面 import map(2026-11-20 报障「Failed to resolve module
    specifier openfilm/workbench/edit」根因):插件 browser 模块(plugins/<id>/ui.js,
@@ -22,12 +23,18 @@ const SRC = resolve(here, '../../dsh-plugin-desktop-tintin/tintin-resources/open
 /* with forward slashes, as Vite names files on Windows too */
 const STUDIO = normalize(join(SRC, 'openfilm/studio/ui/src') + '/');
 const CHAT = normalize(join(SRC, 'chat') + '/');
-/* npm 包自带(未被剥离):film-doc 的构建产物 */
-const OPENFILM_PKG = normalize(join(here, '../../dsh-plugin-desktop-tintin/tintin-resources/openfilm/node_modules/openfilm') + '/');
+/* vendor 的 openfilm 包(= 上游 packages/openfilm):它的 exports 说明每个 `openfilm/<子路径>` 是哪个文件 */
+const OPENFILM = normalize(join(SRC, 'openfilm') + '/');
+const OPENFILM_EXPORTS = (JSON.parse(readFileSync(join(OPENFILM, 'package.json'), 'utf8')) as { exports: Record<string, string> }).exports;
 const SHARED = normalize(join(SRC, 'shared') + '/');
+/* 各工作台插件的页面源码(0.5.5 起在上游仓库顶层 plugins/, 这里是 build.mjs 放的 junction, 真身在运行时包
+   node_modules/openfilm/plugins 里; Vite 按 realpath 认它, 所以按这一段认) */
+const PLUGIN_SOURCES = normalize('/node_modules/openfilm/plugins/');
 
-/** `openfilm/studio-ui/*` 在 npm 包里指向被剥离的 src —— 别名到 vendor 的源树;film-doc 用包内构建产物;
-    `@openfilm/shared` 是上游 workspace 包(npm 无),别名到 vendor 的源码。 */
+/** `openfilm/<子路径>`:按 vendor 的 openfilm 包的 exports 找文件 —— `openfilm/studio-ui/*` 在 npm 包里指向被
+    剥离的 src,与其它子路径一样都在 vendor 的包里(0.5.5: 插件的页面源码也按包名点名叫 openfilm/color、
+    openfilm/kernel/seekable…; 上是 pnpm 工作区把包给了每个插件, npm 包不装)。带 `?raw` 这类后缀的先摘掉再
+    查表。workbenchImportMap 先接手它共用的那几个名字(openfilm/studio、openfilm/color、openfilm/make…)。 */
 function openfilmAliases(): Plugin {
   return {
     name: 'tintin-openfilm-alias',
@@ -35,9 +42,42 @@ function openfilmAliases(): Plugin {
     resolveId(source) {
       if (source === '@openfilm/shared/markdown') return this.resolve(join(SHARED, 'markdown-blocks.ts'), undefined, { skipSelf: true });
       if (source === '@openfilm/shared') return this.resolve(join(SHARED, 'index.ts'), undefined, { skipSelf: true });
-      if (source.startsWith('openfilm/studio-ui/')) return this.resolve(join(STUDIO, source.slice('openfilm/studio-ui/'.length)), undefined, { skipSelf: true });
-      if (source === 'openfilm/film-doc') return this.resolve(join(SRC, 'openfilm/src/film-doc.mjs'), undefined, { skipSelf: true });
-      return null;
+      if (!source.startsWith('openfilm/')) return null;
+      const at = source.search(/\?|#/);
+      /* exports 的键是 `./studio-ui/App.tsx` 这样的子路径(包名之后的部分) */
+      const name = `./${source.slice('openfilm/'.length, at === -1 ? undefined : at)}`;
+      const suffix = at === -1 ? '' : source.slice(at);
+      const exact = OPENFILM_EXPORTS[name];
+      let file = typeof exact === 'string' ? exact : null;
+      if (file === null) {
+        /* exports 里带 * 的条目(./color/transforms/*) */
+        for (const [pattern, target] of Object.entries(OPENFILM_EXPORTS)) {
+          const star = pattern.indexOf('*');
+          if (star === -1 || !pattern.startsWith('./') || !pattern.endsWith('*')) continue;
+          const head = pattern.slice(0, star), tail = pattern.slice(star + 1);
+          if (name.startsWith(head) && name.endsWith(tail)) { file = target.replace('*', name.slice(head.length, name.length - tail.length)); break }
+        }
+      }
+      if (file === null) return null;
+      return this.resolve(`${normalize(join(OPENFILM, file))}${suffix}`, undefined, { skipSelf: true });
+    },
+  };
+}
+
+/**
+ * 插件的页面源码点名自己的依赖(react、@xyflow/react、lucide-react、@tiptap/*…)时,按本工位的依赖解析:上游是
+ * pnpm 工作区给每个插件装的(plugins/<id>/node_modules), npm 包不装插件 package.json 里的依赖, 而那些文件在
+ * 运行时包的 node_modules 里, 往上找不到本工位 —— 与 build.mjs 给 vendor 树放的 node_modules junction 同一个
+ * 用意。workbenchImportMap 先接手 react、react-dom 这几个页面共用的名字。
+ */
+function pluginDeps(): Plugin {
+  return {
+    name: 'tintin-plugin-deps',
+    enforce: 'pre',
+    resolveId(source, importer, options) {
+      if (!importer || !normalize(importer).includes(PLUGIN_SOURCES)) return null;
+      if (source.startsWith('.') || source.startsWith('/') || source.startsWith('\0') || source.startsWith('@/')) return null;
+      return this.resolve(source, join(here, 'package.json'), { ...options, skipSelf: true });
     },
   };
 }
@@ -84,7 +124,8 @@ const scopeChat: PostcssPlugin = {
 };
 
 export default defineConfig({
-  plugins: [twoTrees(), openfilmAliases(), react(), tailwind(), workbenchImportMap()],
+  /* workbenchImportMap 在 openfilmAliases 之前: 页面与工作台共用的名字(openfilm/studio、react…)它先接手 */
+  plugins: [twoTrees(), react(), tailwind(), workbenchImportMap(), openfilmAliases(), pluginDeps()],
   css: { postcss: { plugins: [scopeChat] } },
   /* one React for both trees (each would find its own package's otherwise) */
   resolve: { dedupe: ['react', 'react-dom', 'lucide-react'] },

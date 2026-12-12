@@ -15,8 +15,8 @@ afterEach(() => {
 function projectWithTurns(turns: unknown[]): string {
   const project = mkdtempSync(join(tmpdir(), 'tintin-film-chat-'))
   dirs.push(project)
-  mkdirSync(join(project, '.film'), { recursive: true })
-  writeFileSync(join(project, '.film', 'chat.json'), `${JSON.stringify({ sessions: [], last: null, turns }, null, 2)}\n`, 'utf8')
+  mkdirSync(join(project, '.openfilm'), { recursive: true })
+  writeFileSync(join(project, '.openfilm', 'chat.json'), `${JSON.stringify({ sessions: [], last: null, turns }, null, 2)}\n`, 'utf8')
   return project
 }
 
@@ -58,7 +58,7 @@ describe('filmChat.load 僵尸轮次过滤', () => {
   })
 
   function readChatRaw(project: string): string {
-    return readFileSync(join(project, '.film', 'chat.json'), 'utf8')
+    return readFileSync(join(project, '.openfilm', 'chat.json'), 'utf8')
   }
 })
 
@@ -68,8 +68,8 @@ describe('filmChat.log 0.3 增量读语义', () => {
   function projectWithLog(body: string): string {
     const project = mkdtempSync(join(tmpdir(), 'tintin-film-log-'))
     dirs.push(project)
-    mkdirSync(join(project, '.film', 'logs'), { recursive: true })
-    writeFileSync(join(project, '.film', 'logs', 't1.jsonl'), body, 'utf8')
+    mkdirSync(join(project, '.openfilm', 'logs'), { recursive: true })
+    writeFileSync(join(project, '.openfilm', 'logs', 't1.jsonl'), body, 'utf8')
     return project
   }
   const line = (kind: string, n: number) => `${JSON.stringify({ t: n, kind, n })}\n`

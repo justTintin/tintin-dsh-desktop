@@ -7,14 +7,15 @@
  * takes it back (`onRevert`).
  */
 import React from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { Popover } from './Popover';
 
-export type MenuChoice = { value: string; label: string };
+/** `sub`: a second line under the name (what it is for); `disabled`: shown, not to be picked (this computer can't). */
+export type MenuChoice = { value: string; label: string; sub?: string; disabled?: boolean };
 export type MenuGroup = { label?: string; choices: MenuChoice[] };
 
 export function MenuSelect({
-  label, value, groups, onPick, onPreview, onRevert, disabled = false, className = '', size = 'sm', prefix, menuWidth = 'trigger', block = true, layer = 10000, ...triggerProps
+  label, value, groups, onPick, onPreview, onRevert, disabled = false, className = '', size = 'sm', prefix, detail, menuWidth = 'trigger', block = true, layer = 10000, ...triggerProps
 }: {
   /** what it chooses, for screen readers (the field shows the choice) */
   label: string;
@@ -27,10 +28,15 @@ export function MenuSelect({
   onRevert?: () => void;
   disabled?: boolean;
   className?: string;
-  /** `xs`: compact motion rows; `sm`: inspector fields; `md`: dialogs. */
-  size?: 'xs' | 'sm' | 'md';
+  /** `xs`: compact motion rows; `sm`: inspector fields; `md`: dialogs; `lg`: a Settings row's field (SettingsSelect's size);
+   *  `field`: a popup button in a dialog's inspector (a quiet fill, no line, the up-and-down mark), its words centred
+   *  as its column's segmented controls have theirs: the choice in the left half, `detail` in the right. */
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'field';
   /** A word before the choice (Blend), as the inspector's other fields have their mark. */
   prefix?: string;
+  /** What the choice makes, quiet at the field's end (1080p … 1920 × 1080); in a `field`, centred in its right half, and
+   *  left out when the two do not fit (the choice is never cut for it). */
+  detail?: string;
   /** Long choices can size the open menu independently of a compact field. */
   menuWidth?: 'trigger' | 'content';
   /** Compact motion controls keep their intrinsic width; other fields fill their column. */
@@ -79,6 +85,7 @@ export function MenuSelect({
   }, [open, active]);
 
   const pick = (choice: MenuChoice) => {
+    if (choice.disabled) return;
     /* picked: the preview is the pick now (a pick of the one chosen before only takes the preview back) */
     const changed = choice.value !== origin.current;
     if (changed) previewing.current = false;
@@ -115,11 +122,30 @@ export function MenuSelect({
         /* the popover keeps focus where it was on a press: the keys need it here */
         onClick={(e) => e.currentTarget.focus()}
         onKeyDown={onKeyDown}
-        className={`flex min-w-0 flex-1 items-center gap-1.5 border text-left text-[var(--text)] ${size === 'xs' ? 'h-[18px] rounded-[4px] border-[var(--dock-line)] bg-transparent pl-1.5 pr-1 text-[11px] hover:bg-[var(--bg-hover)]' : `border-[var(--border)] bg-[var(--bg-field)] ${size === 'md' ? 'h-9 rounded-lg pl-3 pr-2 text-[13px]' : 'h-7 rounded-md pl-2 pr-1.5 text-[11px]'}`} outline-none transition hover:border-[var(--text-faint)] focus-visible:border-[var(--accent)] disabled:opacity-50 ${open ? 'border-[var(--accent)]' : ''} ${className}`}
+        className={size === 'field' ? `relative flex h-[26px] min-w-0 flex-1 items-center rounded-[7px] bg-[var(--bg-field)] px-6 text-[13px] text-[var(--text)] shadow-[0_0_0_0.5px_rgba(0,0,0,0.1),0_1px_1.5px_rgba(0,0,0,0.06)] outline-none transition-colors hover:bg-[var(--bg-pressed)] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.09),0_0_0_0.5px_rgba(0,0,0,0.5),0_1px_1.5px_rgba(0,0,0,0.3)] focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent)_45%,transparent)] disabled:opacity-50 ${open ? 'ring-2 ring-[color-mix(in_srgb,var(--accent)_45%,transparent)]' : ''} ${className}` : `flex min-w-0 flex-1 items-center gap-1.5 border text-left text-[var(--text)] ${size === 'xs' ? 'h-[18px] rounded-[4px] border-[var(--dock-line)] bg-transparent pl-1.5 pr-1 text-[11px] hover:bg-[var(--bg-hover)]' : size === 'lg' ? 'h-10 gap-2 rounded-[8px] border-[var(--border)] bg-transparent pl-3 pr-2.5 text-[14px] hover:border-[var(--border-strong)]' : `border-[var(--border)] bg-[var(--bg-field)] ${size === 'md' ? 'h-9 rounded-lg pl-3 pr-2 text-[13px]' : 'h-7 rounded-md pl-2 pr-1.5 text-[11px]'}`} outline-none transition ${size === 'lg' ? '' : 'hover:border-[var(--text-faint)]'} focus-visible:border-[var(--accent)] disabled:opacity-50 ${open ? (size === 'lg' ? 'border-[var(--text-muted)]' : 'border-[var(--accent)]') : ''} ${className}`}
       >
-        {prefix ? <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--text-faint)]">{prefix}</span> : null}
-        <span className="min-w-0 flex-1 truncate">{current?.label ?? value}</span>
-        <ChevronDown size={12} aria-hidden className={`shrink-0 text-[var(--text-faint)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        {size === 'field' ? (
+          <>
+            {/* two halves, each centred in its own: the choice on the left, what it makes on the right (the mark's room
+                kept on both sides); a choice alone takes the whole, and what does not fit beside the choice wraps onto
+                a second line, out of sight */}
+            <span className="flex h-full min-w-0 flex-1 flex-wrap content-start gap-x-1 overflow-hidden leading-[26px]">
+              <span className="min-w-max flex-[1_0_0] whitespace-nowrap text-center tabular-nums">
+                {prefix ? <span className="mr-1.5 text-[10.5px] text-[var(--text-faint)]">{prefix}</span> : null}
+                {current?.label ?? value}
+              </span>
+              {detail ? <span className="min-w-max flex-[1_0_0] whitespace-nowrap text-center text-[12px] tabular-nums text-[var(--text-muted)]">{detail}</span> : null}
+            </span>
+            <ChevronsUpDown size={12} aria-hidden className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
+          </>
+        ) : (
+          <>
+            {prefix ? <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--text-faint)]">{prefix}</span> : null}
+            <span className="min-w-0 flex-1 truncate">{current?.label ?? value}</span>
+            {detail ? <span className="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-[var(--text-muted)]">{detail}</span> : null}
+            <ChevronDown size={size === 'lg' ? 15 : 12} aria-hidden className={`shrink-0 ${size === 'lg' ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'} transition-transform ${open ? 'rotate-180' : ''}`} />
+          </>
+        )}
       </button>
     )}>
       <div
@@ -129,7 +155,8 @@ export function MenuSelect({
         aria-label={label}
         onKeyDown={onKeyDown}
         onMouseLeave={() => show(undefined)}
-        className="relative overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]"
+        /* the popup menu (globals.css .of-menu) */
+        className="of-menu relative overflow-y-auto"
         style={{
           width: menuWidth === 'content' ? 'max-content' : Math.max(width, 160),
           minWidth: Math.max(width, 160),
@@ -139,11 +166,8 @@ export function MenuSelect({
       >
         {groups.map((group, g) => (
           <div key={group.label ?? g} role="group" aria-label={group.label}>
-            {group.label ? (
-              <div className={`px-2 pb-1 text-[10.5px] font-medium text-[var(--text-faint)] ${g > 0 ? 'mt-1 border-t border-[var(--border)] pt-2' : 'pt-1'}`}>
-                {group.label}
-              </div>
-            ) : g > 0 ? <div className="mx-1 my-1 h-px bg-[var(--border)]" /> : null}
+            {g > 0 ? <div aria-hidden className="of-menu-sep" /> : null}
+            {group.label ? <div className="of-menu-header">{group.label}</div> : null}
             {group.choices.map((choice) => {
               index += 1;
               const i = index;
@@ -158,10 +182,18 @@ export function MenuSelect({
                   onMouseEnter={() => { setActive(i); show(choice); }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(choice)}
-                  className={`flex w-full items-center gap-2 rounded-[5px] px-2 text-left text-[var(--text)] ${size === 'md' ? 'h-8 text-[13px]' : 'h-7 text-[11.5px]'} ${i === active ? 'bg-[var(--bg-hover)]' : ''}`}
+                  data-active={i === active ? '' : undefined}
+                  data-two-line={choice.sub ? '' : undefined}
+                  disabled={choice.disabled}
+                  className="of-menu-item"
                 >
-                  <span className="min-w-0 flex-1 truncate">{choice.label}</span>
-                  {chosen ? <Check size={12} aria-hidden className="shrink-0 text-[var(--accent)]" /> : null}
+                  {choice.sub ? (
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{choice.label}</span>
+                      <span className="of-menu-sub">{choice.sub}</span>
+                    </span>
+                  ) : <span className="min-w-0 flex-1 truncate">{choice.label}</span>}
+                  {chosen ? <Check aria-hidden /> : null}
                 </button>
               );
             })}

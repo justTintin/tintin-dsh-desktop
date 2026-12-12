@@ -44,11 +44,11 @@ function SourceDialog({
       role="dialog"
       aria-modal
       aria-label={label}
-      className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[10100] flex items-center justify-center bg-[var(--dialog-shade)] p-4"
       onMouseDown={(event) => { if (closeOnOutside && event.target === event.currentTarget) onClose(); }}
     >
       <div
-        className="flex max-h-[calc(100vh-48px)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+        className="flex max-h-[calc(100vh-48px)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--dialog-line)] bg-[var(--dialog-bg)] shadow-[var(--dialog-shadow)]"
         style={{ maxWidth: width, animation: 'openfilm-pop 0.16s ease-out both' }}
       >
         {children}
@@ -143,9 +143,9 @@ export function FolderBrowserDialog({
   const crumbs = listing ? pathCrumbs(listing.path, listing.root, t('projects.browse.place.home')) : [];
   const action = mode === 'locate'
     /* a typed path the browser cannot show (outside the home folder) is still used: the server checks it */
-    ? { label: t('projects.browse.useFolder'), disabled: here ? !here.film : !typed.trim(), start: false }
-    : here && !here.film ? { label: t('projects.browse.startHere'), disabled: atHome, start: true } : { label: t('projects.browse.open'), disabled: !typed.trim() || atHome, start: false };
-  const status = !here || atHome ? null : here.film ? t('projects.browse.hasFilm') : mode === 'locate' ? t('projects.browse.locateNoFilm') : t('projects.browse.noFilm');
+    ? { label: t('projects.browse.useFolder'), disabled: here ? !here.project : !typed.trim(), start: false }
+    : here && !here.project ? { label: t('projects.browse.startHere'), disabled: atHome, start: true } : { label: t('projects.browse.open'), disabled: !typed.trim() || atHome, start: false };
+  const status = !here || atHome ? null : here.project ? t('projects.browse.isProject') : mode === 'locate' ? t('projects.browse.locateNotProject') : t('projects.browse.notProject');
   const place = (id: string) => t(`projects.browse.place.${id}`);
   const lastName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   const side = (active: boolean) => `flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${
@@ -229,13 +229,13 @@ export function FolderBrowserDialog({
               listing.folders.map((folder) => (
                 <div key={folder.path} className="group flex items-center gap-2 rounded-lg pr-1.5 transition hover:bg-[var(--bg-hover)]">
                   <button type="button" onClick={() => void go(folder.path)} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1.5 text-left">
-                    {folder.film ? <Clapperboard size={15} className="shrink-0 text-[var(--accent)]" /> : <Folder size={15} className="shrink-0 text-[var(--text-faint)]" />}
+                    {folder.project ? <Clapperboard size={15} className="shrink-0 text-[var(--accent)]" /> : <Folder size={15} className="shrink-0 text-[var(--text-faint)]" />}
                     <span className="truncate text-[13px] text-[var(--text)]">{folder.name}</span>
-                    {folder.film ? (
-                      <span className="shrink-0 rounded-full border border-[var(--border)] px-1.5 text-[10.5px] font-medium text-[var(--text-muted)]">{t('projects.browse.film')}</span>
+                    {folder.project ? (
+                      <span className="shrink-0 rounded-full border border-[var(--border)] px-1.5 text-[10.5px] font-medium text-[var(--text-muted)]">{t('projects.browse.project')}</span>
                     ) : null}
                   </button>
-                  {folder.film ? (
+                  {folder.project ? (
                     <CardButton weight="secondary" disabled={busy} onClick={() => void pick(folder.path, false)} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
                       {mode === 'locate' ? t('projects.browse.useFolder') : t('projects.browse.open')}
                     </CardButton>

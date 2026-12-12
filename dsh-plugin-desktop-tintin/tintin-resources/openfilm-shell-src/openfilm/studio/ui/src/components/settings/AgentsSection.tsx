@@ -63,7 +63,8 @@ function useHostAgents(): HostAgent[] | null {
 
 /** The person's own agents (the app's AGENTS), in the roster's order. TinTin 自有名册行 tintin-agent
  *  一并计入(2026-12-04 用户裁决: 默认=TinTin智能体)——不进来会被整行丢弃, 设置页只剩 DeepSeek Harness。 */
-const OWN: readonly HostAgentId[] = ['tintin-agent', 'codex', 'claude', 'copilot', 'cursor', 'opencode', 'codebuddy', 'qwen', 'kimi', 'minimax', 'deepseek', 'antigravity'];
+const OWN: readonly HostAgentId[] = ['tintin-agent', 'codex', 'claude', 'copilot', 'cursor', 'opencode', 'codebuddy', 'qwen', 'kimi', 'minimax', 'deepseek', 'antigravity',
+  'qoder', 'grok', 'kiro', 'mimo', 'devin', 'muse', 'hermes'];
 const MORE_ORDER: Partial<Record<HostAgentId, number>> = { 'tintin-agent': 0, antigravity: 1, deepseek: 2 };
 /** whose maker's mark is its company's; TinTin智能体 the app's own icon (2026-12-11 用户裁决: 原「跟 openfilm 同标」
  *  (2026-12-04)退役——那个 F 形标是 OpenFilm 品牌; 应用图标自带底色, 直接填满行的 mark 底座) */
@@ -335,7 +336,7 @@ export function AgentsSection() {
             {connectedStatus || !description && helpButton ? <span className="inline-flex items-center gap-1">
               {connectedStatus}{!description ? helpButton : null}
             </span> : null}
-            {agent.path && agent.update && ['available', 'unknown', 'queued', 'updating', 'error'].includes(agent.update.status) ? <button type="button" onClick={() => setHelp(agent.id)}
+            {agent.path && agent.update && ['available', 'unknown', 'unconfirmed', 'queued', 'updating', 'error'].includes(agent.update.status) ? <button type="button" onClick={() => setHelp(agent.id)}
               className="rounded-full border border-[var(--border)] px-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]">
               {t(`settings.agents.updates.${agent.update.status}`)}
             </button> : null}
@@ -397,15 +398,17 @@ export function AgentsSection() {
                 <p className="text-[14px] leading-relaxed text-[var(--text)]">
                   {switchHow === 'here'
                     ? t(agent.id === 'openfilm' ? 'settings.agents.openfilmSwitch' : 'settings.agents.switchConfirm').replaceAll('{name}', agent.name)
-                    : t('settings.agents.switchElsewhere').replaceAll('{name}', agent.name).replace('{where}', where)}
+                    : switchHow === 'terminal'
+                      ? t('settings.agents.switchTerminal').replaceAll('{name}', agent.name).replace('{command}', agent.switchIn ?? '/logout')
+                      : t('settings.agents.switchElsewhere').replaceAll('{name}', agent.name).replace('{where}', where)}
                 </p>
                 <div className="flex justify-end gap-1.5">
                   <SettingsButton variant="quiet" onClick={() => setSwitching(null)}>{t('settings.agents.cancel')}</SettingsButton>
                   <SettingsButton variant="primary" onClick={() => {
                     setSwitching(null);
-                    act(agent.id, () => (switchHow === 'here' ? host.switchAccount!(agent.id) : host.connect(agent.id)));
+                    act(agent.id, () => (switchHow === 'elsewhere' ? host.connect(agent.id) : host.switchAccount!(agent.id)));
                   }}>
-                    {switchHow === 'here' ? t('settings.agents.switchRun') : t('settings.agents.switchDone')}
+                    {switchHow === 'here' ? t('settings.agents.switchRun') : switchHow === 'terminal' ? t('settings.agents.switchOpen') : t('settings.agents.switchDone')}
                   </SettingsButton>
                 </div>
               </SettingsInset>

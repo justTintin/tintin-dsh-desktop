@@ -17,8 +17,13 @@ import * as logic from './dreamina-logic.js'
 
 /** 官方安装器(jimeng.jianying.com/cli)的下载源与落位——首跑自愈装配用(2026-11-24
  *  用户报障「安装包装到新设备没有即梦 CLI」:包按可下载件不入包先例不带 CLI,
- *  新设备没有任何装配链路=即梦功能全灭。此处按官方脚本同源自动装配)。 */
-const DREAMINA_CDN_BASE = 'https://lf3-static.bytednsdoc.com/obj/eden-cn/psj_hupthlyk/ljhwZthlaukjlkulzlp'
+ *  新设备没有任何装配链路=即梦功能全灭。此处按官方脚本同源自动装配)。
+ *  2026-12-12 用户报障「登录即梦按钮点不了」:官方脚本已把二进制与 SKILL.md 挪进
+ *  `dreamina_cli_beta/` 子目录(旧路径当日实测 404,version.json 仍在原处),装配必失败。
+ *  依据=当日读取官方脚本文本:DOWNLOAD_BASE=<根>/dreamina_cli_beta、SKILL_MD5=
+ *  2e56840d05784a92e70bded79239df85(实测下载一致)、VERSION_URL=<根>/version.json。 */
+const DREAMINA_CDN_ROOT = 'https://lf3-static.bytednsdoc.com/obj/eden-cn/psj_hupthlyk/ljhwZthlaukjlkulzlp'
+const DREAMINA_CDN_BASE = `${DREAMINA_CDN_ROOT}/dreamina_cli_beta`
 
 /** 首跑自愈装配:二进制缺失时从官方 CDN 拉 CLI+SKILL.md+version.json,落位与官方
  *  安装脚本完全一致(<home>/bin/dreamina.exe + ~/.dreamina_cli/{dreamina/SKILL.md,version.json});
@@ -52,7 +57,7 @@ export async function ensureDreaminaCli({ homeDir = homedir(), platform = proces
     log('即梦 CLI 未安装,正在从官方源装配…')
     await grab(`${DREAMINA_CDN_BASE}/${file}`, binPath, 1024 * 1024, 180_000)
     await grab(`${DREAMINA_CDN_BASE}/SKILL.md`, join(homeDir, '.dreamina_cli', 'dreamina', 'SKILL.md'), 200, 30_000)
-    await grab(`${DREAMINA_CDN_BASE}/version.json`, join(homeDir, '.dreamina_cli', 'version.json'), 10, 30_000)
+    await grab(`${DREAMINA_CDN_ROOT}/version.json`, join(homeDir, '.dreamina_cli', 'version.json'), 10, 30_000)
   } catch (error) {
     return { ok: false, error: `即梦 CLI 装配失败:${error instanceof Error ? error.message : String(error)}`, downloaded }
   }

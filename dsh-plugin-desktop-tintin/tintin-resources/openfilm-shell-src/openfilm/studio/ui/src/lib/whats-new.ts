@@ -18,477 +18,257 @@ export interface ReleaseNote { kind: NoteKind; text: string }
 export interface ReleaseNotes { version: string; date: string; notes: Record<Language, ReleaseNote[]> }
 
 export const RELEASE: ReleaseNotes = {
-  "version": "0.4.0",
-  "date": "2026-11-18",
+  "version": "0.5.5",
+  "date": "2026-12-08",
   "notes": {
     "en": [
       {
-        "kind": "new",
-        "text": "Plugins: Edit, Canvas and the new Screening editor are plugins you turn on or off, and anyone can make one."
-      },
-      {
-        "kind": "new",
-        "text": "The Community (early testing): find, add and publish plugins, skills, library packs and examples. A project's own skills reach your agent only after you allow them."
-      },
-      {
-        "kind": "new",
-        "text": "Clips and the elements of a page move by keyframes, with masks, text animated letter by letter or word by word, and 3D placement."
-      },
-      {
-        "kind": "new",
-        "text": "Animate effects: blur, glow, brightness, contrast, saturation, grayscale, hue and invert, around an anchor point you choose."
-      },
-      {
-        "kind": "new",
-        "text": "Grade footage with .cube, OpenColorIO and ASC color files at its own bit depth, and try the Color editor (beta)."
-      },
-      {
-        "kind": "new",
-        "text": "Connectors let your agent reach Dropbox, Frame.io, Notion, Vimeo, Adobe and Canva."
-      },
-      {
-        "kind": "new",
-        "text": "Links to a clip, a moment, a stretch or a canvas node open in Studio wherever they come from."
-      },
-      {
-        "kind": "new",
-        "text": "Export to a bitrate or a file size. Sound is brought to -14 LUFS by default and kept from clipping."
-      },
-      {
-        "kind": "new",
-        "text": "My voices: make a voice from your own recording. Voice-over can be a dialogue in two voices."
-      },
-      {
-        "kind": "new",
-        "text": "Remove a video's background and retouch faces on your computer, in preview and in export."
-      },
-      {
-        "kind": "new",
-        "text": "Preview the timeline by moving the mouse (S), and zoom it with + and -."
-      },
-      {
-        "kind": "new",
-        "text": "Projects work like a file browser: folders, grid and detail views, drag and drop, and batch moves."
-      },
-      {
-        "kind": "new",
-        "text": "New models: Seedance 2.5 Flash and Seedream 5.5, Doubao's full voice list and speech recognition 2.0, and Google pictures from reference images."
+        "kind": "fixed",
+        "text": "OpenFilm installs and updates on Windows again: 0.5.4's installer stopped at \"15422/15425\" on every computer and kept the version you had."
       },
       {
         "kind": "improved",
-        "text": "Exports of footage are several times faster, and exports on the graphics chip are smaller and sharper."
+        "text": "Each conversation is its own: it keeps its own timeline, canvas and Cut, with its playhead, selection and undo steps, and a new conversation opens on the new tab."
       },
       {
         "kind": "improved",
-        "text": "Media from this computer no longer takes room twice, and moved or renamed media is found again."
+        "text": "Going to another conversation shows it at once, as you left it, without the editor flashing."
       },
       {
         "kind": "improved",
-        "text": "A picture, clip or voice a service made shows its prompt, model and service."
+        "text": "Pick the timeline a conversation's agent works on with Edit this one on the timeline's tab; a timeline you make or copy while it works stays yours."
       },
       {
         "kind": "improved",
-        "text": "Agents get a short system prompt and the skills of the plugins you have on. Model lists and agent updates are checked in the background."
+        "text": "The timeline tabs show this conversation's agent alone, and a tab's menu reads Edit this one, Reference in chat, New, Rename, Duplicate, Delete."
       },
       {
         "kind": "improved",
-        "text": "Service keys are sealed with your system's keychain, and Studio uses your proxy."
+        "text": "Every store's search in the Community shows its matches right under the field as you type."
       },
       {
         "kind": "improved",
-        "text": "A paid generation is not lost or paid twice when the app restarts."
+        "text": "A new project opens without a flash, and with no startup editor set a new conversation opens on the new tab."
       },
       {
         "kind": "fixed",
-        "text": "Drafts for other editing apps keep subtitle styles, separate audio rows and a talking head's own sound."
+        "text": "Plugins and skills from the Community install on slow connections, and a failed install says why in your language."
       },
       {
         "kind": "fixed",
-        "text": "Local models install and run in the desktop app, on Windows too."
+        "text": "Deleting a project no longer leaves its covers and timelines on the projects list as \"Folder not found\"."
       },
       {
         "kind": "fixed",
-        "text": "Recordings of hours open, play and show their waveform. Caption tracks survive the agent's writes, and a corrected caption word keeps its timing."
+        "text": "Retry processing in a video's Effects works the first time after a model failed to load."
       },
       {
         "kind": "fixed",
-        "text": "Many smaller fixes. The changelog on GitHub lists every change."
+        "text": "With the app zoomed in or out, a short conversation no longer shows a scrollbar after you send a message."
+      },
+      {
+        "kind": "fixed",
+        "text": "On Windows, Storage counts small files at their full size, and an update that could not install before ten in the morning is reported."
       }
     ],
     "zh-CN": [
       {
-        "kind": "new",
-        "text": "插件：剪辑、画布和新的放映都是插件，可以单独打开或关闭；任何人都能做插件。"
-      },
-      {
-        "kind": "new",
-        "text": "社区（测试版）：查找、添加和发布插件、技能、素材包和示例。项目自带的技能要你允许后，智能体才会读到。"
-      },
-      {
-        "kind": "new",
-        "text": "片段和页面里的元素可以用关键帧动起来，支持蒙版、按字或按词的文字动画，以及 3D 摆放。"
-      },
-      {
-        "kind": "new",
-        "text": "效果可以做动画：模糊、发光、亮度、对比度、饱和度、灰度、色相和反相，并可选择变换中心点。"
-      },
-      {
-        "kind": "new",
-        "text": "用 .cube、OpenColorIO 和 ASC 色彩文件按素材原有位深调色，也可以试用调色编辑器（测试版）。"
-      },
-      {
-        "kind": "new",
-        "text": "连接器让智能体能用上 Dropbox、Frame.io、Notion、Vimeo、Adobe 和 Canva。"
-      },
-      {
-        "kind": "new",
-        "text": "指向某个片段、某一时刻、某一段或画布节点的链接，无论从哪里点开都会在 Studio 里打开。"
-      },
-      {
-        "kind": "new",
-        "text": "导出可以指定码率或文件大小；声音默认调到 -14 LUFS，并防止爆音。"
-      },
-      {
-        "kind": "new",
-        "text": "我的声音：用你自己的录音做一个声音。配音也可以是两个声音的对话。"
-      },
-      {
-        "kind": "new",
-        "text": "在本机去除视频背景、修饰人脸，预览和导出都生效。"
-      },
-      {
-        "kind": "new",
-        "text": "移动鼠标即可预览时间线（S 键开关），用 + 和 - 缩放时间线。"
-      },
-      {
-        "kind": "new",
-        "text": "项目管理像文件浏览器：文件夹、大图和详细列表、拖放和批量移动。"
-      },
-      {
-        "kind": "new",
-        "text": "新模型：Seedance 2.5 Flash 和 Seedream 5.5，豆包完整音色列表和语音识别 2.0，Google 按参考图生成图片。"
+        "kind": "fixed",
+        "text": "Windows 上又能正常安装和更新了：0.5.4 的安装程序在所有电脑上都停在「15422/15425」，并保留原来的版本。"
       },
       {
         "kind": "improved",
-        "text": "以素材为主的片子导出快好几倍；用显卡导出的文件更小、画面更清晰。"
+        "text": "每个对话都是独立的：各自有自己的时间线、画布和剪辑，播放头、选中和撤销步骤也各归各的；新建对话会打开新标签页。"
       },
       {
         "kind": "improved",
-        "text": "从本机导入的素材不再占两份空间，移动或改名的素材也能自动找回。"
+        "text": "切到另一个对话会立刻显示你离开时的样子，编辑器不再闪一下。"
       },
       {
         "kind": "improved",
-        "text": "服务生成的图片、视频或配音会显示它的提示词、模型和服务商。"
+        "text": "在时间线标签上点「改这条」，选定这个对话的 agent 要改的时间线；agent 工作时你新建或复制的时间线仍然归你。"
       },
       {
         "kind": "improved",
-        "text": "智能体拿到的是一份简短的系统提示，加上已打开插件自带的技能；模型列表和智能体更新在后台检查。"
+        "text": "时间线标签只显示当前对话的 agent，标签菜单依次是：改这条、在对话中引用、新建、重命名、复制、删除。"
       },
       {
         "kind": "improved",
-        "text": "服务的密钥用系统钥匙串加密保存，Studio 也会走你设置的代理。"
+        "text": "社区里每个分区的搜索都和首页一样：边输入，结果边出现在搜索框下面。"
       },
       {
         "kind": "improved",
-        "text": "付费生成在应用重启后不会丢失，也不会重复扣费。"
+        "text": "新建项目不再闪屏；没有设置启动编辑器时，新建对话会打开新标签页。"
       },
       {
         "kind": "fixed",
-        "text": "导出给其他剪辑软件的草稿保留字幕样式、独立的音频轨，以及口播视频自带的声音。"
+        "text": "网速慢时也能安装社区的插件和技能，安装失败时会用你的语言说明原因。"
       },
       {
         "kind": "fixed",
-        "text": "桌面端可以安装和运行本地模型，Windows 上也可以。"
+        "text": "删除项目后，它的封面和时间线不会再以「找不到文件夹」留在项目列表里。"
       },
       {
         "kind": "fixed",
-        "text": "几个小时的录音也能打开、播放并显示波形；智能体写入后字幕轨不会丢失；改正字幕里的词会保留它的时间。"
+        "text": "模型加载失败后，视频「效果」里的「重试处理」第一次点就有效。"
       },
       {
         "kind": "fixed",
-        "text": "还有许多小修复，GitHub 上的更新日志列出了全部改动。"
+        "text": "应用放大或缩小时，短对话发出消息后不再出现滚动条。"
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows 上「存储空间」按实际大小统计小文件；早上十点前没装上的更新也会如实报告。"
       }
     ],
     "ja": [
       {
-        "kind": "new",
-        "text": "プラグイン：編集、キャンバス、新しい試写はプラグインになり、個別にオン・オフできます。誰でもプラグインを作れます。"
-      },
-      {
-        "kind": "new",
-        "text": "コミュニティ（テスト版）：プラグイン、スキル、素材パック、サンプルを探して追加・公開できます。プロジェクト付属のスキルは、許可するまでエージェントに読まれません。"
-      },
-      {
-        "kind": "new",
-        "text": "クリップやページ内の要素をキーフレームで動かせます。マスク、文字・単語単位のテキストアニメーション、3D 配置にも対応。"
-      },
-      {
-        "kind": "new",
-        "text": "エフェクトをアニメーションできます：ぼかし、グロー、明るさ、コントラスト、彩度、グレースケール、色相、反転。基準点も選べます。"
-      },
-      {
-        "kind": "new",
-        "text": ".cube、OpenColorIO、ASC のカラーファイルで素材本来のビット深度のままグレーディングでき、カラーエディター（ベータ）も試せます。"
-      },
-      {
-        "kind": "new",
-        "text": "コネクタで、エージェントが Dropbox、Frame.io、Notion、Vimeo、Adobe、Canva を使えます。"
-      },
-      {
-        "kind": "new",
-        "text": "クリップ、時刻、区間、キャンバスのノードへのリンクは、どこから開いても Studio で開きます。"
-      },
-      {
-        "kind": "new",
-        "text": "ビットレートやファイルサイズを指定して書き出せます。音声は既定で -14 LUFS に整え、音割れを防ぎます。"
-      },
-      {
-        "kind": "new",
-        "text": "マイボイス：自分の録音から声を作れます。ナレーションを 2 人の声の対話にもできます。"
-      },
-      {
-        "kind": "new",
-        "text": "動画の背景除去と顔のレタッチをこのコンピューターで行い、プレビューと書き出しの両方に反映します。"
-      },
-      {
-        "kind": "new",
-        "text": "マウスを動かしてタイムラインをプレビュー（S キー）、+ と - でズームできます。"
-      },
-      {
-        "kind": "new",
-        "text": "プロジェクト管理がファイルブラウザーのようになりました：フォルダー、アイコン・詳細表示、ドラッグ＆ドロップ、一括移動。"
-      },
-      {
-        "kind": "new",
-        "text": "新しいモデル：Seedance 2.5 Flash と Seedream 5.5、Doubao の全ボイスと音声認識 2.0、参照画像からの Google 画像生成。"
+        "kind": "fixed",
+        "text": "Windows でのインストールとアップデートが再びできるようになりました。0.5.4 のインストーラーはどのパソコンでも「15422/15425」で止まり、元のバージョンのままでした。"
       },
       {
         "kind": "improved",
-        "text": "素材中心の書き出しが数倍速くなり、グラフィックチップでの書き出しは小さく、画質も向上しました。"
+        "text": "会話ごとに独立しました。タイムライン、キャンバス、カット（再生位置、選択、取り消しの履歴）を会話ごとに持ち、新しい会話は新しいタブで開きます。"
       },
       {
         "kind": "improved",
-        "text": "このコンピューターから取り込んだ素材が容量を二重に使わなくなり、移動・名前変更した素材も自動で見つけ直します。"
+        "text": "別の会話に移ると、離れたときのままの画面がすぐに表示され、エディターがちらつきません。"
       },
       {
         "kind": "improved",
-        "text": "サービスが作った画像、クリップ、音声は、プロンプト、モデル、サービスを表示します。"
+        "text": "タイムラインのタブで「これを編集」を選ぶと、その会話の agent が作業するタイムラインが決まります。agent の作業中にあなたが作成・複製したタイムラインはあなたのものです。"
       },
       {
         "kind": "improved",
-        "text": "エージェントには短いシステムプロンプトと、オンのプラグインのスキルが渡ります。モデル一覧とエージェントの更新はバックグラウンドで確認します。"
+        "text": "タイムラインのタブには今の会話の agent だけが表示されます。タブのメニューは「これを編集」「チャットで参照」「新規作成」「名前を変更」「複製」「削除」の順です。"
       },
       {
         "kind": "improved",
-        "text": "サービスのキーはシステムのキーチェーンで保護され、Studio はプロキシ設定に従います。"
+        "text": "コミュニティのどのストアの検索も、入力するそばから検索欄のすぐ下に結果が表示されます。"
       },
       {
         "kind": "improved",
-        "text": "有料の生成は、アプリを再起動しても失われず、二重に課金されません。"
+        "text": "新しいプロジェクトがちらつかずに開きます。起動エディターが未設定なら、新しい会話は新しいタブで開きます。"
       },
       {
         "kind": "fixed",
-        "text": "他の編集アプリ向けの下書きで、字幕スタイル、別々の音声トラック、トーキングヘッドの音声が保たれます。"
+        "text": "回線が遅くてもコミュニティのプラグインとスキルをインストールできます。失敗したときは、その理由をあなたの言語で表示します。"
       },
       {
         "kind": "fixed",
-        "text": "デスクトップアプリでローカルモデルをインストール・実行できます。Windows でも動きます。"
+        "text": "プロジェクトを削除しても、そのカバーとタイムラインが「フォルダーが見つかりません」としてプロジェクト一覧に残らなくなりました。"
       },
       {
         "kind": "fixed",
-        "text": "数時間の録音も開いて再生でき、波形も表示されます。エージェントが書き込んでも字幕トラックは消えず、修正した字幕の単語はタイミングを保ちます。"
+        "text": "モデルの読み込みに失敗した後、動画の「エフェクト」の「処理を再試行」が一度で効くようになりました。"
       },
       {
         "kind": "fixed",
-        "text": "その他多数の修正。GitHub の変更履歴にすべての変更があります。"
+        "text": "アプリを拡大・縮小しているとき、短い会話でメッセージを送ってもスクロールバーが出なくなりました。"
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows の「ストレージ」が小さなファイルを実際のサイズで数えます。午前 10 時前にインストールできなかったアップデートも報告されます。"
       }
     ],
     "ko": [
       {
-        "kind": "new",
-        "text": "플러그인: 편집, 캔버스, 새로운 시사는 각각 켜고 끌 수 있는 플러그인입니다. 누구나 플러그인을 만들 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "커뮤니티(테스트 버전): 플러그인, 스킬, 소재 팩, 예제를 찾아 추가하고 게시할 수 있습니다. 프로젝트에 딸린 스킬은 허용해야만 에이전트가 읽습니다."
-      },
-      {
-        "kind": "new",
-        "text": "클립과 페이지 요소를 키프레임으로 움직일 수 있습니다. 마스크, 글자·단어 단위 텍스트 애니메이션, 3D 배치도 지원합니다."
-      },
-      {
-        "kind": "new",
-        "text": "효과를 애니메이션할 수 있습니다: 흐림, 글로우, 밝기, 대비, 채도, 흑백, 색조, 반전. 기준점도 고를 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": ".cube, OpenColorIO, ASC 색상 파일로 소재 본래의 비트 심도 그대로 색 보정하고, 컬러 편집기(베타)도 써 볼 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "커넥터로 에이전트가 Dropbox, Frame.io, Notion, Vimeo, Adobe, Canva를 쓸 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "클립, 시점, 구간, 캔버스 노드로 가는 링크는 어디서 열어도 Studio에서 열립니다."
-      },
-      {
-        "kind": "new",
-        "text": "비트레이트나 파일 크기를 정해 내보낼 수 있습니다. 소리는 기본으로 -14 LUFS에 맞추고 클리핑을 막습니다."
-      },
-      {
-        "kind": "new",
-        "text": "내 목소리: 내 녹음으로 목소리를 만들 수 있습니다. 내레이션을 두 목소리의 대화로도 만들 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "영상 배경 제거와 얼굴 보정을 이 컴퓨터에서 처리하고, 미리보기와 내보내기에 모두 적용합니다."
-      },
-      {
-        "kind": "new",
-        "text": "마우스를 움직여 타임라인을 미리 보고(S 키), + 와 - 로 확대·축소할 수 있습니다."
-      },
-      {
-        "kind": "new",
-        "text": "프로젝트 관리가 파일 탐색기처럼 바뀌었습니다: 폴더, 아이콘·자세히 보기, 끌어 놓기, 일괄 이동."
-      },
-      {
-        "kind": "new",
-        "text": "새 모델: Seedance 2.5 Flash와 Seedream 5.5, Doubao 전체 음성 목록과 음성 인식 2.0, 참조 이미지로 만드는 Google 그림."
+        "kind": "fixed",
+        "text": "Windows에서 다시 설치하고 업데이트할 수 있습니다. 0.5.4 설치 프로그램은 모든 컴퓨터에서 \"15422/15425\"에서 멈추고 기존 버전을 그대로 두었습니다."
       },
       {
         "kind": "improved",
-        "text": "소재 위주의 내보내기가 몇 배 빨라졌고, 그래픽 칩으로 내보낸 파일은 더 작고 선명합니다."
+        "text": "대화마다 독립적입니다. 대화마다 자신의 타임라인, 캔버스, 컷(재생 위치, 선택, 실행 취소 단계)을 가지며, 새 대화는 새 탭에서 열립니다."
       },
       {
         "kind": "improved",
-        "text": "이 컴퓨터에서 가져온 소재가 공간을 두 번 차지하지 않고, 옮기거나 이름을 바꾼 소재도 다시 찾아냅니다."
+        "text": "다른 대화로 가면 떠날 때 모습 그대로 바로 보이고, 편집기가 깜박이지 않습니다."
       },
       {
         "kind": "improved",
-        "text": "서비스가 만든 그림, 클립, 음성은 프롬프트, 모델, 서비스를 보여 줍니다."
+        "text": "타임라인 탭에서 \"이 타임라인 수정\"을 눌러 그 대화의 agent가 작업할 타임라인을 정합니다. agent가 작업하는 동안 직접 만들거나 복제한 타임라인은 내 것으로 남습니다."
       },
       {
         "kind": "improved",
-        "text": "에이전트는 짧은 시스템 프롬프트와 켜 둔 플러그인의 스킬을 받습니다. 모델 목록과 에이전트 업데이트는 백그라운드에서 확인합니다."
+        "text": "타임라인 탭에는 지금 대화의 agent만 표시되며, 탭 메뉴는 \"이 타임라인 수정\", \"채팅에서 참조\", \"새로 만들기\", \"이름 바꾸기\", \"복제\", \"삭제\" 순입니다."
       },
       {
         "kind": "improved",
-        "text": "서비스 키는 시스템 키체인으로 보호되고, Studio는 프록시 설정을 따릅니다."
+        "text": "커뮤니티의 모든 스토어 검색에서 입력하는 대로 검색창 바로 아래에 결과가 나타납니다."
       },
       {
         "kind": "improved",
-        "text": "유료 생성은 앱을 다시 시작해도 사라지거나 두 번 결제되지 않습니다."
+        "text": "새 프로젝트가 깜박임 없이 열리고, 시작 편집기를 정하지 않았으면 새 대화가 새 탭에서 열립니다."
       },
       {
         "kind": "fixed",
-        "text": "다른 편집 앱용 초안에서 자막 스타일, 분리된 오디오 트랙, 토킹 헤드의 소리가 유지됩니다."
+        "text": "느린 연결에서도 커뮤니티의 플러그인과 스킬을 설치할 수 있고, 설치에 실패하면 그 이유를 사용자의 언어로 알려 줍니다."
       },
       {
         "kind": "fixed",
-        "text": "데스크톱 앱에서 로컬 모델을 설치하고 실행할 수 있습니다. Windows에서도 됩니다."
+        "text": "프로젝트를 삭제해도 그 표지와 타임라인이 \"폴더를 찾을 수 없음\"으로 프로젝트 목록에 남지 않습니다."
       },
       {
         "kind": "fixed",
-        "text": "몇 시간짜리 녹음도 열고 재생하며 파형을 보여 줍니다. 에이전트가 써도 자막 트랙이 사라지지 않고, 고친 자막 단어는 타이밍을 유지합니다."
+        "text": "모델을 불러오지 못한 뒤, 동영상 \"효과\"의 \"처리 다시 시도\"가 한 번에 작동합니다."
       },
       {
         "kind": "fixed",
-        "text": "그 밖의 많은 수정. GitHub 변경 기록에 모든 변경이 있습니다."
+        "text": "앱을 확대하거나 축소한 상태에서 짧은 대화에 메시지를 보내도 스크롤 막대가 나타나지 않습니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows의 \"저장 공간\"이 작은 파일을 실제 크기로 계산하고, 오전 10시 전에 설치하지 못한 업데이트도 알려 줍니다."
       }
     ],
     "es": [
       {
-        "kind": "new",
-        "text": "Plugins: Edición, Lienzo y la nueva Proyección son plugins que activas o desactivas, y cualquiera puede crear uno."
-      },
-      {
-        "kind": "new",
-        "text": "La Comunidad (en pruebas): busca, añade y publica plugins, habilidades, paquetes de la biblioteca y ejemplos. Las habilidades propias de un proyecto solo llegan a tu agente cuando las permites."
-      },
-      {
-        "kind": "new",
-        "text": "Los clips y los elementos de una página se mueven con fotogramas clave, con máscaras, texto animado por letras o palabras y colocación en 3D."
-      },
-      {
-        "kind": "new",
-        "text": "Anima efectos: desenfoque, brillo difuso, luminosidad, contraste, saturación, escala de grises, tono e inversión, alrededor del punto de anclaje que elijas."
-      },
-      {
-        "kind": "new",
-        "text": "Etalona con archivos de color .cube, OpenColorIO y ASC a la profundidad de bits original, y prueba el editor de Color (beta)."
-      },
-      {
-        "kind": "new",
-        "text": "Los conectores dejan que tu agente use Dropbox, Frame.io, Notion, Vimeo, Adobe y Canva."
-      },
-      {
-        "kind": "new",
-        "text": "Los enlaces a un clip, un momento, un tramo o un nodo del lienzo se abren en Studio vengan de donde vengan."
-      },
-      {
-        "kind": "new",
-        "text": "Exporta a una tasa de bits o un tamaño de archivo. El sonido se lleva a -14 LUFS por defecto y se evita que sature."
-      },
-      {
-        "kind": "new",
-        "text": "Mis voces: crea una voz a partir de tu propia grabación. La locución puede ser un diálogo a dos voces."
-      },
-      {
-        "kind": "new",
-        "text": "Quita el fondo de un vídeo y retoca caras en tu ordenador, en la vista previa y al exportar."
-      },
-      {
-        "kind": "new",
-        "text": "Previsualiza la línea de tiempo moviendo el ratón (S) y haz zoom con + y -."
-      },
-      {
-        "kind": "new",
-        "text": "Los proyectos funcionan como un explorador de archivos: carpetas, vistas de iconos y detalles, arrastrar y soltar, y movimientos por lotes."
-      },
-      {
-        "kind": "new",
-        "text": "Modelos nuevos: Seedance 2.5 Flash y Seedream 5.5, la lista completa de voces de Doubao y su reconocimiento de voz 2.0, e imágenes de Google a partir de imágenes de referencia."
+        "kind": "fixed",
+        "text": "OpenFilm vuelve a instalarse y actualizarse en Windows: el instalador de la 0.5.4 se detenía en \"15422/15425\" en todos los equipos y dejaba la versión que tenías."
       },
       {
         "kind": "improved",
-        "text": "Las exportaciones de metraje son varias veces más rápidas, y las del chip gráfico ocupan menos y se ven mejor."
+        "text": "Cada conversación es independiente: tiene su propia línea de tiempo, su lienzo y su Cut, con su cabezal, su selección y sus pasos para deshacer, y una conversación nueva se abre en la pestaña nueva."
       },
       {
         "kind": "improved",
-        "text": "El material de este ordenador ya no ocupa el doble, y el material movido o renombrado se vuelve a encontrar."
+        "text": "Al ir a otra conversación, se muestra al instante tal como la dejaste, sin que el editor parpadee."
       },
       {
         "kind": "improved",
-        "text": "Una imagen, un clip o una voz que hizo un servicio muestran su prompt, su modelo y su servicio."
+        "text": "Elige la línea de tiempo en la que trabaja el agente de una conversación con Editar esta en su pestaña; una línea de tiempo que creas o duplicas mientras trabaja sigue siendo tuya."
       },
       {
         "kind": "improved",
-        "text": "Los agentes reciben un prompt de sistema breve y las habilidades de los plugins activos. Las listas de modelos y las actualizaciones de agentes se comprueban en segundo plano."
+        "text": "Las pestañas de las líneas de tiempo muestran solo el agente de esta conversación, y su menú dice Editar esta, Mencionar en el chat, Nueva, Renombrar, Duplicar, Eliminar."
       },
       {
         "kind": "improved",
-        "text": "Las claves de los servicios se guardan selladas con el llavero del sistema, y Studio usa tu proxy."
+        "text": "La búsqueda de cada tienda de la Comunidad muestra los resultados justo debajo del campo mientras escribes."
       },
       {
         "kind": "improved",
-        "text": "Una generación de pago no se pierde ni se cobra dos veces si la app se reinicia."
+        "text": "Un proyecto nuevo se abre sin parpadeos y, si no hay un editor de inicio elegido, una conversación nueva se abre en la pestaña nueva."
       },
       {
         "kind": "fixed",
-        "text": "Los borradores para otras apps de edición conservan el estilo de los subtítulos, las pistas de audio separadas y el sonido propio de una persona hablando a cámara."
+        "text": "Los complementos y las habilidades de la Comunidad se instalan con conexiones lentas, y si una instalación falla se explica el motivo en tu idioma."
       },
       {
         "kind": "fixed",
-        "text": "Los modelos locales se instalan y funcionan en la app de escritorio, también en Windows."
+        "text": "Al eliminar un proyecto, sus portadas y líneas de tiempo ya no se quedan en la lista de proyectos como \"Carpeta no encontrada\"."
       },
       {
         "kind": "fixed",
-        "text": "Las grabaciones de horas se abren, se reproducen y muestran su forma de onda. Las pistas de subtítulos sobreviven a lo que escribe el agente, y una palabra corregida conserva su tiempo."
+        "text": "Reintentar el procesamiento, en los Efectos de un vídeo, funciona a la primera tras un fallo al cargar un modelo."
       },
       {
         "kind": "fixed",
-        "text": "Muchas correcciones menores. El registro de cambios en GitHub recoge cada cambio."
+        "text": "Con la app ampliada o reducida, una conversación corta ya no muestra una barra de desplazamiento al enviar un mensaje."
+      },
+      {
+        "kind": "fixed",
+        "text": "En Windows, Almacenamiento cuenta los archivos pequeños por su tamaño real, y se avisa de una actualización que no se pudo instalar antes de las diez de la mañana."
       }
     ]
   }

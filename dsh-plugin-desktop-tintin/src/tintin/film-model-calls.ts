@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { zstdDecompressSync } from 'node:zlib'
 import { join } from 'node:path'
+import { filmDir } from './film-project-dir.ts'
 
 /** 一轮 model 日志的字节上限: 超出截断, 一条 cut 行说明丢了几个(官方同值)。 */
 const MODEL_LOG_MAX = 64 * 1024 * 1024
@@ -216,7 +217,7 @@ export function compactCalls(calls: RawCall[]): Array<Item> {
 
 /** 整写一轮的 model 日志(原子), 超 MODEL_LOG_MAX 截断并落一条 cut 行(官方同款)。 */
 export function writeModelLog(project: string, turnId: string, lines: Array<Item>): void {
-  const dir = join(project, '.film', 'logs')
+  const dir = filmDir(project, 'logs')
   mkdirSync(dir, { recursive: true })
   const kept: string[] = []
   let size = 0
@@ -256,7 +257,7 @@ export function scheduleFilmModelLog(o: {
       if (!calls.length) return
       const lines = compactCalls(calls)
       const digest = createHash('sha256').update(JSON.stringify(lines)).digest('hex')
-      const final = join(o.project, '.film', 'logs', `${fileOf(o.turnId)}.model.jsonl`)
+      const final = filmDir(o.project, 'logs', `${fileOf(o.turnId)}.model.jsonl`)
       if (modelLogDigest.get(final) === digest && existsSync(final)) return
       modelLogDigest.set(final, digest)
       writeModelLog(o.project, o.turnId, lines)

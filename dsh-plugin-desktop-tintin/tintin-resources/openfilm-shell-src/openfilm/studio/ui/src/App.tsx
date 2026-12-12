@@ -1,27 +1,33 @@
 /**
  * Studio is one place: a project (/projects/<id>). The projects are a popover inside it; `/` goes to the project
- * opened last, or (none left, or only ones whose folder is gone) shows the Projects window on its own, with "New
- * project" in it: no folder is made that the person did not ask for. The address is the state, so the agent's
+ * opened last, or to the Projects window when no available project remains. `/projects` shows that window directly.
+ * No project is created until the person asks for one. The address is the state, so the agent's
  * `openfilm open` (which sends the page to a project) and the browser's back button both work.
  *
  * In an app with tabs (lib/host.ts `tabs`) this page is one project's tab: a project picked opens in its own tab (the
  * app's to open), `/` is the projects (the window with no tab open), and `openfilm open` is the app's to settle (every
  * tab hears it).
+ *
+ * The pages of a group of projects (a project's timelines: lib/navigate keepPages) are kept in the window: the one
+ * shown in front, the others behind it (lib/page-front), mounted one at a time once the one in front is laid out, so
+ * going from one to another is instant and each keeps what it had.
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, listen, studioConnection } from './api';
 import { useT } from './i18n';
 import { ProjectPage } from './components/ProjectPage';
 import { BrandLoadingScreen } from './components/BrandLoadingScreen';
 import { ProjectsPopover } from './components/ProjectsLibrary';
-import { Launcher } from './components/Launcher';
+import { DesktopHome } from './shell/desktop-home';
 import { studioHost } from './lib/host';
-import { go, openProject } from './lib/navigate';
+import { go, KEEP_MAX, keepPages, keptPages } from './lib/navigate';
+import { pageFront } from './lib/page-front';
 import { WhatsNew } from './components/WhatsNew';
 import { sourcesApi } from './lib/project-sources';
-import { LIST_WAIT_MS, within } from './lib/projects-page';
-import { afterPaintIdle } from './lib/after-paint-idle';
-import { loadCanvas } from './components/canvas/load';
+import { LIST_WAIT_MS, notifyProjectCoverChanged, within } from './lib/projects-page';
+import { useLibraries } from './lib/plugins';
+import { activatePlugin } from './components/surfaces';
+import { heardFromStudio } from '@/lib/community-live';
 
 const projectIn = (path: string) => /^\/projects\/([\w-]+)/.exec(path)?.[1] ?? null;
 
@@ -33,18 +39,27 @@ export function App() {
 
   /* the examples and skills, read as Studio opens: a gallery opened later shows them at once */
   useEffect(() => { sourcesApi.preload(); }, []);
+  /* the libraries on (what plugins build on: the film's): each one's page module activated as the page opens, so what
+     it fills of the editor (studio/parts: a film's version played in the history, the player's settings…) is there */
+  const libraries = useLibraries();
+  const librariesOn = JSON.stringify(libraries.flatMap((p) => (p.on && p.element ? [[p.id, p.element]] : [])));
+  useEffect(() => {
+    for (const [plugin, url] of JSON.parse(librariesOn) as [string, string][]) {
+      void activatePlugin(plugin, url).catch((e: unknown) => { console.warn(`The ${plugin} library's page module did not load: ${url}`, e); });
+    }
+  }, [librariesOn]);
   const id = projectIn(path);
-  /* The launcher is usable first. Without a project, warm the board's code for the examples' canvas previews; a
-     project's page warms its canvas itself (shell/workbenches), after the edit has loaded. */
-  const home = id == null;
-  useEffect(() => (home ? afterPaintIdle(() => { void loadCanvas().catch(() => {}); }) : undefined), [home]);
+  const projectsPage = path === '/projects';
 
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
     window.addEventListener('popstate', onPop);
     /* `openfilm open` while this page is open: show the project it opened (with tabs, the app says which tab does) */
     const stop = listen('events', (event) => {
-      if (event.type !== 'open') return;
+      if (event.type === 'project-cover') { notifyProjectCoverChanged(event.projectId); return; }
+      if (event.type === 'community') { heardFromStudio(event); return; }
+      /* an editor's own window (lib/workbench-windows) stays on its project: the main window opens it */
+      if (event.type !== 'open' || studioHost?.windows?.self) return;
       if (tabs) tabs.openRequest(event.to); else go(event.to);
     }, { watch: true });
     return () => { window.removeEventListener('popstate', onPop); stop(); };
@@ -54,7 +69,7 @@ export function App() {
      tabs, the projects (no tab is open) */
   const [none, setNone] = useState(false);
   useEffect(() => {
-    if (id || tabs) return;
+    if (id || tabs || projectsPage) return;
     let alive = true;
     /* the list not read (refused, or no answer in time): the Projects window, which says so and tries again */
     void within(api.projects(), LIST_WAIT_MS).then((projects) => {
@@ -64,11 +79,38 @@ export function App() {
       else setNone(true);
     }, () => { if (alive) setNone(true); });
     return () => { alive = false; setNone(false); };
-  }, [id]);
+  }, [id, projectsPage, tabs]);
 
-  const page = id ? <ProjectPage key={id} projectId={id} />
-    : tabs ? <Launcher onOpen={openProject} />
-    : !none ? <BrandLoadingScreen labelKey="projects.opening" />
+  /* the pages in the window: the one shown, and of its group (keepPages) the ones shown last, then the rest, up to
+     KEEP_MAX; mounted in the order they came, never moved (a page's frames would load again), the others one at a time
+     once those mounted are laid out */
+  const kept = useSyncExternalStore(keptPages.subscribe, keptPages.get);
+  const recent = useRef<string[]>([]);
+  const [mounted, setMounted] = useState<string[]>([]);
+  const group = id && kept.includes(id) ? kept : id ? [id] : [];
+  if (id && recent.current.at(-1) !== id) recent.current = [...recent.current.filter((x) => x !== id), id].slice(-16);
+  const wanted = id ? [...new Set([id, ...[...recent.current].reverse().filter((x) => group.includes(x)), ...group])].slice(0, KEEP_MAX) : [];
+  const shownPages = [...mounted.filter((x) => wanted.includes(x)), ...(id && !mounted.includes(id) ? [id] : [])];
+  useLayoutEffect(() => { pageFront.set(id); }, [id]);
+  /* a project not of the group kept: the group goes */
+  useEffect(() => { if (id && kept.length && !kept.includes(id)) keepPages([]); }, [id, kept]);
+  const shownKey = shownPages.join('\n');
+  useEffect(() => { setMounted((was) => (was.join('\n') === shownKey ? was : shownKey ? shownKey.split('\n') : [])); }, [shownKey]);
+  const pending = wanted.filter((x) => !shownPages.includes(x)).join('\n');
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timer = setInterval(() => {
+      const laid = shownPages.every((x) => document.querySelector(`[data-project-shown="${CSS.escape(x)}"]`));
+      if (!laid) return;
+      const next = pending.split('\n')[0]!;
+      setMounted((was) => (was.includes(next) ? was : [...was, next]));
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [pending, shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const page = id ? <>{shownPages.map((pid) => <ProjectPage key={pid} projectId={pid} front={pid === id} />)}</>
+    : tabs ? <DesktopHome />
+    : !projectsPage && !none ? <BrandLoadingScreen labelKey="projects.opening" />
       : (
         <div className="workspace-shell bg-[var(--bg-app)]">
           <ProjectsPopover open currentProjectId="" onOpen={(next) => go(`/projects/${next}`)} onCurrentRemoved={() => {}} />
@@ -109,18 +151,17 @@ function LockedNotice() {
 }
 
 /**
- * Studio stopped (an update, a crash, the computer slept): a bar across the top while it is away, so nothing seems to
- * hang for no reason. Reconnecting is tried all along; once it has been away a while the page is covered (an export or
- * an edit made now would go nowhere) and the bar says how to start it again: this page reconnects by itself.
+ * The event connection is still down. The page keeps reconnecting and the desktop can copy local diagnostics.
  */
 function ConnectionNotice() {
   const t = useT();
   const state = useSyncExternalStore(studioConnection.subscribe, studioConnection.get);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => { if (state === 'up') setCopied(false); }, [state]);
+  const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  useEffect(() => { if (state === 'up') setCopyState('idle'); }, [state]);
   if (state === 'up') return null;
   if (state === 'locked') return <LockedNotice />;
   const gone = state === 'gone';
+  const copyReport = studioHost?.agents?.copyReport;
   const COMMAND = 'openfilm open';
   return (
     <>
@@ -128,15 +169,28 @@ function ConnectionNotice() {
       <div role="alert" className={`fixed inset-x-0 top-0 z-[10050] flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px] font-medium text-white shadow-lg ${gone ? 'bg-[#b42318]' : 'bg-[#b54708]'}`}>
         <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full bg-white ${gone ? '' : 'animate-pulse'}`} />
         <span>{t(gone ? (studioHost ? 'connection.goneApp' : 'connection.gone') : 'connection.lost')}</span>
-        {gone && !studioHost ? (
+        {copyReport ? (
           <button
             type="button"
-            onClick={() => { void navigator.clipboard?.writeText(COMMAND).then(() => setCopied(true), () => {}); }}
+            disabled={copyState === 'copying'}
+            onClick={() => {
+              setCopyState('copying');
+              void copyReport({ offline: true }).then(({ ok }) => setCopyState(ok ? 'copied' : 'failed'), () => setCopyState('failed'));
+            }}
+            className="rounded-md bg-white/15 px-2 py-0.5 text-[12.5px] ring-1 ring-inset ring-white/30 hover:bg-white/25"
+          >
+            {t(copyState === 'copied' ? 'settings.report.copied' : copyState === 'copying' ? 'settings.report.making' : 'settings.report.copy')}
+          </button>
+        ) : gone && !studioHost ? (
+          <button
+            type="button"
+            onClick={() => { void navigator.clipboard?.writeText(COMMAND).then(() => setCopyState('copied'), () => {}); }}
             className="rounded-md bg-white/15 px-2 py-0.5 font-mono text-[12.5px] ring-1 ring-inset ring-white/30 hover:bg-white/25"
           >
-            {copied ? t('connection.copied') : COMMAND}
+            {copyState === 'copied' ? t('connection.copied') : COMMAND}
           </button>
         ) : null}
+        {copyState === 'failed' ? <span>{t('settings.report.failed')}</span> : null}
       </div>
     </>
   );

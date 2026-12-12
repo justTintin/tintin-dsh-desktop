@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   mergeConfigDocs,
   mergeTintinConfigStore,
+  readStudioTintinProviderUrl,
   readTintinConfigStore,
   stripEmptyObjectLeaves,
   tintinConfigPath,
@@ -35,6 +36,36 @@ describe('tintin-config-store', () => {
     mergeTintinConfigStore(home, { server: { url: 'http://a:1' }, local: { cacheDir: 'D:\\cache' } })
     const merged = mergeTintinConfigStore(home, { server: { provisioned: true } })
     expect(merged).toEqual({ server: { url: 'http://a:1', provisioned: true }, local: { cacheDir: 'D:\\cache' } })
+  })
+
+  // 2026-12-12 用户裁决:服务端地址唯一配置点=视频剪辑「自定义服务」(providers.json
+  // custom[id=tintin].url)。读取器与 Studio 写盘同源,形态不对一律空串。
+  it('readStudioTintinProviderUrl 读取剪辑「自定义服务」写的 tintin 条目,去尾斜杠', () => {
+    home = mkdtempSync(join(tmpdir(), 'tintin-store-'))
+    mkdirSync(join(home, 'openfilm-studio'), { recursive: true })
+    const write = (doc: unknown): void => writeFileSync(join(home, 'openfilm-studio', 'providers.json'), JSON.stringify(doc), 'utf8')
+    write({ custom: [{ id: 'tintin', name: 'TinTin 服务端', url: 'https://tintin.sophis.cn:8443/' }] })
+    expect(readStudioTintinProviderUrl(home)).toBe('https://tintin.sophis.cn:8443')
+    // 多条目时按 id 取 tintin,其它自定义服务不串线
+    write({ custom: [{ id: 'openai', url: 'https://api.example.com' }, { id: 'tintin', url: ' https://tintin.sophis.cn:8443 ' }] })
+    expect(readStudioTintinProviderUrl(home)).toBe('https://tintin.sophis.cn:8443')
+  })
+
+  it('readStudioTintinProviderUrl:无文件/无 tintin 条目/空 url/坏 JSON/无 home 一律空串,永不抛', () => {
+    home = mkdtempSync(join(tmpdir(), 'tintin-store-'))
+    expect(readStudioTintinProviderUrl(home)).toBe('') // 无 providers.json
+    mkdirSync(join(home, 'openfilm-studio'), { recursive: true })
+    const write = (text: string): void => writeFileSync(join(home, 'openfilm-studio', 'providers.json'), text, 'utf8')
+    write(JSON.stringify({ custom: [{ id: 'openai', url: 'https://api.example.com' }] }))
+    expect(readStudioTintinProviderUrl(home)).toBe('') // 只有别的自定义服务
+    write(JSON.stringify({ custom: [{ id: 'tintin', url: '   ' }] }))
+    expect(readStudioTintinProviderUrl(home)).toBe('') // 空/空白 url 不采信
+    write('{bad json')
+    expect(readStudioTintinProviderUrl(home)).toBe('') // 坏 JSON
+    write(JSON.stringify({ custom: 'not-an-array' }))
+    expect(readStudioTintinProviderUrl(home)).toBe('') // 形态不对
+    expect(readStudioTintinProviderUrl(undefined)).toBe('')
+    expect(readStudioTintinProviderUrl('')).toBe('')
   })
 
   it('treats a malformed store as absent and self-heals on next write', () => {

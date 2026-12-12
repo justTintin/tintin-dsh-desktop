@@ -1,5 +1,3 @@
-import React from 'react';
-
 /*
  * TinTin (2026-10-30): the mark is the application's own icon now. Same component, same name,
  * same props — only the graphic changed, from the playhead-F to the TinTin app icon. Inlined as

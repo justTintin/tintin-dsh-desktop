@@ -120,8 +120,11 @@ export function DreaminaLine() {
   const loggedIn = view.status.loggedIn === true;
   const available = view.status.available !== false;
   const installed = view.skill.installed === true;
+  // 自动装配失败的原因由宿主随 status 带回(2026-12-12):没有它,这张卡只剩一句「将自动装配」
+  // 和两个灰按钮,用户无从下手(当时官方源路径已变,装配必失败)。
+  const provisionError = !available ? String(view.status.provisionError ?? '') : '';
   const summary = !available
-    ? '未安装即梦 CLI(将自动从官方源装配)'
+    ? provisionError ? '即梦 CLI 自动装配失败' : '未安装即梦 CLI(将自动从官方源装配)'
     : loggedIn
       ? `已登录 · ${view.capabilities.length} 项生成能力` : '未登录';
 
@@ -132,7 +135,11 @@ export function DreaminaLine() {
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12.5px] font-medium leading-[17px] text-[var(--text)]">即梦 CLI</div>
           <div className="truncate text-[11px] leading-[15px] text-[var(--text-faint)]" title={summary}>{summary}</div>
-          {error ? <div className="mt-1 text-[11px] leading-[15px] text-[var(--warn)]">{error}</div> : null}
+          {error || provisionError ? (
+            <div className="mt-1 text-[11px] leading-[15px] text-[var(--warn)]">
+              {error || `${provisionError}(点「登录即梦」重试)`}
+            </div>
+          ) : null}
           {materials ? (
             <div className="mt-2 rounded-[8px] bg-[var(--bg-field)] px-3 py-2 text-[11.5px] leading-[17px]">
               <div>在浏览器完成授权后自动继续</div>
@@ -151,7 +158,8 @@ export function DreaminaLine() {
               退出登录
             </button>
           ) : (
-            <button type="button" disabled={busy || !available} onClick={() => { void run('login-start'); }}
+            // CLI 缺失时也留作重试入口:宿主的 login-start 先重新装配,失败会把原因回传到上面那行。
+            <button type="button" disabled={busy} onClick={() => { void run('login-start'); }}
               className="inline-flex h-7 min-w-[64px] items-center justify-center rounded-full bg-[var(--bg-pressed)] px-3.5 text-[13px] font-semibold text-[var(--accent)] disabled:opacity-50">
               {busy ? '…' : '登录即梦'}
             </button>

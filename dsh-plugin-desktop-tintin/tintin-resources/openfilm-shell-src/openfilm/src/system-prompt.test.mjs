@@ -3,26 +3,36 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { systemPrompt } from './system-prompt.mjs';
+import { join } from 'node:path';
+import { PLUGINS } from './plugins.mjs';
+import { readManifest } from './plugin-manifest.mjs';
+import { pluginsDir } from './plugins-dir.mjs';
 
-test('the system prompt is a few lines: where the agent is, that skills say how, and in the app how to be with the person', () => {
+test('the system prompt is a few lines: where the agent is, that skills say how, and in the app how to be with the person and spend their requests', () => {
   for (const where of ['terminal', 'app']) {
     const prompt = systemPrompt(where);
-    assert.ok(prompt.split(/\s+/).length < (where === 'app' ? 250 : 140), `${where}: ${prompt.split(/\s+/).length} words`);
+    /* in the app it also says how to work (act once you know enough, calls in one step, a change looked at once), as an
+       agent harness's own prompt does: the app's own agent has no other */
+    assert.ok(prompt.split(/\s+/).length < (where === 'app' ? 500 : 140), `${where}: ${prompt.split(/\s+/).length} words`);
     /* an agent in a terminal is someone's own: how it talks with them is not OpenFilm's to say */
     assert.equal(prompt.split('Reply in the language').length - 1, where === 'app' ? 1 : 0);
-    assert.match(prompt, /`openfilm skill <name>` prints one\./);
+    assert.match(prompt, /`openfilm skill <name>…` prints them, several at once\. A skill's folder/);
+    assert.ok(!prompt.includes('openfilm skills'), 'no search: every skill on is listed');
     assert.ok(!prompt.includes('<!--'), 'the marks of the file are not part of it');
   }
 });
 
-test('it holds nothing of any one kind of work: no film, no page, no command but the ones that reach the skills and Studio', () => {
+test('it holds nothing of any one kind of work: no plugin\'s file, command or name, no command but the ones that reach the skills and Studio', () => {
+  /* what the plugins here declare (their manifests): the files they open, their actions' command words, their ids */
+  const said = PLUGINS.flatMap((p) => [`\`${p.id}\``, `openfilm ${p.id}`, ...(p.opens ?? []).filter((f) => !/[*?]/.test(f)),
+    ...Object.entries(readManifest(join(pluginsDir(), p.id))?.manifest?.openfilm?.actions ?? {}).flatMap(([name]) => [`openfilm ${p.id} ${name}`])]);
   for (const where of ['terminal', 'app']) {
     const prompt = systemPrompt(where);
-    for (const word of ['film.html', 'window.film', 'openfilm look', 'openfilm render', 'openfilm get', 'openfilm canvas', '`edit`', '`media`']) {
+    for (const word of said) {
       assert.ok(!prompt.includes(word), `${where}: ${word}`);
     }
     assert.deepEqual([...new Set(prompt.match(/`openfilm[^`]*`/g))].sort(), [
-      ...(where === 'terminal' ? ['`openfilm <command> --help`', '`openfilm open <folder>`'] : []), '`openfilm skill <name>`',
+      ...(where === 'terminal' ? ['`openfilm <command> --help`', '`openfilm open <folder>`'] : []), '`openfilm skill <name>…`',
     ].sort());
   }
 });
@@ -45,16 +55,21 @@ test('in the app it says how the person points at Studio and how to point back; 
   for (const where of ['terminal', 'app']) assert.ok(!/#t=|xywh|#s\d/.test(systemPrompt(where)), `${where}: the film's links are the film skill's`);
 });
 
-test("`openfilm --help` in the app leaves out what is never run there: opening Studio and updating it", () => {
+test("`openfilm --help` in the app leaves out what is never run there: opening Studio, updating it, and rendering (the person exports from Studio)", () => {
   const cli = fileURLToPath(new URL('../bin/openfilm.mjs', import.meta.url));
-  const help = (agent) => spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8', env: { ...process.env, OPENFILM_AGENT: agent, OPENFILM_NO_UPDATE_CHECK: '1' } }).stdout;
+  const help = (agent) => spawnSync(process.execPath, [cli, '--help'], {
+    encoding: 'utf8', env: { ...process.env, OPENFILM_AGENT: agent, OPENFILM_RUN: 'openfilm', OPENFILM_NO_UPDATE_CHECK: '1' },
+  }).stdout;
   const app = help('app:c1'), terminal = help('');
   for (const command of ['openfilm open', 'openfilm update']) {
     assert.ok(terminal.includes(command), `terminal: ${command}`);
     assert.ok(!app.includes(command), `app: ${command}`);
   }
   for (const text of [app, terminal]) {
-    assert.match(text, /openfilm get .*music, sound effects, stickers/);
-    assert.ok(!/openfilm canvas|transition/.test(text), 'a plugin\'s command is its skill\'s to say; no transitions');
+    /* each plugin's actions under its name, from the manifests */
+    assert.match(text, text === app ? /^ {2}openfilm film <action> … +look$/m : /^ {2}openfilm film <action> … +look, render$/m);
+    assert.match(text, /^ {2}openfilm media <action> … +get$/m);
+    assert.match(text, /^ {2}openfilm <plugin> <action> --help /m);
+    assert.ok(!/openfilm (look|render|get)\b|transition/.test(text), 'no old words (they are gone), no transitions');
   }
 });

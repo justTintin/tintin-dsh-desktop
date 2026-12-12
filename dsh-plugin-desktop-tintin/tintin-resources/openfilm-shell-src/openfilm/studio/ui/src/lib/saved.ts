@@ -52,6 +52,7 @@ const fragmentOf = (f: { bundle?: { file?: string } }) => {
 
 export const savedSources: MediaSources = {
   file: (f) => (f.bundle && !f.bundle.file ? `/api/saved/poster?path=${enc(f.path)}&v=${Math.round(f.mtimeMs)}` : `/api/saved/file?path=${enc(own(f))}&v=${Math.round(f.mtimeMs)}${fragmentOf(f)}`),
+  videoCopy: (f) => `/api/saved/playback?path=${enc(own(f))}&v=${Math.round(f.mtimeMs)}${fragmentOf(f)}`,
   poster: (f) => (f.bundle && (!f.bundle.file || f.kind !== 'video') ? `/api/saved/poster?path=${enc(f.path)}&v=${Math.round(f.mtimeMs)}` : f.kind === 'video' ? media('poster', own(f), Math.round(f.mtimeMs)) : undefined),
   wave: (f) => media('wave', own(f), Math.round(f.mtimeMs)),
   pagePoster: (f) => (f.bundle ? `/api/saved/poster?path=${enc(f.path)}&v=${Math.round(f.mtimeMs)}` : undefined),
@@ -60,6 +61,10 @@ export const savedSources: MediaSources = {
 };
 
 export interface SavedMediaListing extends MediaListing {
+  /** what the person said of each file listed (its identity, tags, stars, a note: lib/library-meta), by its path */
+  meta: Readonly<Record<string, { id: string; tags?: string[]; rating?: number; note?: string }>>;
+  /** listed as duplicates: each file's group (the same bytes) */
+  dupes: Readonly<Record<string, string>>;
   ready: boolean;
   loading: boolean;
   error: boolean;
@@ -75,7 +80,7 @@ export function useSavedListing(on: boolean, probe = true, options: { at?: strin
   const view = options.view ?? '';
   const query = options.query ?? '';
   const key = JSON.stringify([at, view, query]);
-  type ScopedFiles = FilesListing & { made?: string[]; scanned?: string[]; at?: string; missing?: boolean };
+  type ScopedFiles = FilesListing & { made?: string[]; scanned?: string[]; at?: string; missing?: boolean; catalog?: { items?: Record<string, { id: string; tags?: string[]; rating?: number; note?: string }> }; dupes?: Record<string, string> };
   const [loaded, setLoaded] = React.useState<{ key: string; revision: number; body: ScopedFiles } | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [facts, setFacts] = React.useState<ReadonlyMap<string, MediaFacts>>(new Map());
@@ -151,8 +156,10 @@ export function useSavedListing(on: boolean, probe = true, options: { at?: strin
     for (let path = at; path; path = path.split('/').slice(0, -1).join('/')) dirs.add(path);
     /* folders as the pane names them: from the top shown */
     const within = (paths: Iterable<string>) => (base ? [...paths].flatMap(path => (path.startsWith(`${base}/`) ? [path.slice(base.length + 1)] : [])) : [...paths]);
-    return { ...listing, dirs: within(dirs), made: within(dirs), scannedDirs: [...within(scanned.current), ...(base && scanned.current.has(base) ? [''] : [])], loading: !same || loaded?.revision !== seen,
-      ready: Boolean(same && loaded?.revision === seen && !failed), error: failed };
+    return { ...listing, meta: body.catalog?.items ?? {}, dupes: body.dupes ?? {}, dirs: within(dirs), made: within(dirs), scannedDirs: [...within(scanned.current), ...(base && scanned.current.has(base) ? [''] : [])], loading: !same || loaded?.revision !== seen,
+      /* read again (the window focused, a file changed): what it had stays shown until the new reading is in, so the
+         files never blink out and back */
+      ready: Boolean(same && !failed), error: failed };
   }, [raw, loaded, key, facts, failed, seen, at, base]);
 }
 
@@ -218,6 +225,7 @@ export function importIntoSaved(files: File[], into: string, onProgress: ImportP
 /** Media of this computer picked in the system's dialog (a folder by the app's own, where there is one): its paths. */
 export async function pickFromComputer(title: string, folder: boolean): Promise<string[] | 'no-dialog'> {
   if (folder && studioHost?.folders?.pick) { const path = await studioHost.folders.pick({ title }); return path ? [path] : []; }
+  if (!folder && studioHost?.folders?.pickFiles) return studioHost.folders.pickFiles({ title });
   const res = await send('POST', folder ? '/api/pick-folder' : '/api/pick-files', { title });
   if (res.status === 501) return 'no-dialog';
   const answer = await res.json().catch(() => ({})) as { path?: unknown; paths?: unknown };

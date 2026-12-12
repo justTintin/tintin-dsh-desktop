@@ -2,10 +2,11 @@
  * Settings → Services, under which service makes each kind of media: the person's custom services. Any service at an
  * address (one they run on this computer, their own voice, an API not listed), with its key and their words on what it
  * does and how it is called (or where its docs are). OpenFilm does not call one itself: their agent reads those words
- * in `openfilm get` and calls it with `openfilm get call` (studio/server/custom-services.mjs).
+ * in `openfilm media get` and calls it with `openfilm media get call` (studio/server/custom-services.mjs).
  */
 import React from 'react';
 import { Plus, Server } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { useT } from '@/i18n';
 import type { OwnService, OwnServiceFields, ProvidersHook } from '@/lib/providers';
 import { SettingsButton, SettingsField, SettingsGroup, SettingsInset, SettingsItem, SettingsStatus, settingsError, settingsLink } from './ui';
@@ -52,6 +53,8 @@ export function CustomServices({ hook, adding = 0 }: { hook: ProvidersHook; addi
   const t = useT();
   const services = hook.state?.custom ?? [];
   const [open, setOpen] = React.useState<string | null>(null);
+  const [removeId, setRemoveId] = React.useState<string | null>(null);
+  const removing = services.find((service) => service.id === removeId);
   const group = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     if (!adding) return;
@@ -77,12 +80,13 @@ export function CustomServices({ hook, adding = 0 }: { hook: ProvidersHook; addi
             )}
             control={open === service.id ? null : (
               <>
-                <SettingsButton variant="quiet" disabled={hook.busy === service.id} onClick={() => void hook.removeService(service.id)}>{t('settings.providers.own.remove')}</SettingsButton>
+                <SettingsButton variant="quiet" disabled={hook.busy === service.id} onClick={() => setRemoveId(service.id)}>{t('settings.providers.own.remove')}</SettingsButton>
                 <SettingsButton onClick={() => setOpen(service.id)}>{t('settings.providers.own.edit')}</SettingsButton>
               </>
             )}
           >
             {open === service.id ? <ServiceForm hook={hook} service={service} onDone={() => setOpen(null)} /> : null}
+            {open !== service.id && hook.problem && hook.problemFor === service.id ? <p className={settingsError} role="alert">{hook.problem}</p> : null}
           </SettingsItem>
         ))}
         {open === '' ? (
@@ -93,6 +97,18 @@ export function CustomServices({ hook, adding = 0 }: { hook: ProvidersHook; addi
           </div>
         )}
       </SettingsGroup>
+      {removing ? (
+        <ConfirmDialog open danger initialFocus="cancel"
+          title={t('settings.providers.own.removeTitle').replace('{name}', () => removing.name)}
+          description={t('settings.providers.own.removeNote')}
+          confirmLabel={t('settings.providers.own.remove')}
+          onCancel={() => setRemoveId(null)}
+          onConfirm={() => {
+            setRemoveId(null);
+            if (hook.busy !== removing.id) void hook.removeService(removing.id);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 // film shell build (第三行形态, 2026-10-23 用户裁决). The npm package strips `studio/ui/src`
 // while its exports map still names it — sources come from the pinned git commit instead:
 //
-//   TINTIN_OPENFILM_GIT_COMMIT (default 758b1a38…, v0.4.0 "Version packages: 0.4.0")
+//   TINTIN_OPENFILM_GIT_COMMIT (default bdc315ad…, v0.5.5 "Version packages: 0.5.5")
 //   TINTIN_OPENFILM_GIT_DIR    a local clone to copy from; its HEAD must match the pin
 //
 // Materialized under tintin-resources/openfilm-shell-src/:
@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const COMMIT = process.env.TINTIN_OPENFILM_GIT_COMMIT ?? '715c3a6e46b11a0b3ee038e8f7b3e3b4e19c5c36'
+const COMMIT = process.env.TINTIN_OPENFILM_GIT_COMMIT ?? 'bdc315ad735027393164dd473439387202317dab'
 const LOCAL_CLONE = process.env.TINTIN_OPENFILM_GIT_DIR ?? 'D:\\Project\\openfilm'
 const here = dirname(fileURLToPath(import.meta.url))
 /* vendor 到 tintin-resources(第三方源树的指定去处, 1000 行门禁豁免该段; 见 verify-tintin-gate.mjs) */
@@ -33,6 +33,15 @@ const TREES = [
 const FILES = [
   { from: 'apps/desktop/src/agent-definitions.mjs', to: '../src/agent-definitions.mjs' },
   { from: 'apps/desktop/src/openfilm-models.mjs', to: '../src/openfilm-models.mjs' }, // 0.3.1: local-agent-store 越树引用的模型表
+  /* 0.5.5: 官方壳桥 bridge.ts 越树引用的两个纯函数模块(无进一步依赖; .d.mts 供 tsc 查 bridge.ts) */
+  { from: 'apps/desktop/src/titlebar.mjs', to: '../src/titlebar.mjs' },
+  { from: 'apps/desktop/src/titlebar.d.mts', to: '../src/titlebar.d.mts' },
+  { from: 'apps/desktop/src/browser-policy.mjs', to: '../src/browser-policy.mjs' },
+  { from: 'apps/desktop/src/browser-policy.d.mts', to: '../src/browser-policy.d.mts' },
+  /* 0.5.5: 官方聊天越树引用的三个纯模块(无进一步依赖; App.tsx 会话导航/分叉, writing-menu 轻量思考档) */
+  { from: 'apps/desktop/src/session-navigation.mjs', to: '../src/session-navigation.mjs' },
+  { from: 'apps/desktop/src/conversation-fork.mjs', to: '../src/conversation-fork.mjs' },
+  { from: 'apps/desktop/src/effort-levels.mjs', to: '../src/effort-levels.mjs' },
 ]
 
 const fail = (message) => {

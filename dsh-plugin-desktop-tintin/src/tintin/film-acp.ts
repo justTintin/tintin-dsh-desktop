@@ -16,6 +16,7 @@ import * as acp from '@agentclientprotocol/sdk'
 import { readClientDeepseekConfig } from 'dsh-tintin-shared/lib/profile-patch-rows.js'
 import { acpProfileMaterialized } from 'dsh-tintin-shared/lib/dsh-acp-home.js'
 import { fileOf, scheduleFilmModelLog } from './film-model-calls.ts'
+import { filmDir } from './film-project-dir.ts'
 import { filmDreaminaPreferOn, filmDreaminaSkillsDir } from './film-dreamina-channels.ts'
 
 const require_ = createRequire(import.meta.url)
@@ -440,10 +441,11 @@ export class FilmAgentManager {
   }
 
   /** 提交一条消息; 语义更新经 onEvent 流出并缓存(重载恢复), 事件同步落盘
-      .film/logs/<turnId>.jsonl(Developer 的每轮日志面数据源), Promise 在整轮结束时落定. */
-  async prompt(project: string, text: string, meta?: { turnId?: string }, images?: Array<{ data: string; mimeType: string }>): Promise<{ stopReason: string }> {
+      <Studio 文件夹>/logs/<turnId>.jsonl(Developer 的每轮日志面数据源), Promise 在整轮结束时落定.
+      meta.sessionId(0.5.5): 这一轮所在的会话, 记进 prompt 行供删除会话时按会话归属日志。 */
+  async prompt(project: string, text: string, meta?: { turnId?: string; sessionId?: string }, images?: Array<{ data: string; mimeType: string }>): Promise<{ stopReason: string }> {
     const turnId = meta?.turnId ?? randomUUID()
-    const logsDir = join(project, '.film', 'logs')
+    const logsDir = filmDir(project, 'logs')
     mkdirSync(logsDir, { recursive: true })
     /* 轮次 id 含冒号(local:xxx), Windows 文件名禁冒号 —— 官方 fileOf 同款净化
        (未净化时写成 NTFS ADS 流, unsaved 扫描永远空; 2026-11-07 实证)。 */
@@ -454,7 +456,8 @@ export class FilmAgentManager {
     const entry = this.turns.get(project)!
     const agent = await handle.agent
     const startedAt = Date.now()
-    appendFileSync(logFile, `${JSON.stringify({ t: startedAt, kind: 'prompt', meta: { turnId }, agent: handle.agentId, text })}\n`, 'utf8')
+    const sessionId = typeof meta?.sessionId === 'string' ? meta.sessionId : ''
+    appendFileSync(logFile, `${JSON.stringify({ t: startedAt, kind: 'prompt', meta: { turnId, ...(sessionId ? { sessionId } : {}) }, agent: handle.agentId, text })}\n`, 'utf8')
     /* 回合护栏计数清零(每回合一个作用域;轮询类工具不计,见 advanceToolCallGuard) */
     this.turnGuard.set(project, { count: 0, warned: false })
     try {
@@ -515,8 +518,10 @@ export class FilmAgentManager {
     }
   }
 
-  /** 插话: ACP 报告支持 steering 才原样发(服务端自行并入当前轮), 否则明确不支持. */
-  async steer(project: string, text: string, images?: Array<{ data: string; mimeType: string }>): Promise<{ ok: boolean; outcome: string }> {
+  /** 插话: ACP 报告支持 steering 才原样发(服务端自行并入当前轮), 否则明确不支持。
+      turnId(0.5.5)=这条插话自己的轮次 —— 官方用它把此后工具改动的文件归属到该轮(Studio 写入日志);
+      TinTin 未接工具级归属, 参数原样收下不使用。 */
+  async steer(project: string, text: string, images?: Array<{ data: string; mimeType: string }>, _turnId?: string): Promise<{ ok: boolean; outcome: string }> {
     const handle = this.handles.get(project)
     if (!handle?.conn || !handle.steering) return { ok: false, outcome: 'not-supported' }
     const blocks: Array<Record<string, unknown>> = [{ type: 'text', text }, ...((images ?? []).map((i) => ({ type: 'image', data: i.data, mimeType: i.mimeType })))]
@@ -524,10 +529,13 @@ export class FilmAgentManager {
     return { ok: true, outcome: 'queued' }
   }
 
-  /** 取消进行中的一轮(session/cancel 通知; 进程与会话保留). */
-  async cancel(project: string): Promise<{ ok: boolean }> {
+  /** 取消进行中的一轮(session/cancel 通知; 进程与会话保留)。
+      turnId(0.5.5)=页面点名要取消的轮次: 在跑的不是它(已是另一轮)=不动, 照答 ok(官方同款守卫)。 */
+  async cancel(project: string, turnId?: string): Promise<{ ok: boolean }> {
     const handle = this.handles.get(project)
     if (!handle?.conn || !handle.sessionId) return { ok: false }
+    const runningId = String((this.turns.get(project)?.meta as { turnId?: unknown } | null)?.turnId ?? '')
+    if (typeof turnId === 'string' && turnId && runningId && runningId !== turnId) return { ok: true }
     await handle.conn.agent.notify(acp.methods.agent.session.cancel, { sessionId: handle.sessionId })
     return { ok: true }
   }

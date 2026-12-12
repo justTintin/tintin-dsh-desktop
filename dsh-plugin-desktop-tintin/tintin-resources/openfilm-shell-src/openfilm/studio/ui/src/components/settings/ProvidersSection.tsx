@@ -1,5 +1,5 @@
 /**
- * The services at the top of Settings → Services (ServicesBar): what `openfilm get` gets voices, music, sound
+ * The services at the top of Settings → Services (ServicesBar): what `openfilm media get` gets voices, music, sound
  * effects, transcripts, images, video and web searches from, each a chip, the connected ones first, then the
  * recommended ones (lib/providers RECOMMENDED_PROVIDERS), the rest and adding one behind "N more".
  *
@@ -14,9 +14,9 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Globe, Image, Mic, Music, Plus, ScanSearch, Scissors } from 'lucide-react';
-import { useT } from '@/i18n';
-import { AZURE_SERVICES, PROVIDER_SITES, SERVICE_VERBS, azureKey, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
+import { AudioWaveform, Captions, ChevronRight, Clapperboard, createLucideIcon, ExternalLink, Globe, Image, Mic, Music, Plus, ScanSearch, Scissors, Speech } from 'lucide-react';
+import { useLanguage, useT } from '@/i18n';
+import { AZURE_SERVICES, SERVICE_VERBS, providerAbout, siteOf, azureKey, dashscopeKey, foldGroups, membersOf, providerOrder, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
 import { customProblem } from './CustomServices';
 import { ProviderMark } from './ProviderMark';
 import { DialogClose, DialogIdentity } from './DialogIdentity';
@@ -35,19 +35,20 @@ const VideoSearch = createLucideIcon('video-search', [
 
 /** Each kind's picture, wherever kinds are listed. */
 export const KIND_ICON: Partial<Record<ProviderVerb, React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>>> = {
-  tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch, 'web-search': Globe,
+  tts: Mic, sts: Speech, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch, 'web-search': Globe,
 };
 
 const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
 
 /**
- * Every service as a chip: OpenFilm's own first, then the connected ones (with a dot), the recommended ones, and the
- * rest behind "N more", each part in the default order (lib/providers providerOrder); last `local` (Local services),
- * just before adding one. A chip opens the service's card (`onOpen` with its id, or 'add').
+ * Every service as chips: OpenFilm's own first, then the connected ones (with a dot), the recommended ones, each part in
+ * the default order (lib/providers providerOrder); then `local` (this computer's models), and "N more" opening the rest.
+ * A chip opens the service's card (`onOpen` with its id).
  */
 export function ServicesBar({ hook, onOpen, local }: { hook: ProvidersHook; onOpen: (id: string) => void; local?: React.ReactNode }) {
   const t = useT();
-  const rows = hook.state?.providers ?? [];
+  /* the services as the person sees them (Volcengine's Ark and Doubao Speech one) */
+  const rows = foldGroups(hook.state?.providers ?? []);
   /* OpenFilm's own first, then the others */
   const own = rows.find((p) => p.id === 'openfilm');
   /* Local services has its own chip (`local`) */
@@ -70,16 +71,13 @@ export function ServicesBar({ hook, onOpen, local }: { hook: ProvidersHook; onOp
         {order.recommended.map(chip)}
         {all ? order.more.map(chip) : null}
         {local}
-        {all ? (
-          <button type="button" onClick={() => onOpen('add')} className={`${chipClass} border-dashed border-[var(--border)] text-[var(--text-muted)]`}>
-            <Plus size={15} aria-hidden />{t('settings.providers.addProvider')}
+        {order.more.length ? (
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} data-services-more=""
+            className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14px] text-[var(--text-faint)] transition hover:text-[var(--text)]">
+            {all ? t('settings.providers.fewer') : t('settings.providers.moreCount').replaceAll('{n}', String(order.more.length))}
+            <ChevronRight size={14} className={`transition-transform ${all ? 'rotate-180' : ''}`} aria-hidden />
           </button>
         ) : null}
-        <button type="button" aria-expanded={all} onClick={() => setAll(!all)}
-          className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14px] text-[var(--text-faint)] transition hover:text-[var(--text)]">
-          {all ? t('settings.providers.fewer') : t('settings.providers.moreCount').replaceAll('{n}', String(order.more.length))}
-          <ChevronRight size={14} className={`transition-transform ${all ? 'rotate-180' : ''}`} aria-hidden />
-        </button>
       </div>
       {/* a key that was refused says why in its card; a custom service's under its form */}
       {hook.problem && !rows.some((p) => p.id === hook.problemFor) && !customProblem(hook) ? <p className={settingsError}>{hook.problem}</p> : null}
@@ -102,9 +100,9 @@ export function Card({ label, onClose, children }: { label: string; onClose: () 
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   return createPortal(
-    <div className="fixed inset-0 z-[10070] grid place-items-center bg-black/45 p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[10070] grid place-items-center bg-[var(--dialog-shade)] p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={label}
-        className="relative flex max-h-[86dvh] w-[640px] max-w-full flex-col overflow-y-auto rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-7 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)]">
+        className="relative flex max-h-[86dvh] w-[640px] max-w-full flex-col overflow-y-auto rounded-[16px] border border-[var(--dialog-line)] bg-[var(--dialog-bg)] p-7 shadow-[var(--dialog-shadow)]">
         <DialogClose label={t('settings.done')} onClose={onClose} />
         {children}
       </div>
@@ -131,42 +129,76 @@ function PricingLink({ provider }: { provider: OwnProvider }) {
  * A service's card: its mark, name and website, with Connect (or how it is connected, and Disconnect); who it is; and
  * every kind it could make, with its models or a dash; at the foot, how it is paid.
  */
-export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvider; hook: ProvidersHook; onClose: () => void }) {
+export function ProviderDialog({ provider: shown, hook, onClose }: { provider: OwnProvider; hook: ProvidersHook; onClose: () => void }) {
   const t = useT();
-  const site = PROVIDER_SITES[provider.id];
+  const language = useLanguage();
+  /* a service that is more than one key (Volcengine's Ark and Doubao Speech): a part for each, the whole's models */
+  const members = membersOf(shown.id, hook.state?.providers ?? []);
+  const parts = members.length > 1 ? members : null;
+  const provider = parts ? foldGroups(members)[0]! : shown;
+  const site = siteOf(provider);
   const kinds = SERVICE_VERBS;
   const paid = provider.signIn ? t('settings.providers.balanceNote').replaceAll('{name}', provider.name)
     : provider.keyless ? t('settings.providers.keyless').replaceAll('{name}', provider.name)
       : t('settings.providers.keyNote');
   return (
     <Card label={provider.name} onClose={onClose}>
-      <Connection provider={provider} hook={hook} header={(status, action) => (
-        /* the status line runs on under the buttons, which are no taller than the name and website */
-        <DialogIdentity name={provider.name} mark={<ProviderMark id={provider.id} size={24} />}
-          website={site ? { href: `https://${site}`, label: site } : undefined} actions={action} status={status} />
-      )} />
-      <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{provider.added ? t('settings.providers.aboutAdded') : t(`settings.providers.about.${provider.id}`)}</p>
+      {parts ? (
+        <>
+          <DialogIdentity name={provider.name} mark={<ProviderMark id={provider.id} size={24} />}
+            website={site ? { href: `https://${site}`, label: site } : undefined} />
+          {/* each key its own part: what it makes, how it is connected, connecting it */}
+          <div className="mt-5 flex flex-col gap-4" data-service-parts="">
+            {parts.map((part) => (
+              <div key={part.id} data-service-part={part.id} className="rounded-[10px] border border-[var(--border)] px-4 py-3">
+                <Connection provider={part} hook={hook} header={(status, action) => (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-1 text-[14.5px] text-[var(--text)]">{t(`settings.providers.parts.${part.id}`)}</span>
+                    {action}
+                    <span className="w-full text-[13px] text-[var(--text-muted)]">{status}</span>
+                  </div>
+                )} />
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <Connection provider={provider} hook={hook} header={(status, action) => (
+          /* the status line runs on under the buttons, which are no taller than the name and website */
+          <DialogIdentity name={provider.name} mark={<ProviderMark id={provider.id} size={24} />}
+            website={site ? { href: `https://${site}`, label: site } : undefined} actions={action} status={status} />
+        )} />
+      )}
+      <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{provider.added ? t('settings.providers.aboutAdded') : (parts ?? [provider]).map((p) => providerAbout(p, language) ?? t(`settings.providers.about.${p.id}`)).join(' ')}</p>
       <h3 className="mb-1 mt-7 text-[13px] font-medium text-[var(--text-faint)]">{t('settings.providers.makes')}</h3>
-      <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
-        {kinds.map((verb) => {
-          const models = provider.verbs.includes(verb) ? provider.models[verb] ?? [] : [];
-          const makes = provider.verbs.includes(verb);
-          const Icon = KIND_ICON[verb] ?? Globe;
-          return (
-            <div key={verb} className="flex items-start gap-3 py-3">
-              <Icon size={16} strokeWidth={1.75} className={`mt-[3px] shrink-0 ${makes ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`} />
-              <span className={`w-[132px] shrink-0 text-[14.5px] ${makes ? 'text-[var(--text)]' : 'text-[var(--text-faint)]'}`}>{t(`settings.providers.verbs.${verb}`)}</span>
-              {models.length ? (
-                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {models.map((m) => <span key={m.id} className="rounded-[6px] bg-[var(--bg-field)] px-2 py-0.5 text-[13.5px] text-[var(--text-muted)]">{m.name}</span>)}
-                </div>
-              ) : <span className="text-[14px] text-[var(--text-faint)]">{makes ? t('settings.providers.included') : '—'}</span>}
-            </div>
-          );
-        })}
-      </div>
+      <ProviderMakes provider={provider} kinds={kinds} />
       <p className="mt-5 inline-flex flex-wrap items-center gap-x-1.5 text-[13px] leading-relaxed text-[var(--text-faint)]">{paid}{provider.pricingUrl ? <PricingLink provider={provider} /> : null}</p>
     </Card>
+  );
+}
+
+/** Every kind a service could make, with its models (or a dash): its card's list. */
+function ProviderMakes({ provider, kinds = SERVICE_VERBS }: { provider: OwnProvider; kinds?: readonly ProviderVerb[] }) {
+  const t = useT();
+  return (
+    <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]" data-provider-makes={provider.id}>
+      {kinds.map((verb) => {
+        const models = provider.verbs.includes(verb) ? provider.models[verb] ?? [] : [];
+        const makes = provider.verbs.includes(verb);
+        const Icon = KIND_ICON[verb] ?? Globe;
+        return (
+          <div key={verb} className="flex items-start gap-3 py-3">
+            <Icon size={16} strokeWidth={1.75} className={`mt-[3px] shrink-0 ${makes ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`} />
+            <span className={`w-[132px] shrink-0 text-[14.5px] ${makes ? 'text-[var(--text)]' : 'text-[var(--text-faint)]'}`}>{t(`settings.providers.verbs.${verb}`)}</span>
+            {models.length ? (
+              <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {models.map((m) => <span key={m.id} className="rounded-[6px] bg-[var(--bg-field)] px-2 py-0.5 text-[13.5px] text-[var(--text-muted)]">{m.name}</span>)}
+              </div>
+            ) : <span className="text-[14px] text-[var(--text-faint)]">{makes ? t('settings.providers.included') : '—'}</span>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -185,17 +217,18 @@ function Connection({ provider, hook, header }: {
   const [draft, setDraft] = React.useState('');
   const [region, setRegion] = React.useState('');
   const azure = provider.id === 'azure';
+  const dashscope = provider.id === 'dashscope';
   const busy = hook.busy === provider.id;
   const signing = hook.state?.signingIn;
   const waiting = signing?.provider === provider.id;
   const signIn = provider.signIn && provider.source !== 'env';
   /* a key can be pasted while there is none: not connected, or a keyless one connected without one */
   const keyWanted = !signIn && !provider.noKey && (!provider.source || (Boolean(provider.keyless) && !provider.last4));
-  const key = azure ? azureKey(region, draft) : draft.trim() ? draft : null;
+  const key = azure ? azureKey(region, draft) : dashscope ? dashscopeKey(region, draft) : draft.trim() ? draft : null;
   const close = () => { setAdding(false); setDraft(''); setRegion(''); };
   const save = async () => { if (key && !busy && await hook.saveKey(provider.id, key)) close(); };
   const problem = (hook.problemFor === provider.id ? hook.problem : null) ?? (signing?.errorFor === provider.id ? signing.error : null) ?? provider.connectionError;
-  const pasteLabel = azure ? t('settings.providers.key') : t('settings.providers.pasteKey').replaceAll('{name}', provider.name);
+  const pasteLabel = azure || dashscope ? t('settings.providers.key') : t('settings.providers.pasteKey').replaceAll('{name}', provider.name);
   const escape = (e: React.KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
 
   /* one line, never broken: the dot, Connected, and as whom (an account's email, or a key's last four); cut short when
@@ -233,6 +266,10 @@ function Connection({ provider, hook, header }: {
           {azure ? (
             <p className="text-[13.5px] leading-relaxed text-[var(--text-faint)]"><span className="font-medium text-[var(--text)]">{AZURE_SERVICES[0]!.name}</span> · {t('settings.providers.azureNote')}</p>
           ) : null}
+          {dashscope ? (
+            <SettingsField autoFocus autoComplete="off" spellCheck={false} value={region} onChange={(e) => setRegion(e.target.value)} onKeyDown={escape}
+              placeholder={t('settings.providers.dashscopeHost')} aria-label={t('settings.providers.dashscopeHost')} className="font-mono placeholder:font-sans" />
+          ) : null}
           <div className="flex items-center gap-2">
             {azure ? (
               <div className="w-[150px] shrink-0">
@@ -240,7 +277,7 @@ function Connection({ provider, hook, header }: {
                   placeholder={t('settings.providers.region')} aria-label={t('settings.providers.region')} className="font-mono placeholder:font-sans" />
               </div>
             ) : null}
-            <SettingsField type="password" autoFocus={!azure} autoComplete="off" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={escape}
+            <SettingsField type="password" autoFocus={!azure && !dashscope} autoComplete="off" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={escape}
               placeholder={pasteLabel} aria-label={pasteLabel} className="flex-1 font-mono placeholder:font-sans" />
             <SettingsButton variant="quiet" onClick={close}>{t('settings.providers.cancel')}</SettingsButton>
             <SettingsButton type="submit" variant="primary" disabled={!key || busy}>{t('settings.providers.save')}</SettingsButton>

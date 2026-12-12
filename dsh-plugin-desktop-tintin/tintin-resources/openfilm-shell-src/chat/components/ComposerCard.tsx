@@ -14,12 +14,16 @@ import { ChevronDown, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { inChat } from '@/lib/chat-layer';
 
-/** The shell of floating layers (menus, dropdowns): the cards' shadow, on the surface color. */
+export const COMPOSER_SURFACE = 'var(--bg-raised)';
+/**
+ * The popup menu's card as inline style (Studio's globals.css --menu-*), for what cannot take a class. A menu takes
+ * the class instead (`.of-menu`): its type and padding come with it.
+ */
 export const POPOVER_CHROME: React.CSSProperties = {
-  background: 'var(--bg-raised)',
-  border: '1px solid var(--border-strong)',
-  borderRadius: 12,
-  boxShadow: '0 16px 40px -8px rgba(0,0,0,0.4), 0 4px 12px rgba(0,0,0,0.18)',
+  background: 'var(--menu-bg)',
+  border: '1px solid var(--menu-border)',
+  borderRadius: 'var(--menu-radius)',
+  boxShadow: 'var(--menu-shadow)',
 };
 
 export function ComposerCard({
@@ -51,7 +55,8 @@ export function ComposerCard({
   return (
     <div
       {...(role ? { role } : {})}
-      className={`relative rounded-[12px] border border-[var(--border)] bg-[var(--bg-raised)] px-3.5 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.35)] ${collapsed ? 'py-2' : 'pb-3 pt-3'} ${className}`}
+      style={{ background: COMPOSER_SURFACE }}
+      className={`relative rounded-[12px] border border-[var(--border)] px-3.5 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.35)] ${collapsed ? 'py-2' : 'pb-3 pt-3'} ${className}`}
     >
       <div className={`absolute right-2 flex items-center gap-0.5 ${collapsed ? 'top-1.5' : 'top-2'}`}>
         {collapse ? (

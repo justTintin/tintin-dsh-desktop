@@ -1532,7 +1532,7 @@ ${event.data.error.reason}` : result
         // ── 引用配图（第二批对齐：桌面端 ref-pictures.ts + studio-refs.ts 契约）────
         // Studio 给的引用帧图（ref.image.src，Studio 源上的地址）取回为 JPEG——裁剪按
         // stage 比例、宽 ≤1280、q0.85——经 openfilm:saveRefImage 落盘
-        // `.film/refs/<turn>-<n>.jpg`，消息后附 <studio_references> 块点名每个文件。
+        // `.openfilm/refs/<turn>-<n>.jpg`（0.5 之前是 `.film/refs/`），消息后附 <studio_references> 块点名每个文件。
         // 失败只让该行没有图，不阻断发送；每条消息最多 8 张。
         const REF_MAX_PICTURES = 8
         const REF_MAX_WIDTH = 1280
@@ -1673,7 +1673,7 @@ ${event.data.error.reason}` : result
           '   tintin_generate_image / tintin_generate_video / montage_split_clips / tintin_capabilities。',
           '   禁止用 pwsh/curl 去调服务端 HTTP 接口。',
           '3. pwsh 只用于本地文件操作与 ffmpeg 精修；一条命令完成一类操作，禁止一步一调。',
-          '4. 检查画面用 openfilm look 加 vision_analyze，禁止用 read_image/Read 把整张图片塞进上下文。',
+          '4. 检查画面用 openfilm film look 加 vision_analyze，禁止用 read_image/Read 把整张图片塞进上下文。',
           '5. 开场先调用 skill 工具加载 openfilm 技能；大文件/长输出只取需要的片段。',
         ].join('\n')
         async function sendMessage() {
@@ -1818,6 +1818,9 @@ ${event.data.error.reason}` : result
           fetch('/api/workspace/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body }).catch(() => { registeredWorkspaces.delete(dir) })
         }
         async function syncProject() {
+          /* 等过 10 秒多半是升级/首装后在后台补浏览器组件(2026-12-12 随 OpenFilm 0.5.5): 把原因说出来, 免得像卡死;
+             调用一结束就撤掉定时器, 别让这句盖掉失败提示。 */
+          const slowNote = setTimeout(() => setNoteBusy('正在准备视频剪辑组件（升级或首装后首次需要下载，约 1 分钟）…'), 10000)
           try {
             setStatus('正在同步 Studio 项目…')
             setNoteBusy('正在启动视频剪辑工作台…')
@@ -1879,7 +1882,7 @@ ${event.data.error.reason}` : result
             setStatus(`同步失败：${message}`)
             noteRetry = true
             setNote(`视频剪辑启动失败：${message}\n点击这里重试`)
-          }
+          } finally { clearTimeout(slowNote) }
         }
         // Studio 当前项目轮询：studio.json recent[0]（Studio 切项目即重写）→ 变更即切会话
         const projectPoll = setInterval(() => {

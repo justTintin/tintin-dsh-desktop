@@ -8,7 +8,7 @@
 //     (desktop:chat:*), 技能清单, 截帧/文件夹/路径。
 // 降级: 若伺服的是无 shell 的旧 editor(探测见 main-hook has-shell), 页面以浏览器
 // 模式运行, 过渡版聊天列保留 —— 功能减但可用。
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 // A sandboxed preload can only require('electron')/builtins — keep these
 // literals in sync with ../openfilm-view-contract.ts (main-process side).
 const OPENFILM_AGENT_LIST = 'dsh-desktop:openfilm-agent-list'
@@ -53,17 +53,19 @@ const localAgents = {
   disconnect: (agent: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'disconnect', agent }),
   signIn: async (agent: string): Promise<{ ok: false; error: string }> =>
     ({ ok: false, error: `${agent} 无需登录: 模型由 TinTin 服务端提供` }),
-  probe: (agent: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'probe', agent }),
+  /* 0.5.5: probe 带 model(按模型探一次选项); steer/cancel 带 turnId(插话归到它自己那一轮名下, 取消别误伤别的轮) */
+  probe: (agent: string, model?: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'probe', agent, model }),
   start: (agent: string, cwd: string, resume?: string | null, meta?: unknown): Promise<unknown> =>
     agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'start', agent, cwd, resume, meta }),
   prompt: (key: string, text: string, meta?: unknown, images?: unknown[]): Promise<unknown> =>
     agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'prompt', key, text, meta, images }),
   running: (): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'running' }),
   ack: (key: string, turnId: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'ack', key, turnId }),
-  steer: (key: string, text: string, images?: unknown[]): Promise<unknown> =>
-    agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'steer', key, text, images }),
+  steer: (key: string, text: string, images?: unknown[], turnId?: string): Promise<unknown> =>
+    agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'steer', key, text, images, turnId }),
+  /* adopt(0.5.5): 此后没人点名时智能体的写入归哪一轮 —— TinTin 未移植工具级归因, 如实回 ok(见 docs) */
   adopt: async (): Promise<{ ok: boolean }> => ({ ok: true }),
-  cancel: (key: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'cancel', key }),
+  cancel: (key: string, turnId?: string): Promise<unknown> => agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'cancel', key, turnId }),
   setOption: (key: string, configId: string, value: unknown): Promise<unknown> =>
     agentInvoke(OPENFILM_AGENT_LOCAL, { op: 'setOption', key, configId, value }),
   answerPermission: (key: string, requestId: string, optionId: string | null): Promise<unknown> =>
@@ -82,6 +84,8 @@ const chat = {
   load: (project: string): Promise<unknown> => nativeInvoke('desktop:chat:load', { project }),
   saveSessions: (project: string, sessions: unknown[], last: string | null): Promise<unknown> =>
     nativeInvoke('desktop:chat:sessions', { project, sessions, last }),
+  /* 0.5.5: 删除一个会话(它的日志/明细/引用图进系统回收站, 清单上去掉) */
+  deleteSession: (project: string, sessionId: string): Promise<unknown> => nativeInvoke('desktop:chat:delete', { project, sessionId }),
   saveTurn: (project: string, turn: unknown, items: unknown[]): Promise<unknown> =>
     nativeInvoke('desktop:chat:turn', { project, turn, items }),
   /* 0.3 起 since=上次读位次(TurnLogAt), 后端按增量回(见 film-chat.log) */
@@ -94,10 +98,36 @@ const chat = {
     nativeInvoke('desktop:chat:attachment', { project, name, bytes }),
   describePaths: (paths: string[]): Promise<unknown> => nativeInvoke('desktop:chat:paths', { paths }),
   unsaved: (project: string, except?: string[]): Promise<unknown> => nativeInvoke('desktop:chat:unsaved', { project, except }),
-  snapshot: (project: string, turnId: string): Promise<unknown> => nativeInvoke('desktop:chat:snapshot', { project, turnId }),
-  changes: (project: string, turnId: string): Promise<unknown> => nativeInvoke('desktop:chat:changes', { project, turnId }),
-  /* 撤销一轮(0.3): 文件回到开工前, 新增的进回收站; 快照不在回 {ok:false, code:'gone'} */
+  /* 0.5.5: 开工快照(recover=页面重载后接着这一轮, 沿用它开工时的快照; session=它所在的会话) */
+  snapshot: (project: string, turnId: string, recover?: boolean, session?: string): Promise<unknown> =>
+    nativeInvoke('desktop:chat:snapshot', { project, turnId, recover, session }),
+  /* 0.5.5: 一轮改了什么 —— 有改动就交 Studio 项目历史留存, 回 undoable; by=归到哪个智能体/会话名下 */
+  changes: (project: string, turnId: string, by?: { agent?: string; session?: string }): Promise<unknown> =>
+    nativeInvoke('desktop:chat:changes', { project, turnId, agent: by?.agent, session: by?.session }),
+  /* 撤销一轮: 0.5.5 起由 Studio 项目历史收回它改的文件(其后的改动留着); 没留着={ok:false, code:'gone'} */
   undo: (project: string, turnId: string): Promise<unknown> => nativeInvoke('desktop:chat:undo', { project, turnId }),
+}
+
+/* 会话管理(0.5.5, 官方 preload 的 conversations 面; 后端 film-conversations.ts)。单视图壳: 当前项目的会话由
+   壳桥在页内应答, 到主进程的都是别的项目(读盘/写盘); open 在 TinTin 无处可切, 如实回 false。 */
+const conversations = {
+  list: (projectId: string): Promise<unknown> => nativeInvoke('desktop:conversations:list', { projectId }),
+  listMany: (projectIds: string[]): Promise<unknown> => nativeInvoke('desktop:conversations:list-many', { projectIds }),
+  open: (projectId: string, sessionId: string | null, message?: string): Promise<unknown> =>
+    nativeInvoke('desktop:conversations:open', { projectId, sessionId, ...(message ? { message } : {}) }),
+  onSelect: (_cb: (request: unknown) => void): (() => void) => () => {},
+  edit: (projectId: string, sessionId: string, edit: unknown): Promise<unknown> =>
+    nativeInvoke('desktop:conversations:edit', { projectId, sessionId, edit }),
+  onEdit: (_cb: (request: unknown) => void): (() => void) => () => {},
+  /* 页面把它当前的会话清单告诉主进程(官方给别的标签页用; TinTin 只有一页, 收下即可) */
+  publish: (projectId: string, list: unknown): void => { void ipcRenderer.send('desktop:conversations:publish', { projectId, list }) },
+  onChanged: (cb: (change: { projectId: string }) => void): (() => void) => {
+    const listener = (_event: unknown, change: unknown): void => {
+      try { cb(change as { projectId: string }) } catch { /* 聊天侧渲染错误不杀通道 */ }
+    }
+    ipcRenderer.on('desktop:conversations:changed', listener)
+    return () => { ipcRenderer.removeListener('desktop:conversations:changed', listener) }
+  },
 }
 
 const skills = {
@@ -141,6 +171,7 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     list: (query: unknown): Promise<unknown> => agentInvoke('openfilm:library:list', query),
     download: (payload: unknown): Promise<unknown> => agentInvoke('openfilm:library:download', payload),
   },
+  conversations,
   /* 产品库选择(2026-10-24 用户要求): 仿视频流程的选择产品移植 — 搜索/详情代理 */
   products: {
     call: (payload: unknown): Promise<unknown> => agentInvoke('openfilm:products', payload),
@@ -172,7 +203,8 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   async hello() {
     return {
       flavor: 'tintin',
-      version: '0.3.0',
+      /* 所伺服的 OpenFilm 运行时版本(随 0.5.5 升级更新; 排查「旧壳」时对得上号) */
+      version: '0.5.5',
       ffmpeg: {},
       update: null,
       chatOpen: true,
@@ -187,8 +219,15 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     try { return webUtils.getPathForFile(file) } catch { return '' }
   },
   revealPath: (path: string): Promise<void> => nativeInvoke('openfilm:native:reveal-path', { path }).then(() => undefined),
-  pickFolder: (options?: { title?: string; defaultPath?: string }): Promise<string | null> =>
+  pickFolder: (options?: { title?: string; button?: string; at?: string; defaultPath?: string }): Promise<string | null> =>
     nativeInvoke('openfilm:native:pick-folder', options ?? {}).then((r) => (typeof r === 'string' ? r : null)),
+  /* 0.5.5: 媒体面板/素材库「导入」—— 一次选多个文件(取消=空数组) */
+  pickFiles: (options?: { title?: string; button?: string }): Promise<string[]> =>
+    nativeInvoke('openfilm:native:pick-files', options ?? {}).then((r) => (Array.isArray(r) ? r.map(String) : [])),
+  /* 页面缩放(0.5.5): 顶栏据此给窗口按钮留位。TinTin 的 Studio 页在嵌入视图里, 窗口按钮由宿主标题条画 ——
+     缩放变了无需通知主进程(zoomed 空操作)。 */
+  zoomFactor: (): number => webFrame.getZoomFactor(),
+  zoomed: (): void => {},
   /* 系统浏览器外开(2026-11-19 即梦登录事故):Studio 视图 window.open 恒 deny,
       页面(含同源 iframe)须经此通道打开外部授权/文档链接;主进程只放行 https/http */
   openExternal: (url: string): Promise<void> =>

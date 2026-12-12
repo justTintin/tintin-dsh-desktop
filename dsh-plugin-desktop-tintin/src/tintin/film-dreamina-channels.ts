@@ -21,9 +21,17 @@ import {
   isImageCommand,
 } from 'dsh-tintin-shared/lib/dreamina-logic.js'
 import { mergeTintinConfigStore, readTintinConfigStore } from 'dsh-tintin-shared/lib/tintin-config-store.js'
+import { diagnosticLog } from '../developer-logging.ts'
+import type { LogFields } from '../diagnostic-record.ts'
 
 export const FILM_DREAMINA_CHANNEL = 'openfilm:native:dreamina'
 const LOGIN_KILL_MS = 16 * 60 * 1000
+
+type ProvisionResult = ReturnType<typeof ensureDreaminaCliOnce>
+
+function log(event: string, fields: LogFields = {}, level: 'info' | 'error' = 'info'): void {
+  diagnosticLog({ source: 'tintin-film-dreamina', event, level, developer: false, fields })
+}
 
 /** 影片侧独立开关:缺省开,与封面的 preferInSkills 不共用(封面后续删除)。 */
 export function filmDreaminaPreferOn(): boolean {
@@ -81,7 +89,12 @@ function capabilities(): Record<string, unknown> {
   }
 }
 
-export function registerFilmDreaminaChannels({ ipcMain, channelHome }: { ipcMain: IpcMain; channelHome: string }): void {
+export function registerFilmDreaminaChannels({ ipcMain, channelHome, ensureCli = ensureDreaminaCliOnce }: {
+  ipcMain: IpcMain
+  channelHome: string
+  /** 装配入口留作注入点(单测用假装配);缺省=官方源首跑自愈装配。 */
+  ensureCli?: (options?: Record<string, unknown>) => ProvisionResult
+}): void {
   const api = createDreaminaApi({ warn: (m) => console.warn('[film-dreamina]', m) })
   let session: { proc: ReturnType<typeof spawn>; stdout: string; stderr: string; done: Record<string, unknown> | null; timer: NodeJS.Timeout | null } | null = null
 
@@ -125,16 +138,26 @@ export function registerFilmDreaminaChannels({ ipcMain, channelHome }: { ipcMain
   ipcMain.handle('openfilm:native:dreamina', async (_event, payload: unknown) => {
     const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
     const action = String(p.action ?? 'status')
+    // 装配失败的原因要带到界面上(2026-12-12 用户报障「登录即梦按钮点不了,也无法处理」):
+    // 此前返回值被丢弃、不记日志,卡片只剩「将自动装配」一句话和两个灰按钮,无从下手。
+    let provisionError = ''
     try {
       const needsCli = ['status', 'login-start', 'logout', 'generate', 'query', 'tasks', 'credit'].includes(action)
       if (needsCli) {
         const bin = resolveDreaminaBin()
         if (bin === 'dreamina' || !existsSync(bin)) {
-          await ensureDreaminaCliOnce({ log: (m: string) => console.info('[film-dreamina]', m) }).catch(() => {})
+          const ensured = await ensureCli({ log: (m: string) => log('provision', { message: m }) }).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
+          if (ensured.ok === false) {
+            provisionError = String(ensured.error ?? '未知原因')
+            log('provision-failed', { message: provisionError }, 'error')
+          }
         }
       }
 
-      if (action === 'status') return { ...(await api['dreamina:status']()), preferInFilm: filmDreaminaPreferOn() }
+      if (action === 'status') {
+        const status = await api['dreamina:status']()
+        return { ...status, preferInFilm: filmDreaminaPreferOn(), ...(provisionError && status.available === false ? { provisionError } : {}) }
+      }
       if (action === 'capabilities') return capabilities()
       if (action === 'get-pref') return { ok: true, preferInFilm: filmDreaminaPreferOn() }
       if (action === 'set-pref') {
@@ -145,6 +168,12 @@ export function registerFilmDreaminaChannels({ ipcMain, channelHome }: { ipcMain
         return { ok: true, preferInFilm: on }
       }
       if (action === 'login-start') {
+        // 界面上「登录即梦」在 CLI 缺失时也留作重试入口:这里先重新装配(见上),仍拿不到就把原因
+        // 说清楚——不再去拉起一个不存在的 dreamina(那只会回一句 spawn ENOENT)。
+        const bin = resolveDreaminaBin()
+        if (bin === 'dreamina' || !existsSync(bin)) {
+          return { ok: false, error: provisionError ? `即梦 CLI 自动装配失败:${provisionError}` : '未找到 dreamina 可执行文件' }
+        }
         const fresh = startSession()
         for (let i = 0; i < 40 && !materialsOf() && !(session && session.done); i += 1) {
           await new Promise((r) => setTimeout(r, 250))

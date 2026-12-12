@@ -24,6 +24,27 @@ export function readTintinConfigStore(dshHome) {
   return null
 }
 
+/**
+ * 2026-12-12 用户裁决「客户端不再承载 TinTin 服务端配置,各插件找自己的插件配置」:
+ * 服务端地址的唯一配置点 = 视频剪辑插件自己的「自定义服务」——Studio 把它写进
+ * <DSH_HOME>/openfilm-studio/providers.json 的 custom[id=tintin].url。这里读同
+ * 一份,供主进程解析链当第一源(素材库/服务端技能等链路与剪辑同地址)。无该文件、
+ * 无 tintin 条目或形态不对一律返回空串(未配置),永不抛。
+ */
+export function readStudioTintinProviderUrl(dshHome) {
+  if (!dshHome) return ''
+  try {
+    const parsed = JSON.parse(readFileSync(join(dshHome, 'openfilm-studio', 'providers.json'), 'utf8'))
+    const custom = Array.isArray(parsed?.custom) ? parsed.custom : []
+    for (const entry of custom) {
+      if (entry && entry.id === 'tintin' && typeof entry.url === 'string' && entry.url.trim()) {
+        return entry.url.trim().replace(/\/+$/, '')
+      }
+    }
+  } catch { /* absent or malformed — treat as unconfigured */ }
+  return ''
+}
+
 /** Deep-merge plain objects (arrays and scalars replace). Exported for callers
  * that need the effective view across layered config documents. */
 export function mergeConfigDocs(target, patch) {

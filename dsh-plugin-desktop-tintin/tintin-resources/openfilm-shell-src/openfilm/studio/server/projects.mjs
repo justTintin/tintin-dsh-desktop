@@ -1,17 +1,20 @@
 // @ts-check
 /**
  * Projects: folders, and the list of them (~/.openfilm/studio.json): every project in the library (src/locations.mjs,
- * one folder each, found again at each listing) and the ones opened from elsewhere. A project is its folder, and
- * everything about it is in the folder, so moving or copying the folder moves or copies the project:
+ * one folder each, found again at each listing) and the ones opened from elsewhere. Projects removed from the list
+ * keep their registration for open editors and can be added back by opening their folder. A project is its folder, and
+ * everything about it is in the folder, so moving or copying the folder moves or copies the project. A folder is one
+ * once Studio gave it an id (src/project-folder.mjs); it need not have a film: film.html is written when the film is
+ * first written (the edit starts it), and a project of boards or notes alone has none:
  *
  *   film.html, its pages and code, assets/   the work
- *   .film/id, .film/subtitles.json           its id (a copy gets its own) and the subtitles' style (captions.mjs)
- *   .film/settings.json                      the editor's settings: its frame rate, its tracks' names (project-settings.mjs)
- *   .film/media.json                         what is known of each media file: its fingerprint, to find it again (media-index.mjs)
- *   .film/history/                           its versions (history.mjs)
- *   .film/chat/                              an app's conversations about it, with its agent's sessions
- *   .film/logs/                              an app's full record of every turn, for debugging
- *   .film/cache/                             what can be made again: frames, posters, waves, look and render output
+ *   .openfilm/id, .openfilm/subtitles.json           its id (a copy gets its own) and the subtitles' style (captions.mjs)
+ *   .openfilm/settings.json                      the editor's settings: its frame rate, its tracks' names (project-settings.mjs)
+ *   .openfilm/media.json                         what is known of each media file: its fingerprint, to find it again (media-index.mjs)
+ *   .openfilm/history/                           its versions (history.mjs)
+ *   .openfilm/chat/                              an app's conversations about it, with its agent's sessions
+ *   .openfilm/logs/                              an app's full record of every turn, for debugging
+ *   .openfilm/cache/                             what can be made again: frames, posters, waves, look and render output
  *
  * Each part is a folder of its own, so the project's export (exports.mjs, kind 'project') takes or leaves it.
  */
@@ -19,24 +22,24 @@ import { moveToTrash } from './trash.mjs';
 import { recycle } from './recycle-bin.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { EMPTY_FILM } from './film.mjs';
-import { FILM_FILE, filmHtml } from '../../src/film-doc.mjs';
+import { PROJECT_DIR, isProjectFolder, outerProject, projectMarks, projectParts, settleEarlierDir } from '../../src/project-folder.mjs';
 import { writeAtomic } from './atomic.mjs';
+import { CLONE_MIN_BYTES, cloneFile, eachLimited } from './clone.mjs';
 import { coverAt } from './cover.mjs';
-import { libraryProjects, libraryRoot, savedRoot } from '../../src/locations.mjs';
+import { libraryProjects, libraryRoot, requireOutsideInstallation, savedRoot } from '../../src/locations.mjs';
 import { projectMissing } from './project-presence.mjs';
-import { compoundOuter } from './parts.mjs';
+import { readProjectFacts } from './project-facts.mjs';
 
-export const TOOL_DIR = '.film';
+export const TOOL_DIR = PROJECT_DIR;
 
-/** What an export of the project may take besides the work, each a folder in `.film/` (see above); never the cache. */
+/** What an export of the project may take besides the work, each a folder in `.openfilm/` (see above); never the cache. */
 export const PROJECT_PARTS = /** @type {const} */ (['history', 'chat', 'logs']);
 
 export class ProjectError extends Error {
-  /** `code`, when the editor says it in its own words ('not-found', 'no-film', 'listed'). @param {string} message @param {number} status @param {string} [code] */
+  /** `code`, when the editor says it in its own words ('not-found', 'not-project', 'listed'). @param {string} message @param {number} status @param {string} [code] */
   constructor(message, status = 400, code) {
     super(message);
     this.status = status;
@@ -65,17 +68,19 @@ export function studioKey() {
 
 /**
  * The key an agent the app runs reaches Studio with (`openfilm` sends it when OPENFILM_AGENT says an agent ran it),
- * made from Studio's own: it opens all Studio's key does but the person's own say (their services and keys, Settings,
- * plugins and skills turned on or let write), which only the person changes, in Studio.
+ * made from Studio's own: it opens all Studio's key does but the person's own say, their security and their money
+ * (server.mjs personsSay: their services' keys and accounts, the code let run here, where their work is kept, a
+ * question about spending), which only the person answers, in Studio.
  * @param {string} key
  */
 export const agentKeyOf = (key) => createHmac('sha256', key).update('openfilm-agent').digest('hex').slice(0, 48);
 
-/** Where new projects go: the folder chosen in Settings, else ~/Movies/OpenFilm/Projects on macOS, ~/Videos/OpenFilm/Projects elsewhere (src/locations.mjs). */
+/** Where new projects go: the folder chosen in Settings, else ~/Movies/OpenFilm/Projects on macOS, OpenFilm/Projects in the Videos folder elsewhere (src/locations.mjs). */
 export { libraryRoot };
 
 /**
- * @typedef {{ id: string, path: string, openedAt: number, folderId?: string }} Recent
+ * @typedef {{ id: string, path: string, openedAt: number, folderId?: string, unlisted?: boolean, offSidebar?: boolean }} Recent
+ *   `unlisted`: taken off the projects list; `offSidebar`: taken off the desktop sidebar's list only (still listed)
  * @typedef {{ id: string, name: string, createdAt: number, parentId?: string }} ProjectFolder   a folder of the Projects
  *   list (not on disk); `parentId` the folder it is in (none: the top level)
  * @typedef {{ recent: Recent[], folders: ProjectFolder[] }} StudioState
@@ -91,24 +96,43 @@ function exclusive(change) {
   return run;
 }
 
-/** The list of projects and the person's preferences, read fresh each time (another Studio command may have written). */
-export async function readState() {
+const statePath = () => join(studioHome(), 'studio.json');
+
+function decodeIndex(/** @type {string | null} */ text) {
   try {
-    const raw = JSON.parse(await readFile(join(studioHome(), 'studio.json'), 'utf8'));
-    return /** @type {StudioState} */ ({
-      recent: Array.isArray(raw.recent) ? raw.recent : [],
-      folders: Array.isArray(raw.folders) ? raw.folders.filter((/** @type {any} */ f) => f && typeof f.id === 'string' && typeof f.name === 'string') : [],
-    });
-  } catch { return /** @type {StudioState} */ ({ recent: [], folders: [] }); }
+    const raw = text === null ? null : JSON.parse(text);
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  } catch { return null; }
+}
+
+const readIndex = (/** @type {string} */ path) => readFile(path, 'utf8').then(decodeIndex, () => null);
+
+/** The registered projects, including external folders which cannot be rediscovered in the projects directory. */
+export async function readState() {
+  const path = statePath();
+  const raw = await readIndex(path) ?? await readIndex(`${path}.backup`);
+  return /** @type {StudioState} */ ({
+    recent: Array.isArray(raw?.recent) ? raw.recent : [],
+    folders: Array.isArray(raw?.folders) ? raw.folders.filter((/** @type {any} */ f) => f && typeof f.id === 'string' && typeof f.name === 'string') : [],
+  });
 }
 
 /* the file is shared with every OpenFilm on this computer (`npx openfilm`, the app), older or newer: what this one does
    not know of it is written back as it was */
 async function writeState(/** @type {StudioState} */ state) {
   await mkdir(studioHome(), { recursive: true });
-  const path = join(studioHome(), 'studio.json');
-  const kept = await readFile(path, 'utf8').then(JSON.parse, () => null);
-  await writeAtomic(path, `${JSON.stringify({ ...(kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}), ...state }, null, 2)}\n`);
+  const path = statePath();
+  const backup = `${path}.backup`;
+  const text = await readFile(path, 'utf8').catch(e => {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  });
+  const primary = decodeIndex(text);
+  if (!primary && text !== null) await writeAtomic(`${path}.${newId()}.damaged`, text);
+  const kept = primary ?? await readIndex(backup);
+  const contents = `${JSON.stringify({ ...kept, ...state }, null, 2)}\n`;
+  await writeAtomic(path, contents);
+  await writeAtomic(backup, contents).catch(() => {});
 }
 
 /** Folders that are never a project: the disk's root, the home folder, and Studio's own. */
@@ -120,9 +144,14 @@ function refuse(/** @type {string} */ folder) {
   if (folder === own || folder.startsWith(own + sep)) throw new ProjectError('Studio keeps its own files there');
 }
 
+function requireNewProjectFolder(/** @type {string} */ folder) {
+  try { requireOutsideInstallation(folder); }
+  catch (e) { throw new ProjectError(/** @type {Error} */ (e).message, 400); }
+}
+
 const newId = () => randomBytes(9).toString('base64url');
 
-/** The folder's project id (`.film/id`), made on first open. A copied folder that brings its original's id gets a new one. */
+/** The folder's project id (`.openfilm/id`), made on first open. A copied folder that brings its original's id gets a new one. */
 /** Whether two paths are one folder on disk. */
 function sameFolder(/** @type {string} */ a, /** @type {string} */ b) {
   try {
@@ -133,6 +162,7 @@ function sameFolder(/** @type {string} */ a, /** @type {string} */ b) {
 }
 
 async function folderId(/** @type {string} */ folder, /** @type {StudioState} */ state) {
+  settleEarlierDir(folder);
   const file = join(folder, TOOL_DIR, 'id');
   let id = '';
   try { id = (await readFile(file, 'utf8')).trim(); } catch { /* first open */ }
@@ -148,10 +178,11 @@ async function folderId(/** @type {string} */ folder, /** @type {StudioState} */
 }
 
 /**
- * Open a folder as a project: it is made when missing; an empty film.html goes in when there is none (an existing one
- * is never touched); `.film/` keeps itself out of the folder's own git. Returns the project and puts it first in the list.
- * `create` false: only a folder that is there and holds a film opens (else 'not-found' or 'no-film', and nothing is
- * written), so the editor can ask before it starts a film in a folder.
+ * Open a folder as a project: it is made when missing, and given an id when it has none (`.openfilm/id`: what makes it a
+ * project, src/project-folder.mjs); nothing of the work is written (no film: the edit starts one when the film is first
+ * written); `.openfilm/` keeps itself out of the folder's own git. Returns the project and puts it first in the list.
+ * `create` false: only a folder that is there and is a project already opens (else 'not-found' or 'not-project', and
+ * nothing is written), so the editor can ask before it makes a folder a project.
  * @param {string} path @param {{ create?: boolean }} [options]
  */
 export async function openProject(path, { create = true } = {}) {
@@ -159,13 +190,13 @@ export async function openProject(path, { create = true } = {}) {
   refuse(asked);
   if (existsSync(asked) && !statSync(asked).isDirectory()) throw new ProjectError(`${asked} is a file; a project is a folder`);
   if (!create && !existsSync(asked)) throw new ProjectError('That folder does not exist.', 404, 'not-found');
-  if (!create && !existsSync(join(asked, FILM_FILE))) throw new ProjectError('There is no film.html in that folder.', 409, 'no-film');
+  if (!create && !isProjectFolder(asked)) throw new ProjectError('That folder is not a project yet.', 409, 'not-project');
+  if (!isProjectFolder(asked)) requireNewProjectFolder(asked);
   await mkdir(join(asked, TOOL_DIR), { recursive: true });
   /* one folder is one project however it is reached (through a link; /var and /private/var on macOS) */
   const folder = realpathSync(asked);
   refuse(folder);
   await writeFile(join(folder, TOOL_DIR, '.gitignore'), '*\n');
-  if (!existsSync(join(folder, FILM_FILE))) await writeFile(join(folder, FILM_FILE), filmHtml(EMPTY_FILM), { flag: 'wx' }).catch(() => {});
   return exclusive(async () => {
     const state = await readState();
     const id = await folderId(folder, state);
@@ -182,6 +213,7 @@ export async function openProject(path, { create = true } = {}) {
 export async function createProject(name = 'Untitled') {
   const clean = folderName(name);
   const root = libraryRoot();
+  requireNewProjectFolder(root);
   await mkdir(root, { recursive: true });
   let candidate = join(root, clean);
   for (let n = 2; existsSync(candidate); n++) candidate = join(root, `${clean} ${n}`);
@@ -208,6 +240,8 @@ function staysInside(/** @type {string} */ back) {
 
 /** Internal links must point into the copy; external media links keep their existing source. */
 async function rebaseCopyLinks(/** @type {string} */ source, /** @type {string} */ copy) {
+  /* what a plugin opens (film.html, the edit's) is the project's work: never a link out of it */
+  const marks = projectMarks();
   for (const entry of await readdir(copy, { recursive: true, withFileTypes: true })) {
     if (!entry.isSymbolicLink()) continue;
     const path = join(entry.parentPath, entry.name);
@@ -215,7 +249,7 @@ async function rebaseCopyLinks(/** @type {string} */ source, /** @type {string} 
     const link = await readlink(path);
     const target = resolve(dirname(from), link);
     const back = relative(source, target);
-    if (entry.name === TOOL_DIR || (entry.name === FILM_FILE && !staysInside(back))) {
+    if (entry.name === TOOL_DIR || (marks.includes(relative(copy, path).split(sep).join('/')) && !staysInside(back))) {
       throw new ProjectError('The project’s editable files must be inside its own folder.', 409);
     }
     const to = staysInside(back) ? relative(dirname(path), join(copy, back)) || '.' : target;
@@ -230,9 +264,10 @@ async function rebaseCopyLinks(/** @type {string} */ source, /** @type {string} 
 export async function duplicateProject(/** @type {string} */ id, /** @type {string | undefined} */ name) {
   const source = (await readState()).recent.find((r) => r.id === id);
   if (!source) throw new ProjectError('no such project', 404);
-  if (projectMissing(source.path)) throw new ProjectError('The project is missing.', 410);
+  if (projectMissing(source.path) === 'folder') throw new ProjectError('The project is missing.', 410);
   const clean = folderName(name ?? `${basename(source.path)} copy`);
   const root = resolve(libraryRoot());
+  requireNewProjectFolder(root);
   if (staysInside(relative(source.path, root))) throw new ProjectError('The projects library cannot be inside the project being copied.', 409);
   await mkdir(root, { recursive: true });
   const library = realpathSync(root);
@@ -241,22 +276,47 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
   /* While large media files are copied, the half-built copy is hidden and the Projects list stays available. */
   const staging = await mkdtemp(join(library, '.duplicate-'));
   try {
+    /* On macOS Node's copy writes every byte again even when asked to clone (clone.mjs): the files worth cloning
+       (footage, mostly) are left out of the copy and cloned into its folders after it, at once and taking no room. */
+    /** @type {{ from: string, to: string }[]} */
+    const cloned = [];
     await cp(source.path, staging, {
       recursive: true, preserveTimestamps: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
-      filter: (path) => {
+      filter: async (path, to) => {
         const parts = relative(source.path, path).split(sep);
-        return !parts.includes('.git') && !parts.some((part, i) => part === TOOL_DIR && DUPLICATE_SKIP.has(parts[i + 1]));
+        if (parts.includes('.git') || parts.some((part, i) => part === TOOL_DIR && DUPLICATE_SKIP.has(parts[i + 1]))) return false;
+        if (process.platform !== 'darwin') return true;
+        const info = await lstat(path).catch(() => null);
+        if (!info?.isFile() || info.size < CLONE_MIN_BYTES) return true;
+        cloned.push({ from: path, to });
+        return false;
       },
     });
+    /* the copy gave each folder its original's mode once it was filled: one that may not be written to (a folder of
+       footage kept read-only) is opened for the files still to come into it, and closed again after */
+    /** @type {Map<string, number>} */
+    const closed = new Map();
+    for (const { to } of cloned) {
+      const folder = dirname(to);
+      if (closed.has(folder)) continue;
+      const mode = (await stat(folder).catch(() => null))?.mode;
+      if (mode != null && !(mode & 0o200)) { closed.set(folder, mode); await chmod(folder, mode | 0o200); }
+    }
+    try {
+      await eachLimited(cloned, 4, ({ from, to }) => cloneFile(from, to));
+    } finally {
+      for (const [folder, mode] of closed) await chmod(folder, mode).catch(() => {});
+    }
     await rebaseCopyLinks(source.path, staging);
-    if (projectMissing(staging)) throw new ProjectError('The project’s film could not be copied.', 409);
+    const lost = projectMarks().find((mark) => existsSync(join(source.path, mark)) && !existsSync(join(staging, mark)));
+    if (lost) throw new ProjectError(`The project’s ${lost} could not be copied.`, 409);
     await mkdir(join(staging, TOOL_DIR), { recursive: true });
     await writeFile(join(staging, TOOL_DIR, '.gitignore'), '*\n');
 
     return await exclusive(async () => {
       const state = await readState();
       const current = state.recent.find((r) => r.id === id);
-      if (current?.path !== source.path || projectMissing(source.path)) throw new ProjectError('The project moved or was removed while it was being copied.', 409);
+      if (current?.path !== source.path || projectMissing(source.path) === 'folder') throw new ProjectError('The project moved or was removed while it was being copied.', 409);
       let path = join(library, clean);
       for (let n = 2; ; n++) {
         try { await mkdir(path); break; }
@@ -264,11 +324,13 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
         path = join(library, `${clean} ${n}`);
       }
       try {
-        /* Reserve the name without replacing anything; make the copy discoverable once its other files are there. */
+        /* Reserve the name without replacing anything; make the copy discoverable once its other files are there: what
+           a plugin opens at its top (film.html), which makes a folder a project, goes in last. */
+        const last = projectMarks().filter((mark) => !mark.includes('/'));
         for (const child of await readdir(staging)) {
-          if (child !== FILM_FILE) await rename(join(staging, child), join(path, child));
+          if (!last.includes(child)) await rename(join(staging, child), join(path, child));
         }
-        await rename(join(staging, FILM_FILE), join(path, FILM_FILE));
+        for (const mark of last) if (existsSync(join(staging, mark))) await rename(join(staging, mark), join(path, mark));
         const copyId = await folderId(path, state);
         const group = state.folders.some((f) => f.id === current.folderId) ? current.folderId : undefined;
         const entry = { id: copyId, path, openedAt: Date.now(), ...(group ? { folderId: group } : {}) };
@@ -287,37 +349,32 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
 }
 
 /**
- * A project as the API gives it: `createdAt` is when its folder was made; `duration` (s) the film's length when Studio
- * has drawn the film since film.html last changed (its poster), else absent; `folderId` its folder in the list; `cover`
- * when the person last set a cover of its own (cover.mjs), else absent.
+ * A project as the API gives it: `missing` when its folder is not there (one without film.html is a project with no
+ * film yet, not a missing one); `createdAt` is when its folder was made; `duration` (s) how long its work plays, as a
+ * plugin learnt it and while what it learnt it from is unchanged (project-facts.mjs: the film library's film's length,
+ * once Studio drew it), else absent; `folderId` its folder in the list; `cover` when the person last set a cover of its
+ * own (cover.mjs), else absent.
  */
 const describe = (/** @type {Recent} */ r) => {
   const created = statSync(r.path, { throwIfNoEntry: false });
-  const missingReason = projectMissing(r.path);
-  const duration = filmDuration(r.path);
+  const gone = projectMissing(r.path) === 'folder';
+  const { duration: told } = readProjectFacts(r.path);
+  const duration = typeof told === 'number' && Number.isFinite(told) ? told : null;
   const cover = coverAt(r.path);
   return {
-    id: r.id, path: r.path, name: basename(r.path), openedAt: r.openedAt, missing: Boolean(missingReason),
-    ...(missingReason ? { missingReason } : {}),
+    id: r.id, path: r.path, name: basename(r.path), openedAt: r.openedAt, missing: gone,
+    ...(gone ? { missingReason: 'folder' } : {}),
     createdAt: created ? Math.round(created.birthtimeMs || created.ctimeMs) : r.openedAt,
     ...(duration != null ? { duration } : {}),
     ...(r.folderId ? { folderId: r.folderId } : {}),
     ...(cover != null ? { cover } : {}),
+    ...(r.offSidebar ? { offSidebar: true } : {}),
   };
 };
 
-/** The film's length as Studio last learnt it (pageframes.mjs FILM_DURATION), if film.html has not changed since. */
-function filmDuration(/** @type {string} */ folder) {
-  try {
-    const film = statSync(join(folder, FILM_FILE));
-    const known = JSON.parse(readFileSync(join(folder, TOOL_DIR, 'cache', 'film-duration.json'), 'utf8'));
-    return known.film === `${film.mtimeMs}:${film.size}` && Number.isFinite(known.duration) ? Number(known.duration) : null;
-  } catch { return null; }
-}
-
 /**
  * The list follows the library: a project folder that came into it (made by an agent, copied in, a library moved here)
- * joins the list, at the time its film last changed, or, when it is a listed project whose folder is gone (moved here
+ * joins the list, at the time its work last changed, or, when it is a listed project whose folder is gone (moved here
  * outside Studio), the list points at it from now on; one that left it (deleted or moved away outside Studio) leaves
  * the list. Nothing changes while the library's folder is not there (a disk not plugged in). Returns whether it changed.
  * @param {StudioState} state
@@ -327,7 +384,7 @@ async function followLibrary(state) {
   if (!existsSync(root)) return false;
   const real = realpathSync(root);
   const before = state.recent.length;
-  state.recent = state.recent.filter((r) => !((dirname(r.path) === real || dirname(r.path) === root) && !existsSync(r.path)));
+  state.recent = state.recent.filter((r) => r.unlisted || !((dirname(r.path) === real || dirname(r.path) === root) && !existsSync(r.path)));
   let changed = state.recent.length !== before;
   for (const found of libraryProjects(real)) {
     if (state.recent.some((r) => r.path === found)) continue;
@@ -337,23 +394,84 @@ async function followLibrary(state) {
     changed = true;
     /* folderId gave a copy its own id, so a listed one with this id is this project, moved */
     const moved = state.recent.find((r) => r.id === id);
-    if (moved) { moved.path = found; continue; }
-    const film = statSync(join(found, FILM_FILE), { throwIfNoEntry: false }) ?? statSync(found);
-    state.recent.push({ id, path: found, openedAt: Math.round(film.mtimeMs) });
+    if (moved) { carryInside(state, moved.path, found); moved.path = found; continue; }
+    /* at the time its work last changed: the newest of what its plugins open in it, else its folder */
+    const work = projectMarks().map((mark) => statSync(join(found, mark), { throwIfNoEntry: false })).filter((info) => info != null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? statSync(found);
+    state.recent.push({ id, path: found, openedAt: Math.round(work.mtimeMs) });
   }
   if (changed) state.recent.sort((a, b) => b.openedAt - a.openedAt);
   return changed;
 }
 
-/** Every project of the library and the ones opened from elsewhere, most recent first; one whose folder is gone says so (`missing`). */
-export async function listProjects() {
+/** Whether `path` is a folder inside `folder` (not it). @param {string} folder @param {string} path */
+function within(folder, path) {
+  const rel = relative(folder, path);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * What is registered inside a project's folder (its parts: a cover's or a timeline's film, opened in an editor of its
+ * own) goes where the project goes: to its folder's new place `to`, or (null) off the list with it.
+ * @param {StudioState} state @param {string} from @param {string | null} to
+ */
+function carryInside(state, from, to) {
+  if (to == null) state.recent = state.recent.filter((r) => !within(from, r.path));
+  else for (const r of state.recent) if (within(from, r.path)) r.path = join(to, relative(from, r.path));
+}
+
+/**
+ * Where the project a folder is a part of is, or was: out of the folders its plugins say hold parts, to the outermost,
+ * whether that project is there or not (outerProject sees only one that is); null when the folder is in none.
+ * @param {string} path
+ */
+function placeOfProject(path) {
+  const parts = projectParts();
+  let at = path;
+  while (parts.includes(basename(dirname(at)))) at = dirname(dirname(at));
+  return at === path ? null : at;
+}
+
+/**
+ * A part (a cover's or a timeline's film) whose project's folder is not there, and its own neither (deleted with it,
+ * moved with it, on a disk not plugged in): never listed on its own, where it showed as a missing project nobody made.
+ * → its project's place, else null.
+ * @param {Recent} r
+ */
+function strandedPart(r) {
+  const at = placeOfProject(r.path);
+  return at != null && !existsSync(r.path) && !existsSync(at) ? at : null;
+}
+
+/**
+ * A stranded part whose project is gone leaves the list (deleted or renamed by an OpenFilm that left its parts behind,
+ * or moved outside Studio and forgotten). It stays while its project is listed (a missing one can be found again, its
+ * parts with it: locateProject) and while the place its project was in is not there either (a disk not plugged in).
+ * Returns whether any left.
+ * @param {StudioState} state
+ */
+function dropPartsOfGoneProjects(state) {
+  const before = state.recent.length;
+  state.recent = state.recent.filter((r) => {
+    const at = strandedPart(r);
+    return at == null || !existsSync(dirname(at)) || state.recent.some((o) => o.path === at);
+  });
+  return state.recent.length !== before;
+}
+
+/** Registered projects, most recent first, with missing folders marked. The project browser and recent places show
+ * only listed projects. Internal callers still need the full set for media links, storage, and open editors. */
+export async function listProjects({ listedOnly = false } = {}) {
   return exclusive(async () => {
     const state = await readState();
-    if (await followLibrary(state)) await writeState(state);
+    const followed = await followLibrary(state);
+    if (dropPartsOfGoneProjects(state) || followed) await writeState(state);
     const folders = new Set(state.folders.map((f) => f.id));
     /* a project in a folder that was deleted is back at the top level; a compound clip's film is reached through
        its project, not listed (parts.mjs) */
-    return state.recent.filter((r) => compoundOuter(r.path) === resolve(r.path)).map((r) => describe(r.folderId && !folders.has(r.folderId) ? { ...r, folderId: undefined } : r));
+    /* a project of an earlier OpenFilm: Studio's folder in it moved to where it is now, before it is described */
+    for (const r of state.recent) settleEarlierDir(r.path);
+    return state.recent.filter((r) => !(listedOnly && r.unlisted) && outerProject(r.path) === resolve(r.path) && !strandedPart(r)).map((r) => describe(r.folderId && !folders.has(r.folderId) ? { ...r, folderId: undefined } : r));
   });
 }
 
@@ -426,8 +544,8 @@ export function folderTree(folders, id) {
 }
 
 /**
- * Take a folder off the list, with the folders inside it; their projects go back to the top level. Returns the ids of
- * the projects that were in them (deleting a folder deletes them too: the caller deletes each, see deleteProject).
+ * Take a folder off the list, with the folders inside it; their projects become ungrouped. Returns the ids of the
+ * listed projects in those folders for the caller to delete (see deleteProject).
  */
 export async function deleteFolder(/** @type {string} */ id) {
   return exclusive(async () => {
@@ -438,7 +556,7 @@ export async function deleteFolder(/** @type {string} */ id) {
     const inside = state.recent.filter((r) => r.folderId && gone.has(r.folderId));
     for (const r of inside) delete r.folderId;
     await writeState(state);
-    return inside.map((r) => r.id);
+    return inside.filter((r) => !r.unlisted).map((r) => r.id);
   });
 }
 
@@ -472,6 +590,10 @@ export async function markOpened(/** @type {string} */ id) {
     const state = await readState();
     const entry = state.recent.find((r) => r.id === id);
     if (!entry) throw new ProjectError('no such project', 404);
+    /* opened again: back on the desktop sidebar's list */
+    const back = Boolean(entry.offSidebar);
+    delete entry.offSidebar;
+    if (entry.unlisted) { if (back) await writeState(state); return describe(entry); }
     entry.openedAt = Date.now();
     state.recent = [entry, ...state.recent.filter((r) => r !== entry)];
     await writeState(state);
@@ -482,7 +604,7 @@ export async function markOpened(/** @type {string} */ id) {
 /**
  * A project whose folder was moved or renamed outside Studio, found again: the list points at `path` from now on,
  * with the same id, so its place in the list stays (its history is in the folder, and follows it: history.mjs). The
- * folder must hold a film, and not be another project of the list.
+ * folder must be a project (src/project-folder.mjs), and not another project of the list.
  * @param {string} id @param {string} path
  */
 export async function locateProject(id, path) {
@@ -495,7 +617,7 @@ export async function locateProject(id, path) {
     if (!existsSync(asked) || !statSync(asked).isDirectory()) throw new ProjectError('That folder does not exist.', 404, 'not-found');
     const folder = realpathSync(asked);
     refuse(folder);
-    if (!existsSync(join(folder, FILM_FILE))) throw new ProjectError('There is no film.html in that folder.', 409, 'no-film');
+    if (!isProjectFolder(folder)) throw new ProjectError('That folder is not a project.', 409, 'not-project');
     const other = state.recent.find((r) => r.id !== id && (r.path === folder || sameFolder(r.path, folder)));
     if (other) throw new ProjectError(`That folder is already in the list, as “${basename(other.path)}”.`, 409, 'listed');
     await mkdir(join(folder, TOOL_DIR), { recursive: true });
@@ -504,6 +626,7 @@ export async function locateProject(id, path) {
     let had = '';
     try { had = (await readFile(join(folder, TOOL_DIR, 'id'), 'utf8')).trim(); } catch { /* none yet */ }
     if (had !== id) await writeFile(join(folder, TOOL_DIR, 'id'), `${id}\n`);
+    carryInside(state, entry.path, folder);
     entry.path = folder;
     await writeState(state);
     return describe(entry);
@@ -542,6 +665,7 @@ export async function renameProject(id, name, { release, win = process.platform 
         await new Promise((done) => setTimeout(done, HELD_STEP_MS));
       }
     }
+    carryInside(state, entry.path, to);
     entry.path = to;
     await writeState(state);
     return describe(entry);
@@ -557,15 +681,45 @@ export async function deleteProject(/** @type {string} */ id) {
   if (!found) throw new ProjectError('no such project', 404);
   const canonical = (/** @type {string} */ path) => { try { return realpathSync(path); } catch { return resolve(path); } };
   if ([libraryRoot(), savedRoot()].some(path => canonical(path) === canonical(found.path))) throw new ProjectError('Library roots cannot be deleted.', 403);
-  if (!projectMissing(found.path)) await recycle(found.path, 'project');
+  /* there (with a film or none): to the recycle bin; a folder gone is only taken off the list */
+  if (projectMissing(found.path) !== 'folder') await recycle(found.path, 'project');
   await forgetProject(id);
 }
 
-/** Take a project off the list. Its folder stays as it is. */
+/** Hide a project from the list, including when the library finds its folder again. Open editors keep their id. */
+export async function unlistProject(/** @type {string} */ id) {
+  return exclusive(async () => {
+    const state = await readState();
+    const entry = state.recent.find((r) => r.id === id);
+    if (!entry) throw new ProjectError('no such project', 404);
+    if (entry.unlisted) return;
+    entry.unlisted = true;
+    await writeState(state);
+  });
+}
+
+/**
+ * Take a project off the desktop sidebar's list, or put it back. Only the sidebar's: it stays on the projects list, and
+ * opening it again (markOpened, openProject) puts it back.
+ */
+export async function setOnSidebar(/** @type {string} */ id, /** @type {boolean} */ on) {
+  return exclusive(async () => {
+    const state = await readState();
+    const entry = state.recent.find((r) => r.id === id);
+    if (!entry) throw new ProjectError('no such project', 404);
+    if (!entry.offSidebar === on) return;
+    if (on) delete entry.offSidebar; else entry.offSidebar = true;
+    await writeState(state);
+  });
+}
+
+/** Drop the registration of a project after deletion, and of what was registered inside its folder (its parts). */
 export async function forgetProject(/** @type {string} */ id) {
   return exclusive(async () => {
     const state = await readState();
+    const entry = state.recent.find((r) => r.id === id);
     state.recent = state.recent.filter((r) => r.id !== id);
+    if (entry) carryInside(state, entry.path, null);
     await writeState(state);
   });
 }
@@ -577,23 +731,24 @@ export async function forgetProject(/** @type {string} */ id) {
  * stays where it is, in the list, and is named in `failed`. Across disks a project is copied whole and the old folder
  * sent to the trash; an old folder the trash will not take (the Recycle Bin refusing one bigger than it holds, a
  * trash on another disk) stays on the old disk and is named in `left`: the project has moved, the copy being whole.
- * @param {string | null} to @param {{ move?: boolean, choose: (folder: string | null) => void }} options
+ * @param {string | null} to @param {{ move?: boolean, choose: (folder: string | null) => void | Promise<void> }} options
  */
 export async function moveLibrary(to, { move = false, choose }) {
   const from = libraryRoot();
-  choose(to);
+  const previousSaved = savedRoot();
+  await choose(to);
   const into = libraryRoot();
   /** @type {{ name: string, error: string }[]} */
   const failed = [];
   /** @type {{ name: string, path: string, error: string }[]} */
   const left = [];
   let moved = 0;
-  if (!move || resolve(from) === resolve(into) || !existsSync(from)) return { moved, failed, left };
+  if (!move || !relative(from, into) || sameFolder(from, into) || !existsSync(from)) return { moved, failed, left };
   await mkdir(into, { recursive: true });
   return exclusive(async () => {
     const state = await readState();
     const realFrom = realpathSync(from);
-    for (const folder of libraryProjects(from)) {
+    for (const folder of libraryProjects(from, previousSaved)) {
       let target = join(into, basename(folder));
       for (let n = 2; existsSync(target); n++) target = join(into, `${basename(folder)} ${n}`);
       try {

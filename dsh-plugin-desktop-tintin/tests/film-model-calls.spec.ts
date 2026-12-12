@@ -106,14 +106,14 @@ describe('compactCalls 去重(官方语义)', () => {
 describe('model 日志写/读融合(fileOf 净化 + filmChat.log)', () => {
   function projectWithTurn(): string {
     const project = scratch()
-    mkdirSync(join(project, '.film', 'logs'), { recursive: true })
-    writeFileSync(join(project, '.film', 'logs', 'local-t1.jsonl'), `${JSON.stringify({ t: 1, kind: 'prompt', meta: { turnId: 'local:t1' }, text: 'hi' })}\n${JSON.stringify({ t: 2, kind: 'done', ok: true })}\n`, 'utf8')
+    mkdirSync(join(project, '.openfilm', 'logs'), { recursive: true })
+    writeFileSync(join(project, '.openfilm', 'logs', 'local-t1.jsonl'), `${JSON.stringify({ t: 1, kind: 'prompt', meta: { turnId: 'local:t1' }, text: 'hi' })}\n${JSON.stringify({ t: 2, kind: 'done', ok: true })}\n`, 'utf8')
     return project
   }
   it('写侧落到净化文件名; 读侧融合 calls, 增量与 same 语义齐', () => {
     const project = projectWithTurn()
     writeModelLog(project, 'local:t1', [{ startedAt: 1, ms: null, prefix: 0, messages: [{ role: 'user', content: 'a' }], answer: { role: 'assistant' } }])
-    expect(existsSync(join(project, '.film', 'logs', 'local-t1.model.jsonl'))).toBe(true)
+    expect(existsSync(join(project, '.openfilm', 'logs', 'local-t1.model.jsonl'))).toBe(true)
 
     const whole = filmChat.log(project, 'local:t1')
     expect(whole && !('same' in whole) ? whole.whole : false).toBe(true)
@@ -136,7 +136,7 @@ describe('model 日志写/读融合(fileOf 净化 + filmChat.log)', () => {
   })
   it('cut 行 → callsCut; unsavedTurns 从 prompt.meta.turnId 反解真 id', () => {
     const project = projectWithTurn()
-    const modelFile = join(project, '.film', 'logs', 'local-t1.model.jsonl')
+    const modelFile = join(project, '.openfilm', 'logs', 'local-t1.model.jsonl')
     writeFileSync(modelFile, `${JSON.stringify({ startedAt: 1, prefix: 0, messages: [], answer: null })}\n${JSON.stringify({ t: 3, kind: 'cut', max: 1, dropped: 2 })}\n`, 'utf8')
     const read = filmChat.log(project, 'local:t1') as { callsCut: boolean } | { same: true } | null
     expect(read && !('same' in read) ? read.callsCut : false).toBe(true)

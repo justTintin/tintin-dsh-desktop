@@ -4,7 +4,7 @@
 // installs itself from here, before the mirrored bootstrap runs.
 
 import { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, type WebContents } from 'electron'
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -12,10 +12,13 @@ import { fileURLToPath } from 'node:url'
 import { installReapOnQuit } from 'dsh-tintin-shared/lib/external-child-reaper.js'
 import { ensureFilmBrowsersAsync, resolveFilmBrowsersDir } from './film-browsers.ts'
 import { FilmAgentManager, dshBinExists, filmAgentHomeDir, filmAgentPersona } from './film-acp.ts'
-import { filmChat } from './film-chat.ts'
 import { registerLibraryProxy } from './library-proxy.ts'
 import { registerNativeShellChannels } from './native-shell-channels.ts'
-import { createTurnChangesTracker } from './film-turn-changes.ts'
+import { loadProjectFolder } from './film-turn-changes.ts'
+import { registerFilmChatIpc } from './film-chat-ipc.ts'
+import { registerFilmConversations } from './film-conversations.ts'
+import { createStudioApi, createStudioTurns, openfilmPackageDir } from './film-studio-api.ts'
+import { stopStudioSync } from './film-studio-stop.ts'
 import { resolveDesktopChannelHome } from '../desktop-channel-home.ts'
 import { DESKTOP_PRODUCT_IDENTITY, DESKTOP_PRODUCT_NAME } from '../product-identity.ts'
 import { diagnosticLog } from '../developer-logging.ts'
@@ -35,12 +38,16 @@ process.on('unhandledRejection', (reason) => { reportMainError('unhandledRejecti
 
 // 开机对账: 上次异常退出(failLoud 不走 will-quit)留下的 openfilm node 孤儿清场 ——
 // 只按可执行文件路径甄别(必须是 openfilm\bin\node.exe), 不碰其它任何 node 进程。
-void execFile(
-  'powershell.exe',
-  ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.ExecutablePath -like '*\\openfilm\\bin\\node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
-  { windowsHide: true, timeout: 30_000 },
-  () => {},
-)
+// 清场跑完(或超时/没有 powershell)在这里收口:凡要用 openfilm\bin\node.exe 起子进程的事都排在它之后 ——
+// 2026-12-12 打包实测: 影片浏览器补齐的安装子进程正是用它起的, 排在前面 4 秒后被清场以 -1 结束。
+const staleRuntimeSwept = new Promise<void>((resolve) => {
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.ExecutablePath -like '*\\openfilm\\bin\\node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+    { windowsHide: true, timeout: 30_000 },
+    () => { resolve() },
+  )
+})
 // 退出即收(2026-11-12 用户裁决「退出的时候应该退出」): 登记在共享收割器的应用派生
 // 外部工具(photocraft GUI 等)在 will-quit/进程 exit 时整树 taskkill。剪映不进本
 // 收割器——它可能是用户自装实例, 误杀风险>收益; 由 studio 服务端整树收割覆盖
@@ -64,7 +71,7 @@ import {
 } from '../openfilm-view-contract.ts'
 import { BROWSER_VIEW_CHANNEL, isBrowserBounds, type BrowserViewRequest } from '../browser-view-contract.ts'
 import { DESKTOP_FRAME_HEIGHT } from '../window-chrome.ts'
-import { seedTinTinDefaults } from './first-boot.ts'
+import { readStudioTintinProviderUrl } from 'dsh-tintin-shared/lib/tintin-config-store.js'
 
 let installed = false
 let browserAttached = false
@@ -92,10 +99,13 @@ const pageOffsetY = (window: BrowserWindow, sender: WebContents): number =>
 /**
  * Install TinTin main-process capabilities. Safe to call more than once.
  *
- * - First-boot provisioning: seed the tintin-server model provider, default
- *   model, placeholder credential and the bridge's own config store into the
- *   channel home before the Host boots (ported from the source first-boot;
- *   without it a fresh install defaults to the official DeepSeek provider).
+ * - First-boot provisioning: RETIRED (2026-12-12 用户裁决) — the client no longer
+ *   carries the TinTin server configuration (setup wizard and settings card
+ *   removed; the client is back to the stock flow where models are configured
+ *   with an api-key in 设置→模型). The server address's single configuration
+ *   point is the film-studio plugin's own 自定义服务 (providers.json); the
+ *   main-process consumers resolve it first via readStudioTintinProviderUrl,
+ *   falling back to the legacy store value.
  * - Media binaries: point the host bridge at `<resources>/bin`
  *   (ffmpeg/ffprobe/yt-dlp delivered by the fetch scripts) when packaged.
  * - Browser domain: attach to the first top-level window the desktop
@@ -254,10 +264,8 @@ export function installTinTinMainHook(): void {
   if (installed) return
   installed = true
 
-  seedTinTinDefaults(app.getPath('appData'))
-
-  /* 轮次快照与撤销(0.3 官方语义): 新增的进系统回收站 */
-  const turnChanges = createTurnChangesTracker({ trash: (path) => shell.trashItem(path) })
+  // 首启播种已退役(2026-12-12 用户裁决:客户端不再承载 TinTin 服务端配置,向导/设置卡
+  // 已撤;地址唯一配置点=视频剪辑「自定义服务」,解析链见 server-proxy.js)。
 
   if (process.env.TINTIN_BIN_DIR === undefined && app.isPackaged) {
     const binDir = join(process.resourcesPath, 'bin')
@@ -279,7 +287,8 @@ export function installTinTinMainHook(): void {
   if (process.env.PLAYWRIGHT_BROWSERS_PATH === undefined) {
     process.env.PLAYWRIGHT_BROWSERS_PATH = resolveFilmBrowsersDir()
   }
-  void ensureFilmBrowsersAsync().then(ok => {
+  /* 排在开机清场之后(清场按路径结束所有 openfilm\bin\node.exe,补齐的安装子进程正是用它起的)。 */
+  void staleRuntimeSwept.then(() => ensureFilmBrowsersAsync()).then(ok => {
     if (!ok) {
       reportMainError('film-browsers-unavailable', new Error('playwright-browsers 首跑下载未完成——影片智能体的浏览器功能在下一次启动重试前不可用'))
     }
@@ -444,25 +453,14 @@ export function installTinTinMainHook(): void {
   let filmSender: WebContents | null = null
   /* 退出即净场(2026-10-23 用户要求): will-quit 管正常退出, process 'exit' 管
      failLoud 类崩溃路径(不走 will-quit, 2026-10-24 1142 目录删不掉的事故)。
-     句柄全部同步(kill/rmSync), 'exit' 阶段也能跑完; 幂等防重复。 */
+     句柄全部同步(kill/rmSync), 'exit' 阶段也能跑完; 幂等防重复。
+     Studio 是监督进程+工作进程两层, 收取次序见 film-studio-stop.ts。 */
   let studioTornDown = false
   const teardownStudioSync = (): void => {
     if (studioTornDown) return
     studioTornDown = true
     try { filmAgentManager?.dispose() } catch { /* 已退出 */ }
-    try {
-      const runPath = join(channelHome(), 'openfilm-studio', 'run.json')
-      const run = JSON.parse(readFileSync(runPath, 'utf8')) as { pid?: unknown }
-      /* pid 来自我们自己几分钟前写入的 run.json, 复用风险趋零; 仍要求正数且存在才杀。
-         整树收割(2026-11-12 实机实证: 单 pid SIGTERM 时服务端再生的子进程/服务端
-         拉起的剪映存活成孤儿, 工作目录钉死构建目录 → releases 旧目录删不掉)。
-         taskkill /T /F 同步执行, 'exit' 阶段也能跑完。 */
-      if (typeof run.pid === 'number' && run.pid > 0) {
-        try { process.kill(run.pid, 0) } catch { throw new Error('stale') }
-        spawnSync('taskkill', ['/PID', String(run.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-      }
-      rmSync(runPath, { force: true })
-    } catch { /* 无 run.json 或进程已不在: 无需收场 */ }
+    try { stopStudioSync(join(channelHome(), 'openfilm-studio')) } catch { /* 读不到 Studio home: 无需收场 */ }
   }
   app.on('will-quit', teardownStudioSync)
   process.on('exit', teardownStudioSync)
@@ -570,7 +568,7 @@ export function installTinTinMainHook(): void {
           const text = String(p.text ?? '')
           if (!key || !text) return { ok: false, error: 'key 与 text 必填' }
           const images = Array.isArray(p.images) ? p.images as Array<{ data: string; mimeType: string }> : undefined
-          const result = await manager.prompt(key, text, p.meta as { turnId?: string } | undefined, images)
+          const result = await manager.prompt(key, text, p.meta as { turnId?: string; sessionId?: string } | undefined, images)
           return { ok: true, ...result }
         }
         case 'running': return manager.runningTurns()
@@ -578,9 +576,11 @@ export function installTinTinMainHook(): void {
         case 'steer': {
           const key = String(p.key ?? '')
           const text = String(p.text ?? '')
-          return manager.steer(key, text, Array.isArray(p.images) ? p.images as Array<{ data: string; mimeType: string }> : undefined)
+          return manager.steer(key, text, Array.isArray(p.images) ? p.images as Array<{ data: string; mimeType: string }> : undefined, typeof p.turnId === 'string' ? p.turnId : undefined)
         }
-        case 'cancel': return manager.cancel(String(p.key ?? ''))
+        /* 0.5.5: 页面点名要取消的轮次(另一轮已在跑则不动); 智能体自行开工的轮次认领(adopt)无对应面, 如实 ok 不记账 */
+        case 'cancel': return manager.cancel(String(p.key ?? ''), typeof p.turnId === 'string' ? p.turnId : undefined)
+        case 'adopt': return { ok: true }
         case 'answerPermission': return manager.answerPermission(String(p.key ?? ''), String(p.requestId ?? ''), typeof p.optionId === 'string' ? p.optionId : null)
         case 'answerQuestion': return manager.answerQuestion(String(p.key ?? ''), String(p.requestId ?? ''), (p.answers ?? null) as Record<string, { label?: string; text?: string }> | null)
         case 'setOption': return manager.setOption(String(p.key ?? ''), String(p.configId ?? ''), p.value)
@@ -629,6 +629,11 @@ export function installTinTinMainHook(): void {
 
   // ── openfilmNative.skills(官方聊天的技能面): openfilm 包自带技能 + 服务端技能 ──
   const tinServerUrl = (): string => {
+    // 2026-12-12 用户裁决:地址唯一配置点=视频剪辑「自定义服务」(providers.json
+    // custom[id=tintin].url,readStudioTintinProviderUrl);存量 tintin/config.json
+    // server.url 为回退档(客户端入口已撤,只读不写)。
+    const provisioned = readStudioTintinProviderUrl(channelHome())
+    if (provisioned) return provisioned
     try {
       const raw = JSON.parse(readFileSync(join(channelHome(), 'tintin', 'config.json'), 'utf8')) as { server?: { url?: unknown } }
       return typeof raw.server?.url === 'string' && raw.server.url ? raw.server.url.replace(/\/+$/, '') : ''
@@ -848,61 +853,29 @@ const installedServerSkillVersion = (dir: string): string => {
     return { ok: dir !== null }
   })
 
-  // ── 影片聊天的持久化(desktop:chat:*, 官方 chat-ipc.mjs 的存储语义, 见 film-chat.ts)──
-  const chatProject = (payload: unknown): string => {
-    const path = String((payload as { project?: unknown } | null)?.project ?? '')
-    if (!path || !existsSync(path)) throw new Error('影片目录不存在')
-    return path
-  }
-  const bytesOf = (value: unknown): ArrayBuffer => value as ArrayBuffer
-  ipcMain.handle('desktop:chat:load', (_e, p: unknown) => filmChat.load(chatProject(p)))
-  ipcMain.handle('desktop:chat:sessions', (_e, p: unknown) => {
-    const q = p as { project?: unknown; sessions?: unknown[]; last?: unknown }
-    filmChat.saveSessions(chatProject(p), Array.isArray(q.sessions) ? q.sessions : [], typeof q.last === 'string' ? q.last : null)
-    return { ok: true }
+  // ── 影片聊天的持久化与会话管理(desktop:chat:* / desktop:conversations:*, 2026-12-12 随 0.5.5 迁出至
+  //    film-chat-ipc.ts / film-conversations.ts, 铁律 4 行数只减不增)。0.5.5 起一轮改动的留存与撤销在 Studio
+  //    的项目历史里: 主进程经 Studio 服务端 API(Studio home 的 run.json 给地址与钥匙)与它往来。──
+  const studioLog = (line: string): void => diagnosticLog({
+    source: 'tintin-main', event: 'film-chat', level: 'warn', developer: false, fields: { message: line.slice(0, 600) },
   })
-  ipcMain.handle('desktop:chat:turn', (_e, p: unknown) => {
-    const q = p as { project?: unknown; turn?: Record<string, unknown>; items?: unknown[] }
-    filmChat.saveTurn(chatProject(p), q.turn ?? {}, Array.isArray(q.items) ? q.items : [])
-    return { ok: true }
+  const studioApi = createStudioApi(() => join(channelHome(), 'openfilm-studio'))
+  registerFilmChatIpc({
+    ipcMain, api: studioApi, turns: createStudioTurns(studioApi),
+    projectFolder: () => loadProjectFolder(openfilmPackageDir(dirname(fileURLToPath(import.meta.url)))),
+    reveal: (path) => shell.showItemInFolder(path),
+    trash: (path) => shell.trashItem(path),
+    log: studioLog,
   })
-  ipcMain.handle('desktop:chat:ref-image', (_e, p: unknown) => {
-    const q = p as { project?: unknown; turnId?: string; n?: number; bytes?: ArrayBuffer }
-    return filmChat.saveRefImage(chatProject(p), String(q.turnId ?? ''), Number(q.n ?? 0), bytesOf(q.bytes))
-  })
-  ipcMain.handle('desktop:chat:attachment', (_e, p: unknown) => {
-    const q = p as { project?: unknown; name?: string; bytes?: ArrayBuffer }
-    return filmChat.saveAttachment(chatProject(p), String(q.name ?? 'file'), bytesOf(q.bytes))
-  })
-  ipcMain.handle('desktop:chat:paths', (_e, p: unknown) => filmChat.describePaths((p as { paths?: string[] } | null)?.paths ?? []))
-  ipcMain.handle('desktop:chat:unsaved', (_e, p: unknown) => {
-    const q = (p ?? {}) as { project?: unknown; except?: unknown }
-    return filmChat.unsavedTurns(chatProject(p), Array.isArray(q.except) ? q.except.map(String) : [])
-  })
-  ipcMain.handle('desktop:chat:log', (_e, p: unknown) => {
-    const q = (p ?? {}) as { project?: unknown; turnId?: unknown; since?: { events: number; calls: number; callsFile: number } }
-    const since = q.since && typeof q.since === 'object' && typeof (q.since as { events?: unknown }).events === 'number' ? q.since : undefined
-    return filmChat.log(chatProject(p), String(q.turnId ?? ''), since)
-  })
-  ipcMain.handle('desktop:chat:snapshot', (_e, p: unknown) => {
-    const q = p as { project?: unknown; turnId?: string }
-    return turnChanges.begin(chatProject(p), String(q.turnId ?? '')).then(() => ({ ok: true }))
-  })
-  ipcMain.handle('desktop:chat:changes', (_e, p: unknown) => {
-    const q = p as { project?: unknown; turnId?: string }
-    return turnChanges.settle(chatProject(p), String(q.turnId ?? ''))
-  })
-  /* 撤销一轮(0.3 官方语义): 新增进系统回收站、改动/删除写回开工前样子; 快照不在=gone(聊天侧如实提示) */
-  ipcMain.handle('desktop:chat:undo', (_e, p: unknown) => {
-    const q = p as { project?: unknown; turnId?: string }
-    return turnChanges.undo(chatProject(p), String(q.turnId ?? ''))
-  })
-  ipcMain.handle('desktop:chat:reveal', (_event, payload: unknown) => {
-    const project = chatProject(payload)
-    const turnId = String((payload as { turnId?: unknown } | null)?.turnId ?? '')
-    shell.showItemInFolder(join(project, '.film'))
-    void turnId
-    return { ok: true }
+  registerFilmConversations({
+    ipcMain, api: studioApi,
+    working: () => filmAgentManager?.runningTurns().map((turn) => turn.cwd) ?? [],
+    trash: (path) => shell.trashItem(path),
+    told: (projectId) => {
+      const view = studioView
+      if (view !== null && !view.webContents.isDestroyed()) view.webContents.send('desktop:conversations:changed', { projectId })
+    },
+    log: studioLog,
   })
   ipcMain.handle('desktop:prefs', async () => {
     const home = channelHome()

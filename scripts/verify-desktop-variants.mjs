@@ -37,6 +37,16 @@ const allowedTintinAdditions = new Set([
   'tintin/film-chat.ts',
   'tintin/film-model-calls.ts',
   'tintin/film-turn-changes.ts',
+  // TinTin-only film chat IPC face + conversation manager + Studio server API
+  // adapter + project folder (.film → .openfilm) migrated out of main-hook
+  // (2026-12-12 OpenFilm 0.5.5 upgrade, iron rule 4 shrink; see tintin-openfilm-port.md).
+  'tintin/film-project-dir.ts',
+  'tintin/film-chat-ipc.ts',
+  'tintin/film-conversations.ts',
+  'tintin/film-studio-api.ts',
+  // Studio teardown at quit (supervisor first, then its worker: the supervisor
+  // restarts a killed worker a second later), moved out of main-hook.
+  'tintin/film-studio-stop.ts',
   // TinTin channel-only update bridge: GitHub Releases check and installer
   // download (the shared fixed dshdesktop.cn endpoints do not serve tintin).
   'tintin/tintin-update-check.ts',

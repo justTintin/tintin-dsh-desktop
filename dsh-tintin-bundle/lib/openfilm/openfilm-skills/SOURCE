@@ -1,2 +1,6 @@
 https://github.com/openfilm/skills/commit/702f16944c14d64a87fc5149cb865bd5c95c895f
 Copied by `pnpm skills:sync`. Change the skills in https://github.com/openfilm/skills, not here.
+TinTin patch (2026-12-12, with OpenFilm 0.4.0 → 0.5.5): the command names in the ten SKILL.md files follow the
+0.5.5 CLI — `npx openfilm get` → `npx openfilm media get`, `npx openfilm look` → `npx openfilm film look`
+(11 places); nothing else differs from the commit above. `npx openfilm capture` (screen-demo) is the upstream
+text's own and names a command OpenFilm has not shipped since 2026-10-18; it is left as it is.

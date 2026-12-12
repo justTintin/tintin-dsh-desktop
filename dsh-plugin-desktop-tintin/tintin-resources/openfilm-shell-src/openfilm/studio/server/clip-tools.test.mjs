@@ -11,7 +11,7 @@ import { probe } from './derived.mjs';
 function project() {
   const root = mkdtempSync(join(tmpdir(), 'clip-tools-'));
   mkdirSync(join(root, 'assets'));
-  mkdirSync(join(root, '.film'));
+  mkdirSync(join(root, '.openfilm'));
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:d=2:r=24', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:d=2:r=24',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', join(root, 'assets/clip.mp4')]);
   return root;
@@ -46,6 +46,21 @@ test('a clip: a part cut out, its sound alone, cropped to a shape, its shots whe
   assert.deepEqual([whole.width, whole.height, whole.audio], [320, 180, true]);
   await assert.rejects(clipTool(root, { op: 'trim', path: '../outside.mp4', from: 0, to: 1 }));
   await assert.rejects(clipTool(root, { op: 'spin', path: 'assets/clip.mp4' }), /op:/);
+});
+
+test('two at once on one clip (two conversations, say) never get one name, and a name is free again once its file is there', async (t) => {
+  const root = project();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [a, b] = await Promise.all([
+    clipTool(root, { op: 'trim', path: 'assets/clip.mp4', from: 0, to: 1 }),
+    clipTool(root, { op: 'trim', path: 'assets/clip.mp4', from: 2, to: 4 }),
+  ]);
+  /* whichever is ready first takes the first name */
+  assert.deepEqual([...a.paths, ...b.paths].sort(), ['assets/clip-trim-2.mp4', 'assets/clip-trim.mp4']);
+  assert.ok(Math.abs((await probe(root, a.paths[0])).duration - 1) < 0.15, 'each its own part');
+  assert.ok(Math.abs((await probe(root, b.paths[0])).duration - 2) < 0.15);
+  rmSync(join(root, 'assets/clip-trim.mp4'));
+  assert.deepEqual((await clipTool(root, { op: 'trim', path: 'assets/clip.mp4', from: 0, to: 1 })).paths, ['assets/clip-trim.mp4'], 'let go once made');
 });
 
 test('shots begin where a clip changes far more than its usual, at least 0.7 s apart; a single long shot is spaced evenly', () => {

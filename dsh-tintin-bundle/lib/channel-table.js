@@ -132,6 +132,12 @@ export function createChannelTable(deps) {
         return isExpectedOfflineError(err) ? null : { error: err?.message ?? String(err) }
       }
     },
+    // env:serverUrl — 解析链现值回显(2026-12-12 用户裁决:客户端不再承载 TinTin
+    // 服务端配置,设置卡/向导已撤)。渲染层经它读「当前生效地址」(第一位=视频剪辑
+    // 「自定义服务」的 providers.json 地址,回退=存量存储),开机工作区 ensure 的门用它。
+    'env:serverUrl': () => {
+      try { return { url: String(getServerUrl() || '') } } catch { return { url: '' } }
+    },
     // env:serverPing — 服务端连通探测+地址回显（SRC env-ipc.js pingServer 契约 {online,url,status?,latencyMs?}，永不 reject）；渲染层经它拿媒体直连基址。
     // 2026-10-26 链路修复: 离线分支补 error 字段(ECONNREFUSED 等 + 实际探测的 url)
     // —— 此前 UI 只拿到 {online:false}，「为什么不通、试的是哪个地址」完全不可见，

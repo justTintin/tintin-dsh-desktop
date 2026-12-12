@@ -48,7 +48,7 @@ const browsersDir = join(resourcesDir, 'playwright-browsers')
 const threeDir = join(resourcesDir, 'openfilm-libs', 'three')
 
 const NODE_VERSION = process.env.TINTIN_NODE_VERSION ?? '22.23.2'
-const OPENFILM_VERSION = process.env.TINTIN_OPENFILM_VERSION ?? '0.4.0'
+const OPENFILM_VERSION = process.env.TINTIN_OPENFILM_VERSION ?? '0.5.5'
 const THREE_VERSION = process.env.TINTIN_THREE_VERSION ?? '0.184.0'
 /** three package paths → vendored paths (the loaders' own relative imports stay valid). */
 const THREE_FILES = [
@@ -121,7 +121,19 @@ if (!existsSync(npmCli)) {
       `openfilm@${OPENFILM_VERSION}`, '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error'],
     { cwd: openfilmDir, stdio: 'inherit', env: { ...process.env, npm_config_registry: registry } })
     installed = res.status === 0 && existsSync(join(openfilmDir, 'node_modules', 'openfilm', 'package.json'))
-    if (installed) break
+    if (installed) {
+      /* 重新安装=运行时版本变了: 原厂编辑器 dist 随之换代。壳构建留存的那份「原厂 dist」(dist.stock, 恢复用)
+         是旧版的, 且此后包内的 dist 会被壳构建覆盖、再也取不到新原厂 —— 所以趁 dist 还是原厂的样子,
+         把旧的 dist.stock 清掉, 让下一次壳构建重新留存(2026-12-12 随 0.5.5 升级)。仅工作区模式。 */
+      if (!packagedMode) {
+        const stock = join(repoRoot, 'dsh-tintin-bundle', 'openfilm-shell', 'dist.stock')
+        if (existsSync(stock)) {
+          rmSync(stock, { recursive: true, force: true })
+          console.log(`openfilm reinstalled: stale stock editor dist removed (${stock}) — the next shell build keeps the new one`)
+        }
+      }
+      break
+    }
   }
   if (!installed) {
     console.error('openfilm install failed from all registries — set TINTIN_OPENFILM_VERSION')
@@ -149,19 +161,41 @@ if (existsSync(wsSkills)) {
 
 // 2c. TinTin 一等 provider（2026-11-09 用户裁决：TinTin 服务=内置连接服务，不借 OpenAI 外皮）：
 // 源文件在 dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs（tracked）；npm install 重置整个
-// openfilm 包，因此每次 fetch 后重拷并重挂 index.mjs（幂等，含 install 跳过时）。
+// openfilm 包，因此每次 fetch 后重拷并挂进 providers/index.mjs（幂等，含 install 跳过时）。
 // 路径改为脚本相对(2026-11-17 修复③)：scripts/.. = bundle 根,工作区与打包应用两模式通用。
+// 2026-12-12 随 OpenFilm 0.4.0→0.5.5：index.mjs 的结构变了 —— 没有 keenable.mjs 和 BUILT_IN 数组了，
+// 服务 = 插件带入的(SHIPPED) + 内核的(KERNEL: openfilm, local) 组成 BASE，freshProviders 每次按 BASE
+// 重建清单，所以挂载点是「import 行 + BASE 数组」两处。锚点对不上 = 立刻报错退出：0.4 的两个锚点串
+// 在 0.5.5 上都不存在，旧写法（对不上就不改）会让 TinTin 服务悄悄消失而脚本照样报 OK。
 const tintinSrc = join(scriptDir, '..', 'lib', 'openfilm', 'providers', 'tintin.mjs')
 const tintinDst = join(openfilmDir, 'node_modules', 'openfilm', 'studio', 'server', 'providers', 'tintin.mjs')
 const tintinIdx = join(openfilmDir, 'node_modules', 'openfilm', 'studio', 'server', 'providers', 'index.mjs')
-if (existsSync(tintinSrc) && existsSync(tintinIdx)) {
+const TINTIN_IMPORT = "import tintin from './tintin.mjs';"
+const IMPORT_AT = "import local from './local.mjs';"
+const BASE_AT = 'const BASE = [...SHIPPED, ...KERNEL];'
+const BASE_WITH = 'const BASE = [...SHIPPED, openfilm, tintin, local];'
+const tintinFailed = (why) => {
+  console.error(`tintin provider: ${why} —— TinTin 服务端不会出现在视频剪辑的连接服务里`)
+  process.exitCode = 1
+}
+if (!existsSync(tintinSrc)) tintinFailed(`源文件不在 ${tintinSrc}`)
+else if (!existsSync(tintinIdx)) tintinFailed(`openfilm 包里没有 providers/index.mjs（${tintinIdx}）`)
+else {
   copyFileSync(tintinSrc, tintinDst)
   let idx = readFileSync(tintinIdx, 'utf8')
-  const importLine = "import keenable from './keenable.mjs';"
-  if (!idx.includes("from './tintin.mjs'")) idx = idx.replace(importLine, `${importLine}\nimport tintin from './tintin.mjs';`)
-  if (!idx.includes('openfilm, tintin, local')) idx = idx.replace('keenable, openfilm, local]', 'keenable, openfilm, tintin, local]')
-  writeFileSync(tintinIdx, idx)
-  console.log('tintin provider vendored + registered in providers/index.mjs')
+  if (!idx.includes(TINTIN_IMPORT)) {
+    if (!idx.includes(IMPORT_AT) || !idx.includes(BASE_AT)) {
+      tintinFailed(`providers/index.mjs 的挂载点对不上（OpenFilm ${OPENFILM_VERSION} 的结构又变了？）—— 缺: ${!idx.includes(IMPORT_AT) ? IMPORT_AT : ''} ${!idx.includes(BASE_AT) ? BASE_AT : ''}`)
+    } else {
+      idx = idx.replace(IMPORT_AT, `${IMPORT_AT}\n${TINTIN_IMPORT}`).replace(BASE_AT, BASE_WITH)
+      writeFileSync(tintinIdx, idx)
+    }
+  }
+  /* 以落盘的结果为准复核，不以「改过」为准 */
+  const now = existsSync(tintinIdx) ? readFileSync(tintinIdx, 'utf8') : ''
+  if (now.includes(TINTIN_IMPORT) && now.includes(BASE_WITH) && existsSync(tintinDst)) {
+    console.log('tintin provider vendored + registered in providers/index.mjs')
+  } else if (!process.exitCode) tintinFailed('挂载后复核未通过')
 }
 // 3. Playwright browsers — the build matching the vendored playwright-core,
 // into PLAYWRIGHT_BROWSERS_PATH so the packaged app never first-run-downloads.

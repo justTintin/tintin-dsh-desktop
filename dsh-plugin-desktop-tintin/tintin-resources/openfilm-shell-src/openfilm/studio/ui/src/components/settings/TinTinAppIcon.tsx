@@ -1,5 +1,3 @@
-import React from 'react';
-
 /*
  * TinTin (2026-12-11): the application's own icon, for the TinTin智能体 row in Settings → Agents and its connection
  * help dialog. Same graphic as the chat tree's BrandLogo (the channel's canonical build/app-icon.png, 128px), inlined

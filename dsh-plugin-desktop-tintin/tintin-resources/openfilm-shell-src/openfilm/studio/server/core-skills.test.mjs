@@ -22,15 +22,19 @@ test("Studio lists OpenFilm's own skills first, in their order, installed, and o
     body: body ? JSON.stringify(body) : undefined,
   });
   const listed = async () => (await (await api('/api/skills')).json()).skills;
-  const core = (await listed()).slice(0, 4);
-  assert.deepEqual(core.map((s) => [s.uid, s.as, s.core, s.installed]), [
-    ['openfilm/film', 'openfilm-film', true, true], ['openfilm/media', 'openfilm-media', true, true], ['openfilm/canvas', 'openfilm-canvas', true, true],
-    /* the color workbench is off until the person turns it on: its skill is listed, off with its plugin, and no agent calls it */
-    ['openfilm/color', undefined, true, true],
-  ]);
+  const skills = await listed();
+  const core = skills.filter((s) => s.core);
+  assert.deepEqual(core.map((s) => [s.uid, s.as, s.installed]), [
+    ['openfilm/film', 'openfilm-film', true], ['openfilm/cut', 'openfilm-cut', true], ['openfilm/media', 'openfilm-media', true],
+    ['openfilm/canvas', 'openfilm-canvas', true], ['openfilm/browser', undefined, true],
+    ['openfilm/blender', undefined, true], ['openfilm/davinci-resolve', undefined, true],
+  ], 'the browser and the connectors on this computer not got yet: their skills listed, given to no agent');
   assert.equal(core[0].shown.title['zh-CN'], '影片');
-  assert.deepEqual([core[3].off, core[3].plugin], [true, 'color']);
-  assert.ok((await listed()).slice(4).every((s) => !s.core), 'the library\'s are not');
+  assert.deepEqual(skills.slice(0, core.length), core, 'OpenFilm’s own skills precede the library’s');
+  /* a skill whose plugin is off is listed without an agent command, as its plugin's, until the plugin is on again */
+  assert.equal((await api('/api/plugins/canvas', { method: 'PUT', body: { on: false } })).status, 200);
+  assert.deepEqual((await listed()).filter((s) => s.uid === 'openfilm/canvas').map((s) => [s.uid, s.as, s.off, s.plugin])[0], ['openfilm/canvas', undefined, true, 'canvas']);
+  assert.equal((await api('/api/plugins/canvas', { method: 'PUT', body: { on: true } })).status, 200);
   assert.equal((await api('/api/skills/openfilm%2Fcanvas/on', { method: 'PUT', body: { on: false } })).status, 200);
   assert.equal((await listed()).find((s) => s.uid === 'openfilm/canvas').off, true);
   assert.equal((await api('/api/skills/openfilm%2Fcanvas/installed', { method: 'PUT', body: { installed: false } })).status, 404, 'never uninstalled');

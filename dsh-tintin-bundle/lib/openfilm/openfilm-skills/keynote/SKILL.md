@@ -23,7 +23,7 @@ proof, so the viewer leaves knowing what it is and wanting it. Surprise us; the 
 
 OpenFilm's own headless browser captures the live product with nothing to install: `npx openfilm capture --help`.
 Anything you can make pictures and motion with: the web platform and any library on it, Blender or any renderer whose
-output becomes a clip, any font whose license allows it, music and sound from `npx openfilm get`, your own built-in
+output becomes a clip, any font whose license allows it, music and sound from `npx openfilm media get`, your own built-in
 tools, and services the person has keys for. OpenFilm's own rules still hold: the picture at t depends on t alone, a
 page has no sound, and what you render elsewhere enters as a clip under `assets/` with the script that made it. Ask
 before downloading anything large onto the person's computer.

@@ -583,7 +583,12 @@
       },
       {
         "from": "tintin-resources/openfilm",
-        "to": "openfilm"
+        "to": "openfilm",
+        "filter": [
+          "**/*",
+          "!playwright-browsers",
+          "!playwright-browsers/**"
+        ]
       },
       {
         "from": "tintin-resources/openfilm/node_modules",

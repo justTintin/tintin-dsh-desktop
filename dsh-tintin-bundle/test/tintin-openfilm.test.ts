@@ -2,15 +2,15 @@
 // （lib/openfilm/*：providers.json 注入、Studio 地址解析/运行时定位）。
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mergeTinTinProvider, mergeTinTinService, syncProvidersAt, syncProvidersFile, TINTIN_SERVICE_ID } from '../lib/openfilm/providers-seed.js'
 import {
-  adoptedUrlLiveness, editorFingerprint, lastStudioProject, parseStudioAddress, parseStudioProject, readStudioRun, reconcileStudioInstance, resolveOpenfilmRuntime, seedStudioRecents, serverServesOwnedEditor, studioEnv, studioPageUrl,
+  adoptedUrlLiveness, editorFingerprint, ensureStudioBrowser, lastStudioProject, parseStudioAddress, parseStudioProject, readStudioRun, reconcileStudioInstance, renderArgs, resolveOpenfilmRuntime, seedStudioRecents, serverServesOwnedEditor, studioBrowser, studioEnv, studioPageUrl,
 } from '../lib/openfilm/studio-runtime.js'
 import { syncOpenfilmLibs, THREE_FILES, threeLibDir } from '../lib/openfilm/libs-sync.js'
 import { restoreOpenfilmLibraryPrefs, syncOpenfilmLibrary } from '../lib/openfilm/library-sync.js'
-import { createOpenfilmChannels } from '../lib/openfilm/plugin.js'
+import { createOpenfilmChannels, STUDIO_BROWSER_PENDING } from '../lib/openfilm/plugin.js'
 
 const tmpDirs: string[] = []
 const tempDir = () => {
@@ -19,7 +19,14 @@ const tempDir = () => {
   return dir
 }
 afterEach(() => {
-  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of tmpDirs.splice(0)) {
+    /* 被测代码本应整树停掉假安装进程;用例失败时也别让它的占位孙进程留在这台机器上 */
+    const pidFile = join(dir, 'openfilm', 'node_modules', 'playwright-core', 'grandchild.pid')
+    if (existsSync(pidFile)) {
+      try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch { /* 已不在 */ }
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 describe('providers-seed', () => {
@@ -80,6 +87,14 @@ describe('studio-runtime', () => {
     expect(studioPageUrl({ origin: 'http://127.0.0.1:4747', key: 'k 1' }))
       .toBe('http://127.0.0.1:4747/open?key=k%201')
     expect(studioPageUrl(null)).toBe('')
+  })
+
+  it('renderArgs 是 0.5.5 的 `openfilm film render`: 输出路径走 --out, 帧率走 --fps', () => {
+    /* 0.4 的顶层 `openfilm render` 在 0.5.5 上报 Unknown option / 退出码 2; 位置参数是时间区间, 不是输出路径 */
+    expect(renderArgs()).toEqual(['film', 'render'])
+    expect(renderArgs({ out: 'out/final.mp4', fps: 29.97 })).toEqual(['film', 'render', '--out', 'out/final.mp4', '--fps', '29.97'])
+    expect(renderArgs({ out: 'final.mp4' })).toEqual(['film', 'render', '--out', 'final.mp4'])
+    expect(renderArgs({ fps: 0, out: '' })).toEqual(['film', 'render'])
   })
 
   it('readStudioRun 读 ~/.openfilm/run.json', () => {
@@ -444,14 +459,17 @@ describe('openfilm project files / import channels', () => {
     writeFileSync(join(project, 'assets', 'a.png'), 'png')
     mkdirSync(join(project, 'pages'), { recursive: true })
     writeFileSync(join(project, 'pages', 'title.html'), '<p>x</p>')
-    mkdirSync(join(project, '.film', 'cache'), { recursive: true })
-    writeFileSync(join(project, '.film', 'cache', 'x.png'), 'x')
+    /* Studio 的文件夹: 0.5 起 .openfilm(官方 PROJECT_DIR), .film 是升级前的 —— 两个都不进 @ 清单 */
+    for (const own of ['.openfilm', '.film']) {
+      mkdirSync(join(project, own, 'cache'), { recursive: true })
+      writeFileSync(join(project, own, 'cache', 'x.png'), 'x')
+    }
     mkdirSync(join(project, 'node_modules'), { recursive: true })
     writeFileSync(join(project, 'node_modules', 'x.js'), 'x')
     return project
   }
 
-  it('lists film project files, skipping .film/node_modules', async () => {
+  it('lists film project files, skipping .openfilm/.film/node_modules', async () => {
     const project = makeProject()
     const result = await channels['openfilm:projectFiles']([{ project }])
     const paths = result.files.map((file) => file.path)
@@ -460,6 +478,7 @@ describe('openfilm project files / import channels', () => {
     expect(paths).toContain('assets/a.png')
     expect(paths).toContain('pages/title.html')
     expect(result.files.find((file) => file.path === 'assets/a.png').size).toBe(3)
+    expect(paths.some((file) => file.startsWith('.openfilm'))).toBe(false)
     expect(paths.some((file) => file.startsWith('.film'))).toBe(false)
     expect(paths.some((file) => file.startsWith('node_modules'))).toBe(false)
   })
@@ -480,16 +499,16 @@ describe('openfilm project files / import channels', () => {
     expect(result.error).toMatch(/film\.html/)
   })
 
-  it('saves a reference picture as .film/refs/<turn>-<n>.jpg and validates input', async () => {
+  it('saves a reference picture as .openfilm/refs/<turn>-<n>.jpg and validates input', async () => {
     const project = makeProject()
     const base64 = Buffer.from('fake-jpeg-bytes').toString('base64')
     const saved = await channels['openfilm:saveRefImage']([{ project, turnId: 'local-abc', n: 2, base64 }])
-    expect(saved.path).toBe('.film/refs/local-abc-2.jpg')
-    expect(readFileSync(join(project, '.film', 'refs', 'local-abc-2.jpg'), 'utf8')).toBe('fake-jpeg-bytes')
+    expect(saved.path).toBe('.openfilm/refs/local-abc-2.jpg')
+    expect(readFileSync(join(project, '.openfilm', 'refs', 'local-abc-2.jpg'), 'utf8')).toBe('fake-jpeg-bytes')
     // 非法输入：路径穿越被消毒成安全文件名（不报错也不越界）/ 坏序号 / 空图报错
     const sanitized = await channels['openfilm:saveRefImage']([{ project, turnId: '../evil', n: 1, base64 }])
-    expect(sanitized.path).toBe('.film/refs/evil-1.jpg')
-    expect(existsSync(join(project, '.film', 'refs', 'evil-1.jpg'))).toBe(true)
+    expect(sanitized.path).toBe('.openfilm/refs/evil-1.jpg')
+    expect(existsSync(join(project, '.openfilm', 'refs', 'evil-1.jpg'))).toBe(true)
     expect((await channels['openfilm:saveRefImage']([{ project, turnId: 't', n: 0, base64 }])).error).toBeTruthy()
     expect((await channels['openfilm:saveRefImage']([{ project, turnId: 't', n: 1, base64: '' }])).error).toBeTruthy()
   })
@@ -634,4 +653,141 @@ describe('restoreOpenfilmLibraryPrefs（1119 裁决：官方家 prefs 注入撤�
     expect(restoreOpenfilmLibraryPrefs({ homeDir: home }).status).toBe('absent')
     expect(prefsOf(home).projectsFolder).toBe('D:\mine')
   })
+})
+
+/* 无头壳门(2026-12-12 随 OpenFilm 0.5.5 升级):拉起 Studio 前先有无头壳。0.4→0.5.5 换了 Chromium 版本,升级
+   机器的通道 home 里只有旧版;运行时在 45s 启动超时里自己走主源下载,被限速的链路每次都超时。 */
+describe('ensureStudioBrowser（0.5.5 运行时画页面用的无头壳）', () => {
+  const MIRROR = 'https://cdn.npmmirror.com/binaries/playwright'
+  /* 假的 playwright-core cli.js:每次调用取 plan.json 的下一步(hang = 留一个 detached 孙进程后一直跑,ok = 落盘
+     7 号无头壳,其余 = 退出码 3),并把 `<参数>@<下载源>` 追加进 calls.log */
+  const FAKE_PLAYWRIGHT = `
+const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { spawn } = require('node:child_process')
+const { join } = require('node:path')
+const here = __dirname
+const directory = process.env.PLAYWRIGHT_BROWSERS_PATH
+const log = join(here, 'calls.log')
+appendFileSync(log, process.argv.slice(2).join(' ') + '@' + (process.env.PLAYWRIGHT_DOWNLOAD_HOST ?? 'primary') + '\\n')
+const step = JSON.parse(readFileSync(join(here, 'plan.json'), 'utf8'))[readFileSync(log, 'utf8').trim().split('\\n').length - 1] ?? 'fail'
+if (step === 'hang') {
+  const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true })
+  writeFileSync(join(here, 'grandchild.pid'), String(grandchild.pid))
+  setInterval(() => {}, 1000)
+} else if (step === 'ok') {
+  const dir = join(directory, 'chromium_headless_shell-7')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '')
+} else process.exitCode = 3
+`
+  /* 一份运行时布局:清单要 7 号无头壳,浏览器目录是空的 */
+  const seedRuntime = () => {
+    const root = tempDir()
+    const playwright = join(root, 'openfilm', 'node_modules', 'playwright-core')
+    mkdirSync(join(root, 'openfilm', 'bin'), { recursive: true })
+    mkdirSync(join(root, 'openfilm', 'node_modules', 'openfilm', 'bin'), { recursive: true })
+    /* 空的 node 占位:让 resolveOpenfilmRuntime 认这份假运行时(不落到开发机的 staging),真去执行会报错 */
+    writeFileSync(join(root, 'openfilm', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'), '')
+    writeFileSync(join(root, 'openfilm', 'node_modules', 'openfilm', 'bin', 'openfilm.mjs'), '')
+    mkdirSync(playwright, { recursive: true })
+    writeFileSync(join(playwright, 'browsers.json'), JSON.stringify({ browsers: [{ name: 'chromium', revision: '7' }, { name: 'chromium-headless-shell', revision: '7' }] }))
+    writeFileSync(join(playwright, 'cli.js'), FAKE_PLAYWRIGHT)
+    const browsers = join(root, 'browsers')
+    mkdirSync(browsers, { recursive: true })
+    return {
+      root,
+      browsers,
+      marker: join(browsers, 'chromium_headless_shell-7', 'INSTALLATION_COMPLETE'),
+      runtime: { root, node: process.execPath, cli: join(root, 'openfilm', 'node_modules', 'openfilm', 'bin', 'openfilm.mjs'), browsers },
+      plan: (steps: string[]) => writeFileSync(join(playwright, 'plan.json'), JSON.stringify(steps)),
+      grandchildPid: () => Number(readFileSync(join(playwright, 'grandchild.pid'), 'utf8')),
+      calls: () => (existsSync(join(playwright, 'calls.log')) ? readFileSync(join(playwright, 'calls.log'), 'utf8').trim().split('\n') : []),
+    }
+  }
+  const landed = (marker: string) => {
+    mkdirSync(dirname(marker), { recursive: true })
+    writeFileSync(marker, '')
+  }
+  const gone = async (pid: number) => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      try { process.kill(pid, 0) } catch { return true }
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    return false
+  }
+
+  it('studioBrowser 按运行时自带清单的版本认就位标记:别的版本不算;目录或清单说不清时不拦', () => {
+    const test = seedRuntime()
+    const env = { PLAYWRIGHT_BROWSERS_PATH: test.browsers }
+    expect(studioBrowser(test.runtime, env)).toEqual({ ready: false, marker: test.marker, cli: join(test.root, 'openfilm', 'node_modules', 'playwright-core', 'cli.js') })
+    landed(join(test.browsers, 'chromium_headless_shell-1228', 'INSTALLATION_COMPLETE'))
+    expect(studioBrowser(test.runtime, env).ready).toBe(false)
+    landed(test.marker)
+    expect(studioBrowser(test.runtime, env).ready).toBe(true)
+    expect(studioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: undefined }).ready).toBe(true)
+    writeFileSync(join(test.root, 'openfilm', 'node_modules', 'playwright-core', 'browsers.json'), '{')
+    expect(studioBrowser(test.runtime, env).ready).toBe(true)
+  })
+
+  it('已就位:立即放行,不拉起任何安装', async () => {
+    const test = seedRuntime()
+    test.plan(['fail'])
+    landed(test.marker)
+    await expect(ensureStudioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: test.browsers })).resolves.toEqual({ ready: true, waitedMs: 0 })
+    expect(test.calls()).toEqual([])
+  })
+
+  it('没就位:自己从镜像装无头壳(就是运行时画页面要的那一个)', async () => {
+    const test = seedRuntime()
+    test.plan(['ok'])
+    await expect(ensureStudioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: test.browsers })).resolves.toMatchObject({ ready: true })
+    expect(test.calls()).toEqual([`install chromium-headless-shell@${MIRROR}`])
+    expect(existsSync(test.marker)).toBe(true)
+  })
+
+  it('主进程的补齐先装好:等到标记就走,自己拉起的那一份整树停掉', async () => {
+    const test = seedRuntime()
+    test.plan(['hang'])
+    const timer = setTimeout(() => landed(test.marker), 800)
+    const startedAt = Date.now()
+    await expect(ensureStudioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: test.browsers }, { timeoutMs: 8000 })).resolves.toMatchObject({ ready: true })
+    clearTimeout(timer)
+    expect(Date.now() - startedAt).toBeLessThan(4000)
+    expect(await gone(test.grandchildPid())).toBe(true)
+  })
+
+  it('到上限还没好:照实报未就位,整树停掉自己拉起的安装,之后不再有任何落盘', async () => {
+    const test = seedRuntime()
+    test.plan(['hang'])
+    const startedAt = Date.now()
+    await expect(ensureStudioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: test.browsers }, { timeoutMs: 700 })).resolves.toMatchObject({ ready: false })
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(600)
+    expect(await gone(test.grandchildPid())).toBe(true)
+    expect(existsSync(test.marker)).toBe(false)
+  })
+
+  it('自己的安装先失败了:给主进程那一份 2s,然后照实报未就位', async () => {
+    const test = seedRuntime()
+    test.plan(['fail'])
+    const startedAt = Date.now()
+    await expect(ensureStudioBrowser(test.runtime, { PLAYWRIGHT_BROWSERS_PATH: test.browsers })).resolves.toMatchObject({ ready: false })
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1800)
+  })
+
+  it('两个打开通道:无头壳没就位就报「尚未就位」,不进 Studio 启动', async () => {
+    const test = seedRuntime()
+    test.plan(['fail'])
+    vi.stubEnv('TINTIN_BIN_DIR', join(test.root, 'bin'))
+    vi.stubEnv('PLAYWRIGHT_BROWSERS_PATH', test.browsers)
+    try {
+      /* 运行时的 node.exe 不存在:真进了 startStudio 会报「OpenFilm CLI 启动失败」,而不是下面这句 */
+      const channels = createOpenfilmChannels({ sync: () => {} })
+      await expect(channels['openfilm:studio']({})).resolves.toEqual({ error: STUDIO_BROWSER_PENDING })
+      mkdirSync(join(test.root, 'film'), { recursive: true })
+      writeFileSync(join(test.root, 'film', 'film.html'), '')
+      await expect(channels['openfilm:openProject']([{ project: join(test.root, 'film') }])).resolves.toEqual({ error: STUDIO_BROWSER_PENDING })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }, 20_000)
 })

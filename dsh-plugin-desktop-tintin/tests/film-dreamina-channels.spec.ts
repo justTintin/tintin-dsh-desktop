@@ -11,18 +11,19 @@ import {
 } from '../src/tintin/film-dreamina-channels.ts'
 
 type Handler = (event: unknown, payload: unknown) => Promise<Record<string, unknown>>
+type EnsureCli = (options?: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>
 const dirs: string[] = []
 const fakeHome = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'film-dreamina-'))
   dirs.push(dir)
   return dir
 }
-const capture = (channelHome: string): Handler => {
+const capture = (channelHome: string, ensureCli?: EnsureCli): Handler => {
   let handler: Handler | null = null
   const ipcMain = { handle: (channel: string, fn: Handler) => {
     if (channel === FILM_DREAMINA_CHANNEL) handler = fn
   } } as unknown as IpcMain
-  registerFilmDreaminaChannels({ ipcMain, channelHome })
+  registerFilmDreaminaChannels({ ipcMain, channelHome, ...(ensureCli ? { ensureCli } : {}) })
   if (!handler) throw new Error('dreamina channel not registered')
   return handler
 }
@@ -63,5 +64,40 @@ describe('film dreamina channels', () => {
     expect(filmDreaminaSkillsDir(home)).toBe(join(home, 'film-skills', 'dreamina'))
     const h = capture(home)
     expect(await h({}, { action: 'skill-get' })).toMatchObject({ ok: true, installed: false })
+  })
+
+  // 2026-12-12 用户报障「登录即梦按钮点不了,也无法处理」:官方源路径已变,装配必失败,而失败原因
+  // 此前被丢弃——卡片只剩「将自动装配」一句和两个灰按钮。原因必须带回界面,且登录入口留作重试。
+  it('CLI 缺失且装配失败→status 带回原因,login-start 回一句说清楚(不去拉起不存在的 dreamina)', async () => {
+    const home = fakeHome()
+    process.env.DSH_HOME = home
+    const savedPath = process.env.PATH
+    process.env.PATH = '' // 让裸名 dreamina 必然找不到(本机装没装都不影响)
+    try {
+      let asked = 0
+      const failing: EnsureCli = async () => { asked += 1; return { ok: false, error: '即梦 CLI 装配失败:HTTP 404 ← https://example.invalid/dreamina_cli_windows_amd64.exe' } }
+      const h = capture(home, failing)
+      const status = await h({}, { action: 'status' })
+      expect(status.available).toBe(false)
+      expect(String(status.provisionError)).toContain('HTTP 404')
+      expect(status.preferInFilm).toBe(true)
+      const login = await h({}, { action: 'login-start' })
+      expect(login.ok).toBe(false)
+      expect(String(login.error)).toContain('即梦 CLI 自动装配失败:即梦 CLI 装配失败:HTTP 404')
+      expect(String(login.error)).not.toContain('ENOENT')
+      // 两次调用各试了一次装配——登录入口就是重试入口。
+      expect(asked).toBe(2)
+    } finally {
+      process.env.PATH = savedPath
+    }
+  })
+
+  it('界面源码契约:登录按钮不因 CLI 缺失而禁用,且显示装配失败的原因', () => {
+    const source = readFileSync(new URL('../tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/library/FilmDreaminaSkill.tsx', import.meta.url), 'utf8')
+    expect(source).toContain("disabled={busy} onClick={() => { void run('login-start'); }}")
+    expect(source).not.toContain("disabled={busy || !available} onClick={() => { void run('login-start'); }}")
+    expect(source).toContain('provisionError')
+    // 「安装技能」依赖官方 SKILL.md(随 CLI 一起装配),CLI 缺失时确实装不了——仍然禁用。
+    expect(source).toContain("disabled={busy || !available} onClick={() => { void run('skill-install'); }}")
   })
 })

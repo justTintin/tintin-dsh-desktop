@@ -1,8 +1,8 @@
 // @ts-check
 /**
- * `openfilm skills`, `openfilm skill <name>`, `openfilm skill add <address | folder>` and `openfilm skill remove
- * <name>` (src/skills.mjs): the skills a film can be made with, one read whole, one added to the person's own, one of
- * theirs moved to the trash. Each resolves to `{ ok, lines, usage? }`. Skills kept where they used to be are moved
+ * `openfilm skills`, `openfilm skill <name>…`, `openfilm skill add <address | folder>` and `openfilm skill
+ * remove <name>` (src/skills.mjs): the skills given here, some read whole, one added to
+ * the person's own, one of theirs moved to the trash. Each resolves to `{ ok, lines, usage? }`. Skills kept where they used to be are moved
  * first (migrateMySkills).
  *
  * Adding from an address is two steps for an app to show what came before it is kept: previewSkills fetches it into
@@ -12,45 +12,45 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { FILM_FILE } from './film-doc.mjs';
-import { addSkills, asRun, folderSize, skillsNamed, holdsSkills, migrateMySkills, mySkillsDir, readSkill, removeSkill, skillText, skillUid, skillsIn, usableSkills, PROJECT_SKILLS } from './skills.mjs';
+import { projectAround } from './project-folder.mjs';
+import { whereNow } from './system-prompt.mjs';
+import { addSkills, asRun, catalogueOrder, folderSize, skillsNamed, holdsSkills, migrateMySkills, mySkillsDir, offeredSkills, readSkill, removeSkill, skillText, skillUid, skillsIn, PROJECT_SKILLS } from './skills.mjs';
 
-/** The project around a folder (the nearest film.html above), or null. @param {string} from */
-export function projectAround(from) {
-  for (let up = resolve(from); up !== dirname(up); up = dirname(up)) if (existsSync(join(up, FILM_FILE))) return up;
-  return null;
-}
+/** The project around a folder (src/project-folder.mjs: the nearest above that Studio has, or that holds a film), or null. */
+export { projectAround };
 
 const SOURCE = { project: 'this project', mine: 'yours', official: 'installed' };
 /** where one came from, for the list: OpenFilm's own, the community's (by whose it is), yours, or this project's */
-const sourceOf = (/** @type {{ uid: string, source: keyof typeof SOURCE }} */ s) => (s.source !== 'official' ? SOURCE[s.source] : s.uid.startsWith('openfilm/') ? 'installed, OpenFilm\'s' : 'installed, community');
+const sourceOf = (/** @type {{ uid: string, source: keyof typeof SOURCE }} */ s, /** @type {Set<string>} */ core) => (core.has(s.uid) ? 'OpenFilm\'s, with its plugin'
+  : s.source !== 'official' ? SOURCE[s.source] : s.uid.startsWith('openfilm/') ? 'installed, OpenFilm\'s' : 'installed, community');
 /** a path as the person reads it: from the current folder when it is under it */
 const shown = (/** @type {string} */ p) => { const r = relative(process.cwd(), p); return r && !r.startsWith('..') ? r : p; };
 
 /**
- * `openfilm skills`: the skills the project around here (if any) can be made with: its own, the person's and the
- * ones installed from Discover, none they turned off (usableSkills).
- * @param {string} run
+ * `openfilm skills`: the skills given here, every one, as an agent's catalogue lists them (src/skills.mjs
+ * catalogueOrder): OpenFilm's own the plugins on bring, the project's own (if any), the person's and those installed;
+ * none that is off.
+ * @param {string} run @param {{ cwd?: string, words?: readonly string[], home?: string, mine?: string }} [o]
  */
-export function skillsCommand(run, { cwd = process.cwd() } = {}) {
+export function skillsCommand(run, { cwd = process.cwd(), words = [], home, mine } = {}) {
+  if (words.length) return { ok: false, usage: true, lines: [`${run} skills: it lists every skill given here, and takes no words (${words.join(' ')}).`] };
   migrateMySkills();
   const project = projectAround(cwd);
-  const skills = usableSkills({ project });
-  if (!skills.length) {
-    return { ok: true, lines: [`No skills installed. Install one from Discover in Studio's Skills, or \`${run} skill add <GitHub address or folder>\` adds one to yours (${shown(mySkillsDir())}).`] };
+  const offered = offeredSkills({ project, ...(home ? { home } : {}), ...(mine ? { mine } : {}) });
+  const given = catalogueOrder(offered);
+  const core = new Set(offered.core.map((s) => s.uid));
+  if (!given.length) {
+    return { ok: true, lines: [`No skills given here: no OpenFilm plugin is on and none is installed. Install one from Discover in Studio's Skills, or \`${run} skill add <GitHub address or folder>\` adds one to yours (${shown(mine ?? mySkillsDir())}).`] };
   }
   /* each by its uid, owner/name: two of the same name are told apart */
-  const width = Math.min(36, Math.max(...skills.map((s) => s.uid.length)));
+  const width = Math.min(36, Math.max(...given.map((s) => s.uid.length)));
+  const entry = (/** @type {typeof given[number]} */ s) => [
+    `  ${s.uid.padEnd(width)}  ${sourceOf(s, core)}${s.over ? ` (in place of the ${s.over.map((o) => SOURCE[o]).join(' and ')} one)` : ''}`,
+    ...(s.description ? [`  ${' '.repeat(width)}  ${s.description.replace(/\s+/g, ' ').trim()}`] : []),
+  ];
   return {
     ok: true,
-    lines: [
-      `Skills${project ? ' for this film' : ''}. \`${run} skill <owner/name>\` prints one: read it whole before you follow it.`,
-      '',
-      ...skills.flatMap((s) => [
-        `  ${s.uid.padEnd(width)}  ${sourceOf(s)}${s.over ? ` (in place of the ${s.over.map((o) => SOURCE[o]).join(' and ')} one)` : ''} · ${shown(s.folder)}`,
-        ...(s.description ? [`  ${' '.repeat(width)}  ${s.description}`] : []),
-      ]),
-    ],
+    lines: [`Skills given here${project ? ' for this film' : ''}. \`${run} skill <name>…\` prints them: read one whole before you follow it.`, '', ...given.flatMap(entry)],
   };
 }
 
@@ -96,13 +96,13 @@ const looked = (/** @type {import('./skills.mjs').Skill[]} */ found, /** @type {
  * @param {string} folder @param {{ mine?: string }} [opts]
  */
 export function previewFolder(folder, { mine = mySkillsDir() } = {}) {
-  /* a skill's SKILL.md stands for its folder */
-  const src = basename(folder) === 'SKILL.md' ? dirname(resolve(folder)) : resolve(folder);
+  /* a skill's SKILL.md, or a plugin's plugin.json, stands for its folder */
+  const src = basename(folder) === 'SKILL.md' || basename(folder) === 'plugin.json' ? dirname(resolve(folder)) : resolve(folder);
   const inside = relative(resolve(mine), src);
   if (!inside || (!inside.startsWith('..') && !isAbsolute(inside))) throw new Error('This folder is among your skills already.');
   let found = [];
   try { if (statSync(src).isDirectory()) found = skillsAt(src); } catch { /* not there */ }
-  if (!found.length) throw new Error(`There is no SKILL.md in ${folder}: it is not a skill.`);
+  if (!found.length) throw new Error(`There is no SKILL.md or plugin.json in ${folder}: it is not a skill or a plugin.`);
   return { folder: src, skills: looked(found, mine, { from: 'folder', address: src }) };
 }
 
@@ -143,13 +143,13 @@ export async function addSkillFrom(from, { cwd = process.cwd(), mine = mySkillsD
 }
 
 /**
- * `openfilm skill <name>`, or `openfilm skill add <address | folder>`.
+ * `openfilm skill <name>…`, or `openfilm skill add <address | folder>`, or `openfilm skill remove <name>`.
  * @param {string[]} args @param {string} run @param {Parameters<typeof addSkillFrom>[1]} [opts]
  */
 export async function skillCommand(args, run, opts = {}) {
   migrateMySkills();
   const [first, second] = args;
-  if (!first) return { ok: false, usage: true, lines: [`${run} skill <owner/name> prints a skill (a name alone when one skill has it); ${run} skill add <GitHub address or folder> adds one. ${run} skills lists them.`] };
+  if (!first) return { ok: false, usage: true, lines: [`${run} skill <owner/name>… prints skills (a name alone when one skill has it), several at once; ${run} skill add <GitHub address or folder> adds one. ${run} skills lists them.`] };
   if (first === 'add') {
     if (!second) return { ok: false, usage: true, lines: [`${run} skill add <GitHub address or folder>`] };
     try {
@@ -173,19 +173,33 @@ export async function skillCommand(args, run, opts = {}) {
     return gone ? { ok: true, lines: [`Moved ${second} to the trash: you can take it back from there.`] }
       : { ok: false, usage: true, lines: [`${run} skill remove: ${second} is not one of yours (${shown(opts.mine ?? mySkillsDir())}).`] };
   }
-  /* by its full name (owner/name); a name alone only when one skill has it */
-  const named = skillsNamed(first, { project: projectAround(opts.cwd ?? process.cwd()), ...(opts.mine ? { mine: opts.mine } : {}) });
-  if (named.length > 1) {
-    return { ok: false, usage: true, lines: [`${run} skill: ${named.length} skills are named ${first}. Name one by its full name:`, ...named.map((s) => `  ${run} skill ${s.uid}`)] };
+  /* each by its full name (owner/name); a name alone only when one skill has it. Several at once, each once: what a
+     task needs read in one go, a skill after those it builds on as they are named */
+  const where = { project: projectAround(opts.cwd ?? process.cwd()), ...(opts.mine ? { mine: opts.mine } : {}) };
+  const texts = [];
+  const wrong = [];
+  const seen = new Set();
+  /* only one given here: one turned off, or not installed, no agent reads */
+  const given = new Set(offeredSkills(where).given.map((s) => s.uid));
+  for (const name of args) {
+    const named = skillsNamed(name, where).filter((s) => given.has(s.uid));
+    if (named.length > 1) { wrong.push(`${run} skill: ${named.length} skills are named ${name}. Name one by its full name: ${named.map((s) => `\`${s.uid}\``).join(', ')}.`); continue; }
+    const skill = named[0];
+    if (!skill) {
+      wrong.push(`${run} skill: no skill ${name} is given here. \`${run} skills\` lists those that are.`);
+      continue;
+    }
+    if (seen.has(skill.uid)) continue;
+    seen.add(skill.uid);
+    /* its commands as the agent can type them here, as the system prompt's are */
+    texts.push(asRun(skillText(skill, whereNow()), run));
   }
-  const skill = named[0];
-  if (!skill) return { ok: false, usage: true, lines: [`${run} skill: no skill ${first}. \`${run} skills\` lists them.`] };
-  /* its commands as the agent can type them here, as the system prompt's are */
-  return { ok: true, lines: [asRun(skillText(skill), run)] };
+  if (!texts.length) return { ok: false, usage: true, lines: wrong };
+  return { ok: !wrong.length, ...(wrong.length ? { usage: true } : {}), lines: [texts.join('\n\n'), ...wrong] };
 }
 
 /** A skill on GitHub or GitLab, fetched into a folder of `into` (src/../studio/server/fetch-repo.mjs). */
 async function fetchSkill(/** @type {string} */ url, /** @type {string} */ into) {
-  const { fetchFilm, parseRepoUrl } = await import('../studio/server/fetch-repo.mjs');
-  return fetchFilm(parseRepoUrl(url), { library: into, skill: true });
+  const { fetchProject, parseRepoUrl } = await import('../studio/server/fetch-repo.mjs');
+  return fetchProject(parseRepoUrl(url), { library: into, skill: true });
 }

@@ -11,13 +11,14 @@ import { request } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentKeyOf, studioHome, studioKey } from './server/projects.mjs';
+import { projectAround } from '../src/project-folder.mjs';
 
 const MAIN = fileURLToPath(new URL('./server/main.mjs', import.meta.url));
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 /** A source checkout (Studio's editor source is here): git pull updates it, not npm. */
 export const FROM_SOURCE = existsSync(new URL('./ui/src', import.meta.url));
 
-/** @typedef {{ pid?: number, supervisor?: number, origin: string, filmOrigin: string, key: string, keyKind?: 'agent', version?: string, app?: boolean }} Running */
+/** @typedef {{ pid?: number, supervisor?: number, origin: string, pagesOrigin: string, key: string, keyKind?: 'agent', version?: string, app?: boolean }} Running */
 
 /** What a Studio says about itself, or null when nothing (or something else) answers at `origin`. */
 async function health(/** @type {string} */ origin, ms = 1500) {
@@ -45,8 +46,8 @@ export async function running() {
   const origin = `http://127.0.0.1:${Number.isInteger(given) && given > 0 ? given : 4747}`;
   const said = await health(origin);
   /* it says which home it serves as a hash of the path (the path itself is not told to anyone who asks) */
-  if (said?.home !== createHash('sha256').update(studioHome()).digest('hex') || !said.filmOrigin) return null;
-  return { origin, filmOrigin: said.filmOrigin, key: callerKey(studioKey()), version: said.version, ...(said.app ? { app: true } : {}) };
+  if (said?.home !== createHash('sha256').update(studioHome()).digest('hex') || !said.pagesOrigin) return null;
+  return { origin, pagesOrigin: said.pagesOrigin, key: callerKey(studioKey()), version: said.version, ...(said.app ? { app: true } : {}) };
 }
 
 /** The key this run reaches Studio with: an agent the app runs (OPENFILM_AGENT) its own, which leaves the person's say to them. @param {string} key */
@@ -250,11 +251,11 @@ export async function openInStudio(folder, { fallback = 15, now = false, say } =
  * answer after five minutes).
  * @param {Running} run @param {string} path @param {unknown} payload @returns {Promise<any>}
  */
-function post(run, path, payload) {
+export function post(run, path, payload) {
   const body = Buffer.from(JSON.stringify(payload));
   return new Promise((done, fail) => {
     const req = request(`${run.origin}${path}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'content-length': body.length, 'x-studio-key': run.key },
+      method: 'POST', headers: { 'content-type': 'application/json', 'content-length': body.length, 'x-studio-key': run.key, ...agentHeaders() },
     }, (res) => {
       let text = '';
       res.setEncoding('utf8');
@@ -266,19 +267,12 @@ function post(run, path, payload) {
   });
 }
 
-/** The project around `from`: the nearest folder up with a film.html. @param {string} from */
-function projectAround(from) {
-  for (let dir = resolve(from); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, 'film.html'))) return dir;
-    if (dir === dirname(dir)) return null;
-  }
-}
 
 /** Programs between an agent and its command: shells, package runners, openfilm's own launchers. */
 const BETWEEN = /^(\S*\/)?-?(sh|bash|zsh|fish|dash|ksh|tcsh|csh|env|login|sudo)(\s|$)|(^|[/\s])(npm|npx|pnpm|pnpx|yarn|bunx?|corepack)(\s|$)|npm-cli\.js|npx-cli\.js|\/\.bin\/openfilm(\s|$)|\/bin\/openfilm(\.mjs)?(\s|$)/;
 
 /**
- * The agent running this command, as Studio names agents to give each its notes once (studio/server/person-edits.mjs):
+ * The agent running this command, as Studio names agents to give each its notes once (plugins/film/server/person-edits.mjs):
  * the desktop app's by its chat conversation (OPENFILM_AGENT, which the app sets), else the program that ran the
  * command, past the shells and package runners between: `pid:<its process id>`. On Windows, the process that started
  * this one. A name that changes from command to command only means a note is given again.
@@ -296,12 +290,15 @@ export function agentName() {
 }
 
 /**
- * What the person changed in Studio while the agent worked that its writes would have undone, kept by Studio, in a
- * line for the agent, and `said`, to call once the line is printed (only then is the agent told). Null when nothing:
- * for the project around `from`, asked of a Studio already running only, and briefly, so a command never waits on it.
- * @param {string} [from] @returns {Promise<{ line: string, said: () => Promise<void> } | null>}
+ * What the person changed in Studio while the agent worked (and what Studio wrote by itself), in a line for the agent,
+ * and `said`, to call once the line is printed (only then is the agent told). Null when nothing: for the project around
+ * `from`, asked of a Studio already running only, and briefly, so a command never waits on it. Under an agent whose
+ * host passes Studio's notes on itself, in the result of each of its steps (the desktop app's own agent sets
+ * OPENFILM_HOST_NOTES), a command leaves the note to the host (`host`: the host asking).
+ * @param {string} [from] @param {{ host?: boolean }} [o] @returns {Promise<{ line: string, said: () => Promise<void> } | null>}
  */
-export async function keptNote(from = '.') {
+export async function keptNote(from = '.', { host = false } = {}) {
+  if (process.env.OPENFILM_HOST_NOTES && !host) return null;
   const folder = projectAround(from);
   const run = folder ? await running().catch(() => null) : null;
   if (!folder || !run) return null;
@@ -318,11 +315,22 @@ export async function keptNote(from = '.') {
 }
 
 /**
- * Whose a node `openfilm canvas` adds is, as the board shows it: the agent by its name (OPENFILM_AGENT_NAME, which the
- * desktop app sets; else OPENFILM_AGENT) and its conversation (OPENFILM_SESSION, else the app's `app:<conversation>`).
- * None outside an agent. @param {Record<string, string | undefined>} [env]
+ * What a request to Studio says of who sent it, when an agent of the app's runs `openfilm` (agentWho: its
+ * conversation): what Studio writes for it is that conversation's (server.mjs, the turn journal), so two conversations
+ * at once each have their own. Nothing for anyone else.
+ * @param {Record<string, string | undefined>} [env] @returns {Record<string, string>}
  */
-export function canvasBy(env = process.env) {
+export function agentHeaders(env = process.env) {
+  const session = agentWho(env)?.session;
+  return session && /^[\w:.-]{1,120}$/.test(session) ? { 'x-openfilm-session': session } : {};
+}
+
+/**
+ * Who runs this command, when an agent does: the agent by its name (OPENFILM_AGENT_NAME, which the desktop app sets;
+ * else OPENFILM_AGENT) and its conversation (OPENFILM_SESSION, else the app's `app:<conversation>`), as what it adds is
+ * marked (a node `openfilm canvas` puts on the board). None outside an agent. @param {Record<string, string | undefined>} [env]
+ */
+export function agentWho(env = process.env) {
   const agent = env.OPENFILM_AGENT_NAME || env.OPENFILM_AGENT;
   if (!agent) return undefined;
   const session = env.OPENFILM_SESSION || (env.OPENFILM_AGENT?.startsWith('app:') ? env.OPENFILM_AGENT.slice(4) : '');
@@ -330,35 +338,7 @@ export function canvasBy(env = process.env) {
 }
 
 /**
- * `openfilm canvas`: the canvas of the project around the current folder, as JSON; `openfilm canvas apply <steps>`
- * takes an agent's steps on it (a JSON list, a .json file, or - for standard input; see applyCanvasOps in
- * server/canvas.mjs), all or none, and Studio shows them on the board at once. What it adds is the agent's that runs it
- * (canvasBy).
- * @param {string[]} args @param {(line: string) => void} [say] @returns {Promise<{ ok: boolean, usage?: boolean, lines: string[] }>}
- */
-export async function canvasCommand(args, say) {
-  const [verb, given] = args;
-  if (verb !== undefined && verb !== 'apply') return { ok: false, usage: true, lines: ['openfilm canvas: `canvas` shows the board, `canvas apply <steps>` changes it'] };
-  const folder = projectAround('.');
-  if (!folder) return { ok: false, usage: true, lines: [`openfilm canvas: ${resolve('.')} is not in a project; \`openfilm open\` makes one`] };
-  /** @type {unknown} */
-  let ops;
-  if (verb === 'apply') {
-    if (given === undefined) return { ok: false, usage: true, lines: ['openfilm canvas apply: the steps, as JSON: [{"op":"add","kind":"note","text":"…"}], a .json file, or - to read them'] };
-    const text = given === '-' ? readFileSync(0, 'utf8') : given.trim().startsWith('[') ? given : readFileSync(given, 'utf8');
-    try { ops = JSON.parse(text); } catch (e) { return { ok: false, usage: true, lines: [`openfilm canvas apply: the steps are not JSON: ${/** @type {Error} */ (e).message}`] }; }
-  }
-  const by = canvasBy();
-  const run = await ensureStudio(say);
-  const answer = await post(run, '/api/canvas', { folder, ...(ops === undefined ? {} : { ops }), ...(by ? { by } : {}) });
-  if (!answer?.ok) return { ok: false, usage: answer?.code === 2, lines: [`openfilm canvas: ${answer?.text ?? answer?.error ?? 'Studio did not say how it went'}`] };
-  if (ops === undefined) return { ok: true, lines: [JSON.stringify(answer.canvas, null, 1)] };
-  const { nodes, edges } = answer.canvas;
-  return { ok: true, lines: [`Done${answer.added.length ? `: added ${answer.added.join(', ')}` : ''}. The board has ${nodes.length} nodes and ${edges.length} wires; the person sees it now.`] };
-}
-
-/**
- * `openfilm get [verb] [--option value …] [--yes]`: media for the project around the current folder, made by Studio
+ * `openfilm media get [verb] [--option value …] [--yes]`: media for the project around the current folder, made by Studio
  * (started when needed), or found in OpenFilm's own library here (src/library-search.mjs LIBRARY_VERBS, offline and
  * free). Without a verb (or with --help): what can be got here now, the library first. `--via <provider>` and
  * `--model <id>` override the person's choices in Studio's Settings (Models) for one run; the listing leaves them
@@ -375,7 +355,7 @@ export async function getMedia(argv, say) {
     const a = argv[i];
     if (a === '-h') { flags.help = true; continue; }
     if (!a.startsWith('--')) {
-      if (verb !== null) return { code: 2, lines: [`openfilm get: unexpected ${a}: options are written --name value`] };
+      if (verb !== null) return { code: 2, lines: [`openfilm media get: unexpected ${a}: options are written --name value`] };
       verb = a;
       continue;
     }
@@ -386,8 +366,8 @@ export async function getMedia(argv, say) {
     flags[name] = had === undefined ? value : [...[had].flat(), value];
   }
   const { help, via, model, yes, ...args } = flags;
-  if (via !== undefined && typeof via !== 'string') return { code: 2, lines: ['openfilm get: --via names a provider, e.g. --via elevenlabs'] };
-  if (model !== undefined && typeof model !== 'string') return { code: 2, lines: ['openfilm get: --model names a model, e.g. --model eleven_v4'] };
+  if (via !== undefined && typeof via !== 'string') return { code: 2, lines: ['openfilm media get: --via names a provider, e.g. --via elevenlabs'] };
+  if (model !== undefined && typeof model !== 'string') return { code: 2, lines: ['openfilm media get: --model names a model, e.g. --model eleven_v4'] };
   /* OpenFilm's own library: searched here, offline and free, with no Studio (src/library-search.mjs) */
   const library = await import('../src/library-search.mjs');
   if (verb && verb in library.LIBRARY_VERBS && help === undefined) {
@@ -403,12 +383,12 @@ export async function getMedia(argv, say) {
   if (verb === MY_MEDIA && help === undefined) return myMediaGet(args, projectAround('.'));
   const listing = !verb || verb === 'help' || help !== undefined;
   const folder = projectAround('.');
-  if (!folder && !listing) return { code: 2, lines: [`openfilm get: ${resolve('.')} is not in a project; \`openfilm open\` makes one`] };
+  if (!folder && !listing) return { code: 2, lines: [`openfilm media get: ${resolve('.')} is not in a project; \`openfilm open\` makes one`] };
   /* the listing is read from a Studio already running, else here: asking what there is starts nothing */
   const run = listing ? await running() : await ensureStudio(say);
   if (!listing && run) {
     const answer = await post(run, '/api/get', { folder, verb, args, ...(via ? { via } : {}), ...(model ? { model } : {}), yes: yes === true });
-    if (typeof answer?.text !== 'string') return { code: 1, lines: [`openfilm get: ${answer?.error ?? 'Studio did not say how it went'}`] };
+    if (typeof answer?.text !== 'string') return { code: 1, lines: [`openfilm media get: ${answer?.error ?? 'Studio did not say how it went'}`] };
     return { code: answer.ok ? 0 : answer.code === 2 ? 2 : 1, lines: [answer.text] };
   }
   const one = verb && verb !== 'help' ? verb : null;
@@ -432,10 +412,10 @@ export async function getMedia(argv, say) {
     const query = new URLSearchParams({ ...(one ? { verb: one } : {}), ...(web ? { web: '1' } : {}) }).toString();
     const res = await fetch(`${run.origin}/api/get${query ? `?${query}` : ''}`, { headers: { 'x-studio-key': run.key } });
     listed = await res.json();
-    if (!res.ok) return { code: 2, lines: [`openfilm get: ${listed.error ?? `Studio answered ${res.status}`}`] };
+    if (!res.ok) return { code: 2, lines: [`openfilm media get: ${listed.error ?? `Studio answered ${res.status}`}`] };
   } else {
     const { catalog } = await import('./server/get.mjs');
-    try { listed = await catalog(one ?? undefined, { web }); } catch (e) { return { code: 2, lines: [`openfilm get: ${/** @type {Error} */ (e).message}`] }; }
+    try { listed = await catalog(one ?? undefined, { web }); } catch (e) { return { code: 2, lines: [`openfilm media get: ${/** @type {Error} */ (e).message}`] }; }
   }
   const { verbs, note, services } = listed;
   const where = one || !services ? [] : ['', services];
@@ -449,7 +429,7 @@ export async function getMedia(argv, say) {
   /* nothing connected: what to do instead, and which services there are */
   if (!verbs.length) return { code: 0, lines: [...first, ...(note ? [note] : []), ...where] };
   return { code: 0, lines: [
-    'openfilm get <what> [--option value …]   media for this project, saved under assets/',
+    'openfilm media get <what> [--option value …]   media for this project, saved under assets/',
     '  --yes              the person already agreed to what it spends',
     '',
     ...first,

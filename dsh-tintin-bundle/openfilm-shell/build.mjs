@@ -4,7 +4,7 @@
 // server changes. The stock dist is kept beside it as `dist.stock` once, for restore.
 // 依赖由根 workspace 统一供给(已收编进 yarn workspaces;lexical 等钉定版本与官方聊天
 // 一致,nmHoistingLimits 仍把安装产物隔离在本目录 node_modules,不与桌面包混树)。
-import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,6 +44,25 @@ const vendorModules = join(sources, 'node_modules')
 if (!existsSync(vendorModules)) {
   if (process.platform === 'win32') symlinkSync(join(here, 'node_modules'), vendorModules, 'junction')
   else symlinkSync(join(here, 'node_modules'), vendorModules, 'dir')
+}
+/* 0.5.5 起各工作台(剪辑/画布…)是带页面源码的插件: studio/ui/workbenches.ts 从 <它往上一层层>/plugins/
+   读 plugins/<id>/plugin.json、package.json、ui.js 与 src/index.tsx 等, 与编辑器同一次编译才共用同一份
+   React/Studio 模块(页面 import map 指向这些入口)。上游仓库里它们在顶层 plugins/(0.4 及之前在包内, 随
+   packages/openfilm 整树 vendor); npm 包里带着同一份源码(去掉了测试), 版本与运行时天然一致 —— 所以不另
+   vendor 一份(免得源码 pin 与运行时版本两处漂移), 而是按助手写死的相对路径 ../../../../plugins/ 在
+   tintin-resources/ 下放一个 junction 指过去(2026-12-12 随 0.5.5 升级; 与上面 node_modules 的做法同款:
+   junction 免管理员权限, 目录名已进 .gitignore, 打包的 extraResources 逐项点名也不带它)。 */
+const resources = resolve(here, '../../dsh-plugin-desktop-tintin/tintin-resources')
+const pluginSources = join(resources, 'plugins')
+const pluginTarget = join(resources, 'openfilm', 'node_modules', 'openfilm', 'plugins')
+const linked = (path) => { try { lstatSync(path); return true } catch { return false } }
+if (!existsSync(pluginTarget)) {
+  console.error('build: OpenFilm 运行时缺失(插件的工作台源码在其中) — 请在仓库根执行 corepack yarn workspace dsh-tintin-bundle fetch:openfilm')
+  process.exit(1)
+}
+if (!linked(pluginSources)) {
+  if (process.platform === 'win32') symlinkSync(pluginTarget, pluginSources, 'junction')
+  else symlinkSync(pluginTarget, pluginSources, 'dir')
 }
 run(process.execPath, [join(here, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'], { cwd: here })
 

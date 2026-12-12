@@ -844,5 +844,617 @@
     "path": "dsh-tintin-media-bundle/src/composables/useCopywritingMontage.ts",
     "pattern": "appendManualCopy",
     "minCount": 2
+  },
+  {
+    "comment": "0.5.5 撤销一轮交给 Studio 项目历史: 聊天端的撤销通道(自 main-hook 迁出, 2026-12-12)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-chat-ipc.ts",
+    "pattern": "desktop:chat:undo",
+    "minCount": 1
+  },
+  {
+    "comment": "开工快照通道随聊天 IPC 迁出(一轮的文件此后比对, 0.5.5 带 recover/session)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-chat-ipc.ts",
+    "pattern": "desktop:chat:snapshot",
+    "minCount": 1
+  },
+  {
+    "comment": "0.5.5 新面: 删除会话时它的文件进系统回收站",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-chat-ipc.ts",
+    "pattern": "desktop:chat:delete",
+    "minCount": 1
+  },
+  {
+    "comment": "会话管理(改名/置顶/归档/删除/分叉)落在主进程: 分叉 = 1:1 移植官方 conversation-fork",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-conversations.ts",
+    "pattern": "forkConversation",
+    "minCount": 1
+  },
+  {
+    "comment": "会话管理的编辑通道(聊天列顶部的会话菜单经壳桥调它)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-conversations.ts",
+    "pattern": "desktop:conversations:edit",
+    "minCount": 1
+  },
+  {
+    "comment": "主进程 → Studio 服务端的鉴权头(2026-12-12 对 0.5.5 实测: 不带钥匙 401)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-studio-api.ts",
+    "pattern": "x-studio-key",
+    "minCount": 1
+  },
+  {
+    "comment": "一轮的留存/撤销/开始/结束走 Studio 项目历史的 turns 路由",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-studio-api.ts",
+    "pattern": "history/turns",
+    "minCount": 1
+  },
+  {
+    "comment": "项目文件夹 = Studio 的 .openfilm(0.5 之前的 .film 首次遇到时并入)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-project-dir.ts",
+    "pattern": ".openfilm",
+    "minCount": 1
+  },
+  {
+    "comment": "退出即净场(2026-10-23 用户裁决): 先收监督进程再收工作进程 —— 只收后者会被监督进程一秒内拉起(2026-12-12 实测)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-studio-stop.ts",
+    "pattern": "run.supervisor",
+    "minCount": 1
+  },
+  {
+    "comment": "一轮的改动交给 Studio 留存(随时可撤, 重启后也可); 不再自持撤销目录",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-turn-changes.ts",
+    "pattern": "o.turns.keep",
+    "minCount": 1
+  },
+  {
+    "comment": "main-hook 仍接上聊天 IPC(迁出后的接线)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/main-hook.ts",
+    "pattern": "registerFilmChatIpc(",
+    "minCount": 1
+  },
+  {
+    "comment": "main-hook 仍接上会话管理(迁出后的接线)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/main-hook.ts",
+    "pattern": "registerFilmConversations(",
+    "minCount": 1
+  },
+  {
+    "comment": "main-hook 退出时经 film-studio-stop 收场",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/main-hook.ts",
+    "pattern": "stopStudioSync(",
+    "minCount": 1
+  },
+  {
+    "comment": "studio-preload 暴露会话管理面(0.5.5 聊天侧的点名单视图壳无它不可)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/studio-preload.ts",
+    "pattern": "conversations",
+    "minCount": 2
+  },
+  {
+    "comment": "studio-preload 暴露 0.5.5 的删除会话",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/studio-preload.ts",
+    "pattern": "deleteSession",
+    "minCount": 1
+  },
+  {
+    "comment": "studio-preload 暴露 0.5.5 的多选文件(附件)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/studio-preload.ts",
+    "pattern": "openfilm:native:pick-files",
+    "minCount": 1
+  },
+  {
+    "comment": "影片目录桥: studio-preload 把当前影片目录给嵌入页(嵌入页在 /open, 无 /projects 路由)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/studio-preload.ts",
+    "pattern": "tintinFilmDir",
+    "minCount": 1
+  },
+  {
+    "comment": "项目跟随 = 影片目录按路径匹配(单视图壳, 无 /projects 路由)",
+    "path": "dsh-tintin-bundle/openfilm-shell/bridge.ts",
+    "pattern": "tintinFilmDir",
+    "minCount": 1
+  },
+  {
+    "comment": "上游 0.5.5 的地址项目 id 读取: 「部分」语义靠它(页面进了时间线等子项目时地址是 /projects/<id>); 2026-12-12 三方合并时它的定义丢失, 新增的 3 处引用让 follow() 一进去就 ReferenceError",
+    "path": "dsh-tintin-bundle/openfilm-shell/bridge.ts",
+    "pattern": "exec(location.pathname)?.[1] ?? null",
+    "minCount": 1
+  },
+  {
+    "comment": "产品按钮挂进官方 composer 工具条(2026-10-24 用户要求: 选择产品)",
+    "path": "dsh-tintin-bundle/openfilm-shell/tintin-products.ts",
+    "pattern": "openfilm-composer-tool",
+    "minCount": 1
+  },
+  {
+    "comment": "壳页入口仍挂产品注入脚本",
+    "path": "dsh-tintin-bundle/openfilm-shell/main.tsx",
+    "pattern": "import './tintin-products'",
+    "minCount": 1
+  },
+  {
+    "comment": "壳构建接线 1/3(2026-11-20 报障「Failed to resolve module specifier openfilm/workbench/edit」): 页面 import map",
+    "path": "dsh-tintin-bundle/openfilm-shell/vite.config.ts",
+    "pattern": "workbenchImportMap()",
+    "minCount": 1
+  },
+  {
+    "comment": "0.5.5 起 openfilm/<子路径> 按 vendor 包的 exports 解析(页面源码与插件页面源码点名它们)",
+    "path": "dsh-tintin-bundle/openfilm-shell/vite.config.ts",
+    "pattern": "openfilmAliases()",
+    "minCount": 1
+  },
+  {
+    "comment": "0.5.5 起工作台插件的页面源码在运行时包的 plugins/ 里, 它点名的依赖按本工位解析",
+    "path": "dsh-tintin-bundle/openfilm-shell/vite.config.ts",
+    "pattern": "pluginDeps()",
+    "minCount": 1
+  },
+  {
+    "comment": "0.5.5 起 build.mjs 给 vendor 树放 plugins junction(工作台页面源码, 版本与运行时一致)",
+    "path": "dsh-tintin-bundle/openfilm-shell/build.mjs",
+    "pattern": "'node_modules', 'openfilm', 'plugins'",
+    "minCount": 1
+  },
+  {
+    "comment": "运行时取回时重挂 tintin provider: 挂不上就失败(不静默丢掉 TinTin 服务端)",
+    "path": "dsh-tintin-bundle/scripts/fetch-openfilm-runtime.mjs",
+    "pattern": "tintinFailed",
+    "minCount": 1
+  },
+  {
+    "comment": "tintin provider 登记进当前运行时的 provider 表(0.5.5: BASE = [...SHIPPED, openfilm, tintin, local])",
+    "path": "dsh-tintin-bundle/scripts/fetch-openfilm-runtime.mjs",
+    "pattern": "BASE_WITH",
+    "minCount": 1
+  },
+  {
+    "comment": "plugins junction 不进 git",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/.gitignore",
+    "pattern": "/plugins/",
+    "minCount": 1
+  },
+  {
+    "comment": "ACP 供应商分组的模型选项摊平(2026-11-23 报障: 供应商组名 TinTin 被当成模型)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/chat/lib/session-config-options.ts",
+    "pattern": "flattenSessionConfigOptions<T",
+    "minCount": 1
+  },
+  {
+    "comment": "摊平在选项进聊天处的落点 1(config_option_update 事件)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/chat/lib/local-agent-run.ts",
+    "pattern": "flattenSessionConfigOptions(",
+    "minCount": 2
+  },
+  {
+    "comment": "摊平在选项进聊天处的落点 2(noteOptions)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/chat/state/local-agent-store.ts",
+    "pattern": "flattenSessionConfigOptions(",
+    "minCount": 1
+  },
+  {
+    "comment": "模板 @ 引用随消息发送(智能混剪模板)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/chat/App.tsx",
+    "pattern": "templates: activatedTemplateNames",
+    "minCount": 1
+  },
+  {
+    "comment": "设置 TinTin 智能体行用应用图标(2026-12-11 用户裁决)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/settings/AgentsSection.tsx",
+    "pattern": "TinTinAppIcon tile={36} radius={8}",
+    "minCount": 1
+  },
+  {
+    "comment": "连接帮助对话框同款应用图标(2026-12-11 用户裁决)",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/settings/AgentConnectionHelp.tsx",
+    "pattern": "TinTinAppIcon tile={48} radius={12}",
+    "minCount": 1
+  },
+  {
+    "comment": "影片智能体技能由 TinTin 托管(不随 OpenFilm 技能更新被覆盖)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "tintin-managed: openfilm skill",
+    "minCount": 1
+  },
+  {
+    "comment": "技能是服务端驱动版(2026-10-18 用户裁决 A)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "TinTin · server-driven",
+    "minCount": 1
+  },
+  {
+    "comment": "模型与媒体一律来自 TinTin 服务端: 不向用户要密钥",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "never ask the person for an API key",
+    "minCount": 1
+  },
+  {
+    "comment": "影片会话的服务端能力 = MCP 工具",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "mcp__tintin-server__",
+    "minCount": 1
+  },
+  {
+    "comment": "主聊天的 tintin_* 工具在影片会话不存在: 映射到 create_*",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "tintin_generate_image/video",
+    "minCount": 1
+  },
+  {
+    "comment": "即梦 CLI 优先生成(技能已装 + 开关开 + 已登录)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "dreamina query_result --submit_id",
+    "minCount": 1
+  },
+  {
+    "comment": "运行时归安装包所有: 禁止 openfilm update",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "Never run `openfilm update`",
+    "minCount": 1
+  },
+  {
+    "comment": "工具目录 = .openfilm(0.5 起; 2026-12-12 随 0.5.5 改)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "Never create, edit or delete anything inside `.openfilm/`",
+    "minCount": 1
+  },
+  {
+    "comment": "编辑只走时间线 JSON + film_compile(2026-10-21 实测)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "film_compile { timeline }",
+    "minCount": 1
+  },
+  {
+    "comment": "离线 three.js 固定 0.184.0: 影片离线可渲染",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm-libs\\three",
+    "minCount": 1
+  },
+  {
+    "comment": "兜底通道 = OpenFilm 自定义服务 tintin(2026-12-12 随 0.5.5 改写法: GET 查询串进 --path, POST 用 --body 指项目内文件)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm media get call --service tintin",
+    "minCount": 2
+  },
+  {
+    "comment": "0.5 起 --json 是整个输入, 不能当请求体(0.5.5 实测)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "call has no --query",
+    "minCount": 1
+  },
+  {
+    "comment": "禁止用 call/curl/HTTP 生成媒体",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "Never use `openfilm media get call`, curl, or any HTTP call to generate media",
+    "minCount": 1
+  },
+  {
+    "comment": "看图只用 vision_analyze, 不用 Read",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "never `Read` an image",
+    "minCount": 1
+  },
+  {
+    "comment": "命令改名落进技能: openfilm film look(0.4 的 openfilm look 已退役)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm film look",
+    "minCount": 2
+  },
+  {
+    "comment": "命令改名落进技能: openfilm film render(0.4 的 openfilm render 已退役)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm film render",
+    "minCount": 1
+  },
+  {
+    "comment": "命令改名落进技能: openfilm media get(0.4 的 openfilm get 已退役)",
+    "path": "dsh-tintin-bundle/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm media get",
+    "minCount": 3
+  },
+  {
+    "comment": "打包用技能拷贝随源同步(prepare-skills)",
+    "path": "dsh-plugin-desktop-tintin/resources/skills/openfilm/SKILL.md",
+    "pattern": "TinTin · server-driven",
+    "minCount": 1
+  },
+  {
+    "comment": "打包用技能拷贝: 兜底通道写法与源一致",
+    "path": "dsh-plugin-desktop-tintin/resources/skills/openfilm/SKILL.md",
+    "pattern": "openfilm media get call --service tintin",
+    "minCount": 2
+  },
+  {
+    "comment": "打包用技能拷贝: 时间线编译路径与源一致",
+    "path": "dsh-plugin-desktop-tintin/resources/skills/openfilm/SKILL.md",
+    "pattern": "film_compile { timeline }",
+    "minCount": 1
+  },
+  {
+    "comment": "A 轴工具层(2026-10-21 用户裁决): 时间线 JSON → film_compile / film_render",
+    "path": "dsh-tintin-bundle/lib/film-tools.js",
+    "pattern": "这是编辑影片的唯一正确方式",
+    "minCount": 1
+  },
+  {
+    "comment": "film_render 走 0.5.5 的 openfilm film render(2026-12-12: 0.4 的顶层 render 已退役)",
+    "path": "dsh-tintin-bundle/lib/film-tools.js",
+    "pattern": "...renderArgs(args)",
+    "minCount": 1
+  },
+  {
+    "comment": "film_render 描述里的检查画面命令跟到 0.5.5",
+    "path": "dsh-tintin-bundle/lib/film-tools.js",
+    "pattern": "可用 openfilm film look 检查画面",
+    "minCount": 1
+  },
+  {
+    "comment": "成片后配套封面(2026-10-27 WP-4): 尽力而为, 不影响成片",
+    "path": "dsh-tintin-bundle/lib/film-tools.js",
+    "pattern": "renderFilmCover(renderCover",
+    "minCount": 1
+  },
+  {
+    "comment": "主聊天 OpenFilm 工作规则随首条消息注入(2026-10-21 实测)",
+    "path": "dsh-tintin-client-ui/client.js",
+    "pattern": "OPENFILM_WORK_RULES",
+    "minCount": 1
+  },
+  {
+    "comment": "工作规则 4: 检查画面用 0.5.5 的 openfilm film look",
+    "path": "dsh-tintin-client-ui/client.js",
+    "pattern": "检查画面用 openfilm film look 加 vision_analyze",
+    "minCount": 1
+  },
+  {
+    "comment": "0.5.5 的渲染命令行: 输出路径走 --out, 帧率走 --fps(位置参数是片段区间)",
+    "path": "dsh-tintin-bundle/lib/openfilm/studio-runtime.js",
+    "pattern": "['film', 'render']",
+    "minCount": 1
+  },
+  {
+    "comment": "有视频剪辑插件时直接出视频(2026-11-07 用户需求)",
+    "path": "dsh-tintin-bundle/lib/openfilm/plugin.js",
+    "pattern": "'openfilm:renderProject'",
+    "minCount": 1
+  },
+  {
+    "comment": "openfilm:renderProject 与 film_render 同口径的 0.5.5 命令行",
+    "path": "dsh-tintin-bundle/lib/openfilm/plugin.js",
+    "pattern": "...renderArgs(payload)",
+    "minCount": 1
+  },
+  {
+    "comment": "TinTin 一等 provider 源文件(2026-11-09 用户裁决): 每个动词直连服务端",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs",
+    "pattern": "id: 'tintin'",
+    "minCount": 1
+  },
+  {
+    "comment": "provider 的连接判据 = studio-runtime 注入的服务端地址(无密钥)",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs",
+    "pattern": "process.env.TINTIN_SERVER_URL",
+    "minCount": 1
+  },
+  {
+    "comment": "生成走服务端 MCP: tools/call → 任务 → /tasks/unified 轮询",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs",
+    "pattern": "async function generate(tool, args, what, ctx)",
+    "minCount": 1
+  },
+  {
+    "comment": "画布模式契约: JSON + 尾注(2026-11-20 用户裁决)",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs",
+    "pattern": "function parseAnnotatedJson(said)",
+    "minCount": 1
+  },
+  {
+    "comment": "服务端不接触本地路径: 二进制先 upload_file 换路径",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers/tintin.mjs",
+    "pattern": "async function uploadOne(path, ctx)",
+    "minCount": 1
+  },
+  {
+    "comment": "tintin 自定义服务: 无密钥, 鉴权头占位",
+    "path": "dsh-tintin-bundle/lib/openfilm/providers-seed.js",
+    "pattern": "TINTIN_SERVICE_ID = 'tintin'",
+    "minCount": 1
+  },
+  {
+    "comment": "冻结技能种子钉在 openfilm/skills 的这一个提交",
+    "path": "dsh-tintin-bundle/lib/openfilm/openfilm-skills/SOURCE",
+    "pattern": "openfilm/skills/commit/702f16944c14d64a87fc5149cb865bd5c95c895f",
+    "minCount": 1
+  },
+  {
+    "comment": "种子里的命令名跟到 0.5.5(TinTin 补丁, 2026-12-12): film look",
+    "path": "dsh-tintin-bundle/lib/openfilm/openfilm-skills/replicate/SKILL.md",
+    "pattern": "npx openfilm film look",
+    "minCount": 1
+  },
+  {
+    "comment": "种子里的命令名跟到 0.5.5(TinTin 补丁, 2026-12-12): media get",
+    "path": "dsh-tintin-bundle/lib/openfilm/openfilm-skills/whiteboard/SKILL.md",
+    "pattern": "npx openfilm media get tts",
+    "minCount": 1
+  },
+  {
+    "comment": "浏览器补齐按 playwright-core 清单校验版本(2026-12-12 随 0.5.5: 目录非空≠已就位)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "export function missingFilmBrowsers",
+    "minCount": 1
+  },
+  {
+    "comment": "就位以 INSTALLATION_COMPLETE 为准, 半截解压不算",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "INSTALLATION_COMPLETE",
+    "minCount": 2
+  },
+  {
+    "comment": "先补无头壳: 0.5.5 运行时画页面只用它(源码实读 src/browser.mjs)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "'chromium-headless-shell', 'shell'",
+    "minCount": 1
+  },
+  {
+    "comment": "无头壳主源限时 30s: 更慢的链路直接换镜像",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "export const FILM_BROWSER_SHELL_BUDGET_MS = 30_000",
+    "minCount": 1
+  },
+  {
+    "comment": "后台补完整 chromium 的主源限时 = 取 node.exe 的同一先例 300s",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "export const FILM_BROWSER_INSTALL_BUDGET_MS = 300_000",
+    "minCount": 1
+  },
+  {
+    "comment": "后台一步先走上一步走通的那一档",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "const worked = family.findIndex",
+    "minCount": 1
+  },
+  {
+    "comment": "被时钟停掉的档在其余档都没成之后再得一次不限时",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "-unbudgeted`",
+    "minCount": 1
+  },
+  {
+    "comment": "到点整树停(同 film-studio-stop.ts 的写法)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "'/T', '/F'",
+    "minCount": 1
+  },
+  {
+    "comment": "镜像源 = npmmirror(1012/1015 阻断先例)",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-browsers.ts",
+    "pattern": "https://cdn.npmmirror.com/binaries/playwright",
+    "minCount": 1
+  },
+  {
+    "comment": "补齐排在开机清场之后: 清场结束所有 openfilm\\bin\\node.exe, 安装子进程正是用它起的",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/main-hook.ts",
+    "pattern": "staleRuntimeSwept.then(() => ensureFilmBrowsersAsync())",
+    "minCount": 1
+  },
+  {
+    "comment": "点击路径: 拉起 Studio 前先有无头壳, 不让运行时在 45s 启动超时里自己走主源下载",
+    "path": "dsh-tintin-bundle/lib/openfilm/studio-runtime.js",
+    "pattern": "export function ensureStudioBrowser",
+    "minCount": 1
+  },
+  {
+    "comment": "门认的是运行时自带清单的版本, 别的版本不算",
+    "path": "dsh-tintin-bundle/lib/openfilm/studio-runtime.js",
+    "pattern": "export function studioBrowser",
+    "minCount": 1
+  },
+  {
+    "comment": "两个打开通道都过无头壳门",
+    "path": "dsh-tintin-bundle/lib/openfilm/plugin.js",
+    "pattern": "ensureStudioBrowser(runtime, env)",
+    "minCount": 2
+  },
+  {
+    "comment": "没等到无头壳时给界面的一句话",
+    "path": "dsh-tintin-bundle/lib/openfilm/plugin.js",
+    "pattern": "export const STUDIO_BROWSER_PENDING",
+    "minCount": 1
+  },
+  {
+    "comment": "视频剪辑等待超过 10 秒就说明在补组件",
+    "path": "dsh-tintin-client-ui/client.js",
+    "pattern": "正在准备视频剪辑组件（升级或首装后首次需要下载，约 1 分钟）…",
+    "minCount": 1
+  },
+  {
+    "comment": "打包不带浏览器: 开发机 staging 残留的 playwright-browsers 被资源映射排除(2026-12-12 打包实测混入 282MB)",
+    "path": "dsh-plugin-desktop-tintin/package.json",
+    "pattern": "\"!playwright-browsers\"",
+    "minCount": 1
+  },
+  {
+    "comment": "即梦 CLI 装配源 = 官方安装脚本当前的 dreamina_cli_beta/ 子目录(2026-12-12: 旧路径实测 404)",
+    "path": "dsh-tintin-shared/lib/dreamina.js",
+    "pattern": "dreamina_cli_beta",
+    "minCount": 1
+  },
+  {
+    "comment": "version.json 仍在官方脚本的上一级目录",
+    "path": "dsh-tintin-shared/lib/dreamina.js",
+    "pattern": "${DREAMINA_CDN_ROOT}/version.json",
+    "minCount": 1
+  },
+  {
+    "comment": "装配失败的原因随 status 带回界面并写应用日志,不再静默丢弃",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-dreamina-channels.ts",
+    "pattern": "provisionError",
+    "minCount": 5
+  },
+  {
+    "comment": "拿不到 CLI 时 login-start 直接回原因,不去拉起不存在的 dreamina",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/film-dreamina-channels.ts",
+    "pattern": "return { ok: false, error: provisionError ?",
+    "minCount": 1
+  },
+  {
+    "comment": "「登录即梦」不再因 CLI 缺失而禁用——点击即重新装配",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/library/FilmDreaminaSkill.tsx",
+    "pattern": "disabled={busy} onClick={() => { void run('login-start'); }}",
+    "minCount": 1
+  },
+  {
+    "comment": "卡片上显示装配失败的原因与重试提示",
+    "path": "dsh-plugin-desktop-tintin/tintin-resources/openfilm-shell-src/openfilm/studio/ui/src/components/library/FilmDreaminaSkill.tsx",
+    "pattern": "点「登录即梦」重试",
+    "minCount": 1
+  },
+  {
+    "comment": "下载路径契约用例与官方脚本同写法",
+    "path": "dsh-tintin-shared/test/dreamina-provision.test.ts",
+    "pattern": "dreamina_cli_beta",
+    "minCount": 2
+  },
+  {
+    "comment": "解析链第一位=视频剪辑「自定义服务」的 providers.json 地址(2026-12-12 用户裁决)",
+    "path": "dsh-tintin-shared/lib/server-proxy.js",
+    "pattern": "readStudioProvider",
+    "minCount": 2
+  },
+  {
+    "comment": "providers.json 读取器:与 Studio 写盘同源,形态不对一律空串",
+    "path": "dsh-tintin-shared/lib/tintin-config-store.js",
+    "pattern": "export function readStudioTintinProviderUrl",
+    "minCount": 1
+  },
+  {
+    "comment": "客户端地址经 env:serverUrl 读解析链现值(配置撤除后唯一的地址读入口)",
+    "path": "dsh-tintin-bundle/client.js",
+    "pattern": "serverUrl: () => call('env:serverUrl'",
+    "minCount": 1
+  },
+  {
+    "comment": "未配置时指路到唯一配置点:视频剪辑「自定义服务」",
+    "path": "dsh-tintin-bundle/client.js",
+    "pattern": "去视频剪辑的「自定义服务」里配置",
+    "minCount": 1
+  },
+  {
+    "comment": "env:serverUrl 通道(解析链现值回显;默认工作区 ensure 的门)",
+    "path": "dsh-tintin-bundle/lib/channel-table.js",
+    "pattern": "'env:serverUrl'",
+    "minCount": 1
+  },
+  {
+    "comment": "宿主主链注入 Studio providers 读取器(第一位)",
+    "path": "dsh-tintin-bundle/index.js",
+    "pattern": "readStudioTintinProviderUrl(process.env.DSH_HOME)",
+    "minCount": 1
+  },
+  {
+    "comment": "main-hook 消费链同序:providers.json 第一位,存量 store 回退",
+    "path": "dsh-plugin-desktop-tintin/src/tintin/main-hook.ts",
+    "pattern": "readStudioTintinProviderUrl(channelHome())",
+    "minCount": 1
   }
 ]

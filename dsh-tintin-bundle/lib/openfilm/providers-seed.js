@@ -1,9 +1,11 @@
 // OpenFilm provider seeding (server-driven media, 2026-10-18 用户裁决 A):
-// OpenFilm's own media layer (`openfilm get`) is fed by providers that need the
+// OpenFilm's own media layer (`openfilm media get` since OpenFilm 0.5; `openfilm get` before) is fed by providers that need the
 // person's paid keys. TinTin's requirement is the opposite: the TinTin server
 // provides the models and the media capabilities. OpenFilm's documented
 // extension point for that is a "custom service" kept in ~/.openfilm/providers.json
-// (`custom[]`), called by the agent as `openfilm get call --service tintin ...`.
+// (`custom[]`), called by the agent as `openfilm media get call --service tintin ...`
+// (the JSON body of a POST goes in a project file named by `--body`: since 0.5 the
+// command reads `--json` as its whole input — measured 2026-12-12 on 0.5.5).
 // This module upserts that one entry, preserving everything else in the file —
 // keys, provider choices and other services belong to the person and to any
 // other OpenFilm on the machine.
@@ -13,7 +15,7 @@ import { dirname, join } from 'node:path'
 export const TINTIN_SERVICE_ID = 'tintin'
 export const TINTIN_SERVICE_NAME = 'TinTin 服务端'
 
-/** What `openfilm get` shows the agent about the service: which kinds it makes and how they are called.
+/** What `openfilm media get call` shows the agent about the service: which kinds it makes and how they are called.
  * One capability per line — Studio's custom-service page renders the note with `whitespace-pre-line`
  * (ui CustomServices.tsx), so '\n' shows each service on its own row instead of one wrapped blob. */
 export const TINTIN_SERVICE_NOTE = [

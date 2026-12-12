@@ -6,42 +6,62 @@
  * itself: what it makes is pages and media in the project, like anything else an agent writes.
  *
  * Each is told apart by its uid, whose it is and its name (`openfilm/keynote`, `river/keynote`, SKILL_UID), so two of a
- * name are both had; an agent, which reads skills by name alone, is given the second as `owner-name` (agentNames).
+ * name are both had; every agent is told each by its uid (skillCatalogue), and `openfilm skill` reads one by it, or by
+ * its name alone while only one has that name.
  * Three places hold them, the first a uid is found in winning:
  *   project    `<project>/skills/<name>/`, kept with the project, so a film carries the ways it was made
- *   mine       `Skills/` beside the projects library (~/Movies/OpenFilm/Skills on macOS, ~/Videos/OpenFilm/Skills
- *              elsewhere; OPENFILM_SKILLS to name another): the person's own, and those they added. In sight beside
+ *   mine       `Skills/` beside the projects library (~/Movies/OpenFilm/Skills on macOS, OpenFilm\Skills in the
+ *              Videos folder elsewhere; OPENFILM_SKILLS to name another): the person's own, and those they added. In sight beside
  *              their Projects and Exports, backed up with them, and never in Studio's own folder, which a reset clears.
  *              Skills kept in Studio's home before (~/.openfilm/skills) are moved there (migrateMySkills).
  *   official   `skills-installed/` in the shared home (~/.openfilm): those installed from the openfilm/community index
  *              (studio/server/skill-catalog.mjs), each the commit it was installed at, with where it came from in its
  *              `.source.json`. Every OpenFilm on this computer has the same ones.
  *
- * OpenFilm's own (coreSkills: `manual/` in this package, and its plugins' in their folders) are never installed or
- * removed. None is given to every agent: as a package names the packages it depends on, a plugin (src/plugins.mjs) and
- * a skill name the skills they build on (openfilm.json `requires`: `film`, how a film is written; `media`), and an
- * agent is given those the plugins on bring and require, each once, a skill after those it builds on (ownSkills); with
- * no plugin on, the film's and the media's (WITHOUT_PLUGINS). The
- * system prompt lists them (promptSkills), saying what each builds on.
+ * OpenFilm's own (coreSkills: its plugins', each in its plugin's folder: the film library's `film`, the media
+ * library's `media`) are never installed or removed. None is given to every agent: as a package names the packages it depends on, a plugin (src/plugins.mjs) and
+ * a skill name the skills they build on (`requires`: `film`, how a film is written; `media`), and an agent is given
+ * those the plugins on bring and require, each once, a skill after those it builds on (ownSkills); with no plugin on,
+ * none: it is an agent in a folder with the person. Every agent is told the skills it is given in one catalogue, the
+ * same for all (catalogueLines: by full name, what each builds on and is for, every one in full however many there
+ * are), in its conversation in the desktop app and after the system prompt where `openfilm` alone prints it
+ * (promptSkills). A plugin, a skill or a connector that is off, and a skill not installed, no agent sees: in no list,
+ * note or message, and no command reads it.
  *
  * Nothing here deletes a skill outright: one replaced or removed goes to the system's trash.
  *
- * `openfilm skills` lists them by uid and `openfilm skill <owner/name>` prints one, as `openfilm` prints the system prompt: that is how any
- * agent reads a skill. The desktop app's chat offers the same list (apps/desktop).
+ * `openfilm skills` lists them by uid and `openfilm skill <owner/name>…` prints those given, as `openfilm` prints the system prompt: that is how any agent reads a skill. The desktop
+ * app's chat offers the same list (apps/desktop).
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { moveToTrash } from '../studio/server/trash.mjs';
 import { recycle } from '../studio/server/recycle-bin.mjs';
 import { pictureType } from '../studio/server/cover.mjs';
 import { parseRepoUrl } from '../studio/server/fetch-repo.mjs';
 import { libraryDefault, setSharedPref, sharedHome, sharedPref } from './locations.mjs';
-import { PLUGINS, pluginSkillDir, pluginStates, pluginsOffLine, profileOf, skillNames, tabOf } from './plugins.mjs';
+import { examplesOf, extendsOf, hooksOf, opensOf, placingOf, PLUGINS, programIn, pluginSkillDir, pluginStates, profileOf, showcaseOf, skillNames, tabOf } from './plugins.mjs';
 import { readBlocks } from './plugin-blocks.mjs';
+import { NAME, UID, VERSION, nameFrom } from './plugin-rules.mjs';
+import { assertInstallable } from './plugin-check.mjs';
+import { parseSkillFile } from './skill-file.mjs';
+import { actionsOf } from './actions.mjs';
+import { forWhere } from './system-prompt.mjs';
+import { isPluginFolder, readManifest, readMcpServers } from './plugin-manifest.mjs';
+import { serviceOf } from './service-manifest.mjs';
+import { localOf } from './local-connector.mjs';
+import { userConfigOf } from './user-config.mjs';
+
+/** `text` without the runs at its ends of the characters `edge` takes, one pass each way (an end-anchored regex such as `-+$` scans every run again: quadratic on a long one) */
+const trimEnds = (/** @type {string} */ text, /** @type {(c: string) => boolean} */ edge) => {
+  let a = 0, b = text.length;
+  while (a < b && edge(text[a])) a += 1;
+  while (b > a && edge(text[b - 1])) b -= 1;
+  return text.slice(a, b);
+};
 
 const mkdirSyncSafe = (/** @type {string} */ dir) => mkdirSync(dir, { recursive: true });
 /** a folder moved to another place: renamed, else (another disk) copied and then removed */
@@ -64,7 +84,7 @@ export const SKILL_FILE = 'SKILL.md';
 export const SKILL_PAGE = 'index.html';
 
 /** A command's name, as a package.json names it. */
-export const COMMAND_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+export const COMMAND_NAME = NAME;
 
 /**
  * The commands a skill or a plugin brings: its package.json's `bin`, npm's own field, each a file in its folder. `openfilm <plugin>
@@ -90,7 +110,8 @@ export function commandsIn(folder, name) {
 /**
  * Whether a skill is a plugin. A skill is what an agent is taught, with any scripts and commands it runs: it shows
  * nowhere but in the conversation. A plugin is a package that also shows outside it: a surface the person works in
- * (its page, its element in the app, or what its program serves). Commands alone leave a skill a skill.
+ * (its page, its element in the app), or code of its own running on this computer (its server.mjs, in the plugin host).
+ * Commands alone leave a skill a skill.
  * @param {{ page?: string, program?: string, element?: string }} skill
  */
 export const isPlugin = (skill) => Boolean(skill.page || skill.program || skill.element);
@@ -110,17 +131,6 @@ export function elementIn(folder) {
   } catch { return undefined; }
 }
 
-/**
- * The program a plugin brings: its package.json's `scripts.start`, npm's own field, a command line run in its folder
- * that stays running and serves the plugin's surface (studio/server/plugin-programs.mjs). None: undefined.
- * @param {string} folder @returns {string | undefined}
- */
-export function programIn(folder) {
-  try {
-    const start = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))?.scripts?.start;
-    return typeof start === 'string' && start.trim() ? start.trim() : undefined;
-  } catch { return undefined; }
-}
 
 /**
  * What the person's leave to change projects is kept by, for a plugin someone made: its uid; one a project brings is
@@ -153,31 +163,38 @@ export function setPluginWrites(plugin, project, on, home) {
 }
 
 /**
- * Whether the person lets this plugin run its program (programIn) on this computer (the shared prefs.json,
- * `pluginRuns`, kept as pluginWrites is): off until they say.
+ * Whether the person lets this plugin run its code (programIn: its server.mjs, in the plugin host) on this computer (the shared prefs.json,
+ * `pluginRuns`, kept as pluginWrites is): off until they say. One OpenFilm trusts (pluginTrusted) runs from the start,
+ * as OpenFilm's own do: on until they turn it off (`pluginRunsOff`).
  * @param {{ uid: string, source: string }} plugin @param {{ id: string } | null} [project] @param {string} [home]
  */
 export function pluginRuns(plugin, project, home) {
-  const key = writesKey(plugin, project), kept = sharedPref('pluginRuns', home);
-  return key != null && Array.isArray(kept) && kept.includes(key);
+  const key = writesKey(plugin, project);
+  if (key == null) return false;
+  if (pluginTrusted(plugin)) { const off = sharedPref('pluginRunsOff', home); return !(Array.isArray(off) && off.includes(key)); }
+  const kept = sharedPref('pluginRuns', home);
+  return Array.isArray(kept) && kept.includes(key);
 }
 
 /**
- * The person lets a plugin run its program, or no longer. Throws for a project's own plugin named without its project.
+ * The person lets a plugin run its code, or no longer. Throws for a project's own plugin named without its project.
  * @param {{ uid: string, source: string }} plugin @param {{ id: string } | null} project @param {boolean} on @param {string} [home]
  */
 export function setPluginRuns(plugin, project, on, home) {
   const key = writesKey(plugin, project);
   if (key == null) throw new Error('A plugin a project brings is allowed in that project: name the project.');
-  const kept = sharedPref('pluginRuns', home);
+  /* one OpenFilm trusts is kept by its being turned off (`pluginRunsOff`), any other by its being let (`pluginRuns`) */
+  const trusted = pluginTrusted(plugin);
+  const pref = trusted ? 'pluginRunsOff' : 'pluginRuns';
+  const kept = sharedPref(pref, home);
   const keys = new Set(Array.isArray(kept) ? kept.filter((k) => typeof k === 'string') : []);
-  if (on) keys.add(key); else keys.delete(key);
-  setSharedPref('pluginRuns', [...keys].sort(), home);
+  if (on !== trusted) keys.add(key); else keys.delete(key);
+  setSharedPref(pref, [...keys].sort(), home);
 }
 /** The project's own skills, beside film.html. */
 export const PROJECT_SKILLS = 'skills';
 /** The places skills are looked for, the first winning a name. */
-export const SKILL_SOURCES = /** @type {const} */ (['project', 'mine', 'official']);
+export const SKILL_SOURCES = /** @type {const} */ (['mine', 'project', 'official']);
 /** @typedef {typeof SKILL_SOURCES[number]} SkillSource */
 
 /**
@@ -188,12 +205,25 @@ export const officialSkillsDir = () => process.env.OPENFILM_OFFICIAL_SKILLS || j
 /** Where an installed skill came from, kept beside its files: its repository, its folder there, the commit and version. */
 export const SOURCE_FILE = '.source.json';
 /**
+ * A skill shared from OpenFilm (`via: openfilm`) has no repository: it is named by its account in the Community, whose
+ * page this is, and stands at the digest of its files (hostedCommit) as one from GitHub stands at a commit.
+ * @param {string} owner
+ */
+export const hostedRepo = (owner) => `https://openfilm.dev/@${owner}`;
+const HOSTED_REPO = /^https:\/\/openfilm\.dev\/@([a-z0-9][a-z0-9_-]{1,38}[a-z0-9])$/;
+/**
  * Where an installed skill (or one in the catalog) came from, or null. @param {string} folder
- * @returns {{ repo: string, path: string, commit: string, version: string | null } | null}
+ * @returns {{ repo: string, path: string, commit: string, version: string | null, via?: 'openfilm', owner?: string } | null}
  */
 export function skillSource(folder) {
   try {
     const raw = JSON.parse(readFileSync(join(folder, SOURCE_FILE), 'utf8'));
+    /* shared from OpenFilm: its account's, at the digest of its files */
+    if (raw?.via === 'openfilm') {
+      const repo = typeof raw.owner === 'string' ? hostedRepo(raw.owner) : '';
+      if (!HOSTED_REPO.test(repo) || typeof raw.commit !== 'string' || !/^[0-9a-f]{40}$/.test(raw.commit)) return null;
+      return { repo, path: '', commit: raw.commit, version: typeof raw.version === 'string' ? raw.version : null, via: 'openfilm', owner: raw.owner };
+    }
     if (typeof raw?.repo !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(raw.repo)) return null;
     if (typeof raw.commit !== 'string' || !/^[0-9a-f]{40}$/.test(raw.commit) || typeof raw.path !== 'string') return null;
     return { repo: raw.repo, path: raw.path, commit: raw.commit, version: typeof raw.version === 'string' ? raw.version : null };
@@ -202,7 +232,7 @@ export function skillSource(folder) {
 /** Where Discover keeps the skills the openfilm/community index names, each at its commit (studio/server/skill-catalog.mjs). */
 export const discoverDir = () => join(sharedHome(), 'skill-catalog');
 /** Where Discover keeps one skill of the index. @param {{ name: string, repo: string, commit: string }} entry */
-export const discoverFolder = (entry) => join(discoverDir(), (/github\.com\/([\w.-]+)\//.exec(`${entry.repo}/`)?.[1] ?? 'unknown').toLowerCase(), `${entry.name}@${entry.commit}`);
+export const discoverFolder = (entry) => join(discoverDir(), (/github\.com\/([\w.-]+)\//.exec(`${entry.repo}/`)?.[1] ?? HOSTED_REPO.exec(entry.repo)?.[1] ?? 'unknown').toLowerCase(), `${entry.name}@${entry.commit}`);
 /**
  * Discover's skills as last read, installed or not: a person may try one in a conversation before installing it.
  * @returns {Skill[]}
@@ -216,11 +246,9 @@ export function discoverSkills() {
     return skill ? [skill] : [];
   });
 }
-/** OpenFilm's own skills that go with no plugin, released with this package beside the system prompt. */
-export const coreSkillsDir = () => join(dirname(fileURLToPath(import.meta.url)), '..', 'manual');
 /**
  * The person's own skills: OPENFILM_SKILLS, else `Skills/` beside the default projects library (OPENFILM_LIBRARY, else
- * ~/Movies/OpenFilm/Projects on macOS, ~/Videos/OpenFilm/Projects elsewhere: locations.mjs libraryDefault). They stay
+ * ~/Movies/OpenFilm/Projects on macOS, OpenFilm/Projects in the Videos folder elsewhere: locations.mjs libraryDefault). They stay
  * there when new projects are set to go elsewhere.
  */
 export const mySkillsDir = () => process.env.OPENFILM_SKILLS || join(dirname(libraryDefault()), 'Skills');
@@ -259,7 +287,7 @@ ${kept.length ? `These stayed here, as a skill of the same name is there: ${kept
 }
 
 /** a skill's name, as the format allows it: lowercase letters, digits and dashes */
-export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const SKILL_NAME = NAME;
 
 /**
  * A skill's uid: whose it is and its name, `owner/name`, the one way OpenFilm tells skills apart (two of the same name
@@ -268,7 +296,7 @@ export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
  * GitHub account one of the person's was added from (`gitlab-<group>` on GitLab), `local` for one made here or added
  * from a folder, `project` for a project's own.
  */
-export const SKILL_UID = /^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
+export const SKILL_UID = UID;
 
 /**
  * Namespaces that are never a GitHub account's: `openfilm` (OpenFilm's own, github.com/openfilm), `local` (the
@@ -279,7 +307,9 @@ export const RESERVED_NAMESPACES = Object.freeze(['local', 'project']);
 const accountSpace = (/** @type {string} */ account) => (RESERVED_NAMESPACES.includes(account) ? `github-${account}` : account);
 
 /** A name as a uid holds it: lowercase letters, digits and dashes. @param {string} name */
-const uidPart = (name) => name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-|-$/g, '').slice(0, 64) || 'skill';
+const uidPart = (name) => nameFrom(name) || 'skill';
+/** A maker's account as a uid holds it: as uidPart, keeping the underscores of a name in the Community (a GitHub account has none). @param {string} name */
+const ownerPart = (name) => trimEnds(trimEnds(name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-'), (c) => c === '-' || c === '_').slice(0, 64), (c) => c === '-' || c === '_') || 'skill';
 
 /**
  * Whose a skill is, for its uid (SKILL_UID). @param {SkillSource} source @param {SkillOrigin} [origin] where one of
@@ -288,8 +318,9 @@ const uidPart = (name) => name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replac
 export function skillOwner(source, origin) {
   /* an installed one is its repository's account's (OpenFilm's own, openfilm); OpenFilm's own skills, openfilm */
   if (source === 'official') {
-    const account = origin?.address ? /^https:\/\/github\.com\/([\w.-]+)\//.exec(`${origin.address}/`)?.[1] : null;
-    return account ? accountSpace(uidPart(account)) : 'openfilm';
+    /* a GitHub account's, or for one shared from OpenFilm, its account's in the Community (the two never share a name: the Community keeps it so) */
+    const account = origin?.address ? /^https:\/\/github\.com\/([\w.-]+)\//.exec(`${origin.address}/`)?.[1] ?? HOSTED_REPO.exec(origin.address)?.[1] : null;
+    return account ? accountSpace(ownerPart(account)) : 'openfilm';
   }
   if (source === 'project') return 'project';
   if (origin?.from === 'link') {
@@ -305,60 +336,46 @@ export function skillOwner(source, origin) {
 /** A skill's uid from whose it is and its name. @param {SkillSource} source @param {string} name @param {SkillOrigin} [origin] */
 export const skillUid = (source, name, origin) => `${skillOwner(source, origin)}/${uidPart(name)}`;
 
-/**
- * The front matter of a SKILL.md: its flat `key: value` lines, values plain, quoted, or a block (`|`, `>`) of the
- * lines indented under them. Enough for `name` and `description`; anything else is kept as text.
- * @param {string} text
- * @returns {{ fields: Record<string, string>, body: string }}
- */
-export function parseSkillFile(text) {
-  const m = /^\uFEFF?---\r?\n((?:[\s\S]*?\r?\n)?)---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!m) return { fields: {}, body: text.trim() };
-  /** @type {Record<string, string>} */
-  const fields = {};
-  const lines = m[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z][\w-]*):(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    const [, key, raw] = kv;
-    let value = raw.trim();
-    if (/^[|>][+-]?$/.test(value)) {
-      const block = [];
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1] === '')) block.push(lines[++i]);
-      const indent = Math.min(...block.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)?.[0].length ?? 0));
-      const kept = block.map((l) => l.slice(Number.isFinite(indent) ? indent : 0));
-      value = (value.startsWith('>') ? kept.join(' ').replace(/\s+/g, ' ') : kept.join('\n')).trim();
-    } else if (/^"(?:[^"\\]|\\.)*"$/.test(value)) {
-      try { value = JSON.parse(value); } catch { value = value.slice(1, -1); }
-    } else if (/^'.*'$/.test(value)) {
-      value = value.slice(1, -1).replace(/''/g, "'");
-    } else {
-      /* a plain value may go on over the lines indented under it */
-      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += ` ${lines[++i].trim()}`;
-    }
-    fields[key] = value;
-  }
-  return { fields, body: text.slice(m[0].length).trim() };
-}
+/** The front matter of a SKILL.md and its body (src/skill-file.mjs). */
+export { parseSkillFile };
 
 /**
  * @typedef {{ uid: string, name: string, description: string, folder: string, source: SkillSource, file: string,
- *   scripts: string[], over?: SkillSource[], shown?: SkillShown, version?: string, page?: string, commands?: Record<string, string>, program?: string, element?: string } & SkillLook} Skill
+ *   scripts: string[], over?: SkillSource[], shown?: SkillShown, version?: string, page?: string, commands?: Record<string, string>, program?: string, element?: string,
+ *   manifest?: import('./plugin-manifest.mjs').Manifest['from'], skills?: string[], license?: string, actions?: import('./actions.mjs').Action[],
+ *   service?: import('./service-manifest.mjs').ServiceDecl, mcpServers?: Record<string, import('./plugin-manifest.mjs').McpServer>,
+ *   local?: import('./local-connector.mjs').LocalDecl, userConfig?: Record<string, import('./user-config.mjs').Ask> } & SkillLook} Skill
  *   `uid`: whose it is and its name (SKILL_UID). `over`: the places that had the same skill (its uid), which this one
  *   takes the place of. `version`: its openfilm.json's, else its front matter's. `page`: its surface (SKILL_PAGE), when
- *   it has one. `commands`: the commands it brings (commandsIn), by name. `program`: the program it brings (programIn). `element`: the element it brings
- *   (elementIn). One with a page, a program or an element is a plugin (isPlugin).
+ *   it has one. `commands`: the commands it brings (commandsIn), by name. `program`: its server code (programIn, `server.mjs`). `element`: the element it brings
+ *   (elementIn). One with a page, server code or an element is a plugin (isPlugin).
+ *   A folder with a manifest (src/plugin-manifest.mjs: an Agent Plugin's plugin.json, a Claude Code or Codex plugin's) is
+ *   read as that plugin: `manifest` says which, its name and version are the manifest's, what people see of it is its
+ *   `extensions["dev.openfilm"]`, `skills` are its skills (each `skills/<name>/SKILL.md`), and `file` is the one an
+ *   agent is taught it by: the skill of its own name, else its first; with none, its plugin.json. `service`: the service
+ *   it brings (its manifest's `service`, src/service-manifest.mjs), which its server code runs (studio/server/service-programs.mjs).
+ *   `mcpServers`: the MCP servers it brings (its mcp.json, src/plugin-manifest.mjs readMcpServers); one at a remote
+ *   address makes it a connector (src/connector-list.mjs).
  * @typedef {{ title: Record<string, string>, summary: Record<string, string>, details?: Record<string, string> }} SkillShown
+ * @typedef {{ highlights?: Record<string, { icon: string, title: string, text: string }[]>, video?: { src: string, poster?: string } }} SkillShowcase
+ *   its page's highlights and a recording of it at work (openfilm.json `showcase`, src/plugins.mjs showcaseOf; a plugin's keys are a workbench's, none here)
  *   how people see it in an app (openfilm.json beside SKILL.md, optional): a title, a one-line summary and a few lines
  *   on who it is for and what it does, by language (`en`, `zh-CN`…); the SKILL.md's description is for the agent
- * @typedef {{ kind?: 'workflow' | 'style', order?: number, icon?: string, cover?: string, preview?: string, repository?: string, needs?: Record<string, string>, platforms?: SkillPlatform[], tab?: import('./plugins.mjs').PluginTab, blocks?: string | (import('./plugin-blocks.mjs').BlockDecl | string)[], requires?: string[], profile?: import('./plugins.mjs').Profile, network?: SkillNetwork, appIcon?: string }} SkillLook
+ * @typedef {{ kind?: 'workflow' | 'style', order?: number, icon?: string, cover?: string, preview?: string, repository?: string, needs?: Record<string, string>, platforms?: SkillPlatform[], tab?: import('./plugins.mjs').PluginTab, blocks?: string | (import('./plugin-blocks.mjs').BlockDecl | string)[], requires?: string[], profile?: import('./plugins.mjs').Profile, examples?: Record<string, import('./plugins.mjs').Example[]>, showcase?: SkillShowcase, network?: SkillNetwork, filesWritten?: SkillWrites, spend?: { why?: Record<string, string> }, appIcon?: string, extends?: string[], hooks?: SkillHooks } & import('./plugins.mjs').Placing} SkillLook
+ * @typedef {{ patterns: string[], why?: Record<string, string> }} SkillWrites
+ * @typedef {{ merge?: string[], summary?: string[], made?: string[], notes?: true }} SkillHooks   the kernel's questions a
+ *   plugin's server code answers (hooksOf)
+ *   the files of a project a plugin writes (`permissions.files`: patterns as `opens` writes them, `**` + `/*.cube`), held
+ *   to them where Studio writes for it (its page's: studio/server/plugin-pages.mjs); `spend`: it spends money through the
+ *   services the person connected (`permissions.spend`), each time asked as an agent's spending is
  *   where an app shows it and what it builds on (openfilm.json, each optional): `requires` the skills an agent reads
  *   before it (by name: ownSkills), `kind` a way of working or a look, `order` among its kind,
  *   `icon` a mark's name, `cover` a picture and `preview` a video in its folder, `repository` where its source is read,
  *   `needs` what it needs beyond OpenFilm (by language), `platforms` the computers it runs on (none: every one), `tab`
  *   a plugin's surface shown as a tab of the library instead of as a workbench (src/plugins.mjs tabOf), `blocks` the
- *   blocks its workbench is laid out in among the page's panels (src/plugin-blocks.mjs); and `appIcon`, its app icon
- *   (appIconIn), with or without an openfilm.json
+ *   blocks its workbench is laid out in among the page's panels (src/plugin-blocks.mjs), `start`, `view`, `kept` and
+ *   `web` where Studio's page has its workbench (src/plugins.mjs placingOf); and `appIcon`, its app icon (appIconIn),
+ *   with or without an openfilm.json
  */
 
 /** The words of an openfilm.json field: a string (any language), or one per language; anything else is none. */
@@ -383,10 +400,24 @@ const fileIn = (folder, name) => (typeof name === 'string' && /^[\w./-]{1,200}$/
  * @param {string} folder @returns {{ shown?: SkillShown, version?: string } & SkillLook}
  */
 function openfilmJson(folder) {
+  return lookOf(folder, rawOpenfilmJson(folder));
+}
+
+/** A skill's openfilm.json as written, or undefined. @param {string} folder @returns {Record<string, any> | undefined} */
+function rawOpenfilmJson(folder) {
+  try { return JSON.parse(readFileSync(join(folder, 'openfilm.json'), 'utf8')); } catch { return undefined; }
+}
+
+/**
+ * How people see a skill or a plugin and where an app shows it, from a skill's openfilm.json or a plugin's
+ * `extensions["dev.openfilm"]` (the same fields; anything missing or wrong left out).
+ * @param {string} folder @param {any} raw @returns {{ shown?: SkillShown, version?: string } & SkillLook}
+ */
+function lookOf(folder, raw) {
   const appIcon = appIconIn(folder);
-  let raw;
-  try { raw = JSON.parse(readFileSync(join(folder, 'openfilm.json'), 'utf8')); } catch { return appIcon ? { appIcon } : {}; }
-  const details = byLanguage(raw?.details, 1000);
+  if (!raw || typeof raw !== 'object') return appIcon ? { appIcon } : {};
+  /* as long as its author needs: the page reads it whole */
+  const details = byLanguage(raw?.details, Infinity);
   /** @type {SkillShown} */
   const shown = { title: byLanguage(raw?.title), summary: byLanguage(raw?.summary), ...(Object.keys(details).length ? { details } : {}) };
   /** @type {{ shown?: SkillShown, version?: string } & SkillLook} */
@@ -409,18 +440,48 @@ function openfilmJson(folder) {
   /* how it is listed and rated for people: its category, difficulty, ease, audience and cost (src/plugins.mjs profileOf) */
   const profile = profileOf(raw, byLanguage);
   if (profile) out.profile = profile;
+  /* what a person could say to use it, and its page's highlights and recording, as a plugin's page has them */
+  const examples = examplesOf(raw?.examples);
+  if (examples) out.examples = examples;
+  const showcase = showcaseOf(raw?.showcase);
+  const recording = showcase?.video ? fileIn(folder, showcase.video.src) : null;
+  const still = recording && showcase?.video?.poster ? fileIn(folder, showcase.video.poster) : null;
+  if (showcase?.highlights || recording) out.showcase = { ...(showcase?.highlights ? { highlights: showcase.highlights } : {}), ...(recording ? { video: { src: recording, ...(still ? { poster: still } : {}) } } : {}) };
   const blocks = readBlocks(raw?.blocks);
   if (blocks) out.blocks = blocks;
+  Object.assign(out, placingOf(raw));
+  /* the workbenches it adds to (src/plugins.mjs extendsOf) */
+  const extend = extendsOf(raw);
+  if (extend.length) out.extends = extend;
   /* what it may reach, said so the person sees it and the plugins' origin holds it to it */
   const network = networkOf(raw?.permissions, byLanguage);
   if (network) out.network = network;
+  const files = raw?.permissions?.files;
+  const patterns = opensOf(files?.patterns);
+  if (patterns.length) {
+    const why = byLanguage(files?.why, 200);
+    out.filesWritten = { patterns, ...(Object.keys(why).length ? { why } : {}) };
+  }
+  if (raw?.permissions?.spend && typeof raw.permissions.spend === 'object') {
+    const why = byLanguage(raw.permissions.spend.why, 200);
+    out.spend = Object.keys(why).length ? { why } : {};
+  }
+  /* the kernel's questions its server code answers in the plugin host, as OpenFilm's own plugins' does (hooksOf) */
+  const hooks = hooksOf(raw?.hooks, out.filesWritten?.patterns ?? []);
+  if (hooks) out.hooks = hooks;
   const cover = fileIn(folder, raw?.cover), preview = fileIn(folder, raw?.preview);
   if (cover) out.cover = cover;
   if (preview) out.preview = preview;
   return out;
 }
 
-const VERSION = /^\d+\.\d+(\.\d+)?([-+][\w.]+)?$/;
+/* a plugin's server code and the hooks it answers are read as OpenFilm's own plugins' are (src/plugins.mjs) */
+export { hooksOf, programIn };
+
+/** The hooks a plugin someone made may answer by its server code (studio/server/program-hooks.mjs). */
+export const PROGRAM_HOOKS = /** @type {const} */ (['merge', 'summary', 'made', 'notes']);
+
+
 
 /**
  * The hosts a plugin's page may reach (openfilm.json `permissions.network`: `domains`, and `why` by language), shown to
@@ -449,6 +510,8 @@ export const thisPlatform = () => (process.platform === 'win32' ? 'windows' : pr
  * @param {string} folder @param {SkillSource} source @returns {Skill | null}
  */
 export function readSkill(folder, source) {
+  const plugin = readManifest(folder);
+  if (plugin) return plugin.manifest ? readPluginFolder(folder, source, plugin.manifest) : null;
   const file = join(folder, SKILL_FILE);
   let text;
   try { text = readFileSync(file, 'utf8'); } catch { return null; }
@@ -459,8 +522,48 @@ export function readSkill(folder, source) {
   /* one of the person's is whose its origin says (kept beside it, skillOrigins) */
   const from = source === 'official' ? skillSource(folder) : null;
   const origin = source === 'mine' ? skillOrigins(dirname(folder))[basename(folder)] : from ? { from: /** @type {const} */ ('link'), address: from.repo } : undefined;
-  return { uid: skillUid(source, name, origin), name, description: (fields.description ?? '').trim(), folder, source, file, scripts: scriptsIn(folder), ...extra,
+  const uid = skillUid(source, name, origin);
+  /* no actions: a skill is instructions and scripts, what does something for others is a plugin's (src/plugin-check.mjs) */
+  return { uid, name, description: (fields.description ?? '').trim(), folder, source, file, scripts: scriptsIn(folder), ...extra,
     ...(existsSync(join(folder, SKILL_PAGE)) ? { page: SKILL_PAGE } : {}), ...(commandsIn(folder, name) ? { commands: commandsIn(folder, name) } : {}), ...(programIn(folder) ? { program: programIn(folder) } : {}), ...(elementIn(folder) ? { element: elementIn(folder) } : {}) };
+}
+
+/**
+ * A plugin's folder (src/plugin-manifest.mjs) as the skill it is listed as: its manifest's name, version and description,
+ * what people see of it (`extensions["dev.openfilm"]`), its skills, and what it brings (page, element, program,
+ * commands). An agent is taught it by its skill of its own name, else its first (`file`); one with no skill says what
+ * it is in its manifest's description.
+ * @param {string} folder @param {SkillSource} source @param {import('./plugin-manifest.mjs').Manifest} manifest @returns {Skill}
+ */
+function readPluginFolder(folder, source, manifest) {
+  const name = manifest.name;
+  const main = manifest.skills.includes(name) ? name : manifest.skills[0];
+  const file = main ? join(folder, 'skills', main, SKILL_FILE) : join(folder, manifest.from === 'agent-plugins' ? 'plugin.json' : `.${manifest.from}-plugin/plugin.json`);
+  let fields = /** @type {Record<string, string>} */ ({});
+  if (main) { try { fields = parseSkillFile(readFileSync(file, 'utf8')).fields; } catch { /* its description is the manifest's */ } }
+  const extra = lookOf(folder, manifest.openfilm);
+  delete extra.version;
+  if (manifest.version && VERSION.test(manifest.version)) extra.version = manifest.version;
+  if (!extra.repository && manifest.repository && /^https:\/\/[^\s]{4,300}$/.test(manifest.repository)) extra.repository = manifest.repository;
+  const from = source === 'official' ? skillSource(folder) : null;
+  const origin = source === 'mine' ? skillOrigins(dirname(folder))[basename(folder)] : from ? { from: /** @type {const} */ ('link'), address: from.repo } : undefined;
+  const commands = commandsIn(folder, name), program = programIn(folder), element = elementIn(folder);
+  /* the MCP servers it brings: one at a remote address makes it a connector (src/connector-list.mjs) */
+  const mcpServers = readMcpServers(folder);
+  const local = mcpServers && Object.values(mcpServers).some((s) => s.type === 'stdio') ? localOf(/** @type {any} */ (manifest.openfilm)?.local, folder) : undefined;
+  const userConfig = mcpServers && Object.values(mcpServers).some((s) => s.type === 'http') ? userConfigOf(/** @type {any} */ (manifest.openfilm)?.userConfig) : undefined;
+  /* the service it brings, when what it declares is one */
+  const declared = manifest.openfilm?.service === undefined ? null : serviceOf(manifest.openfilm.service);
+  const uid = skillUid(source, name, origin);
+  const actions = actionsOf(/** @type {Record<string, unknown>} */ (manifest.openfilm).actions, uid, folder);
+  return {
+    uid, name, description: (fields.description || manifest.description || '').trim(), folder, source, file,
+    /* what an agent may run: what its skills and commands may (a plugin that teaches an agent nothing and gives it no
+       command gives it nothing to run), its page module apart (its interface, said as such) */
+    scripts: manifest.skills.length || commands ? scriptsIn(folder).filter((path) => path !== element) : [], ...extra, manifest: manifest.from, skills: manifest.skills, ...(manifest.license ? { license: manifest.license } : {}), ...(actions.length ? { actions } : {}),
+    ...(existsSync(join(folder, SKILL_PAGE)) ? { page: SKILL_PAGE } : {}), ...(commands ? { commands } : {}), ...(program ? { program } : {}), ...(element ? { element } : {}),
+    ...(declared && 'service' in declared ? { service: declared.service } : {}), ...(mcpServers ? { mcpServers } : {}), ...(local ? { local } : {}), ...(userConfig ? { userConfig } : {}),
+  };
 }
 
 /** The scripts a skill brings (any file under scripts/, and executables anywhere), for the person to see. */
@@ -497,14 +600,14 @@ export function skillsIn(dir, source) {
 /**
  * Every skill available to a project (or none: only the person's own and the official ones), by uid, the first place
  * holding a uid winning (one of the person's added from OpenFilm's own repository is that official one); sorted by
- * name, then the project's, the person's, the official ones. Two of the same name and other owners are both there.
+ * name, then the person's, the project's, the official ones: a person's own skill comes before one a project brings. Two of the same name and other owners are both there.
  * @param {{ project?: string | null, mine?: string, official?: string }} [where]
  * @returns {Skill[]}
  */
 export function listSkills({ project = null, mine = mySkillsDir(), official = officialSkillsDir() } = {}) {
   /** @type {Map<string, Skill>} */
   const byUid = new Map();
-  const places = /** @type {Array<[string | null, SkillSource]>} */ ([[project ? join(project, PROJECT_SKILLS) : null, 'project'], [mine, 'mine'], [official, 'official']]);
+  const places = /** @type {Array<[string | null, SkillSource]>} */ ([[mine, 'mine'], [project ? join(project, PROJECT_SKILLS) : null, 'project'], [official, 'official']]);
   for (const [dir, source] of places) {
     if (!dir) continue;
     for (const skill of skillsIn(dir, source)) {
@@ -513,7 +616,7 @@ export function listSkills({ project = null, mine = mySkillsDir(), official = of
       else byUid.set(skill.uid, skill);
     }
   }
-  /* of a name, the project's first, then the person's, then the official one: the first keeps it with agents (agentNames) */
+  /* of a name, the person's first, then the project's, then the official one */
   const place = (/** @type {Skill} */ s) => SKILL_SOURCES.indexOf(s.source);
   return [...byUid.values()].sort((a, b) => a.name.localeCompare(b.name) || place(a) - place(b) || a.uid.localeCompare(b.uid));
 }
@@ -652,6 +755,33 @@ export function revokedNow() {
 }
 
 /**
+ * What OpenFilm trusts, by its index's `trustedSigned`, the list signed with OpenFilm's own key (src/trust.mjs;
+ * studio/server/skill-catalog.mjs keeps the last one taken beside the index, as it keeps `revoked`): plugins by uid,
+ * each one OpenFilm vouches for. One of them installed from Discover runs from the start, as OpenFilm's own do, until the
+ * person turns it off (pluginRuns). A list the index carries unsigned (`trusted`, for OpenFilm 0.4) is not taken.
+ */
+export const TRUSTED_FILE = 'trusted.json';
+
+/** The well-formed uids of an index's `trusted`, each once. @param {unknown} list @returns {string[]} */
+export function trustedUids(list) {
+  return [...new Set((Array.isArray(list) ? list : []).filter((u) => typeof u === 'string' && SKILL_UID.test(u)))];
+}
+
+/** What OpenFilm trusted when the index was last read (none: nothing). @returns {string[]} */
+export function trustedNow() {
+  try { return trustedUids(JSON.parse(readFileSync(join(discoverDir(), TRUSTED_FILE), 'utf8'))); } catch { return []; }
+}
+
+/**
+ * Whether OpenFilm trusts this plugin: one installed from Discover (OpenFilm's own index, whose uids no other index
+ * takes) that its index's `trusted` names; the person's own or a project's of that name is not it.
+ * @param {{ uid: string, source: string }} plugin @param {string[]} [list]
+ */
+export function pluginTrusted(plugin, list = trustedNow()) {
+  return plugin.source === 'official' && list.includes(plugin.uid);
+}
+
+/**
  * Whether a skill is withdrawn, and how: the index names its uid (one installed from Discover: at its commit, when the
  * entry names commits), or the digest of its files wherever it is. @param {Skill} skill @param {Revocation[]} [list]
  * @returns {Revocation | null}
@@ -676,12 +806,6 @@ export function usableSkills({ home, ...where } = {}) {
   const revoked = revokedNow();
   return listSkills(where).filter((s) => !keeps(off, s) && projectSkillAllowed(s, where.project, home) && !revocationOf(s, revoked));
 }
-
-/** OpenFilm's own skills by name, in the order they are listed: how a film is written, its media, its canvas, its motion. */
-export const CORE_SKILLS = Object.freeze(['film', 'media', 'canvas']);
-
-/** Names OpenFilm's own skills had before, read as their names now (`edit`, which became `film`). */
-const RENAMED = Object.freeze(/** @type {Record<string, string>} */ ({ edit: 'film' }));
 
 /**
  * Skills as a package manager resolves dependencies: those `roots` name (each `[by, name]`), then what each of these
@@ -721,39 +845,45 @@ export function requiredSkills(roots, pool) {
 }
 
 /**
- * What an agent is given with no plugin on (WITHOUT_PLUGINS): no workbench to work in beside the conversation, so the
- * agent makes the film alone, and needs how one is written and where its media comes from.
- */
-export const WITHOUT_PLUGINS = Object.freeze(['film', 'media']);
-
-/**
  * The skills an agent is given of OpenFilm's own (requiredSkills): those the plugins on bring and require
- * (src/plugins.mjs), with none on WITHOUT_PLUGINS, and those `also` require (the person's own and a project's, given
- * too), and what these require.
+ * (src/plugins.mjs), and those `also` require (the person's own and a project's, given too), and what these require.
+ * With no plugin on and nothing else asking for them, none: the agent is a plain one, in a folder with the person.
  * @param {string} [home] @param {readonly { name: string, requires?: readonly string[] }[]} [also]
  */
 export function ownSkills(home, also = []) {
   /** @type {[string, string][]} */
   const roots = [];
-  const on = pluginStates(home).filter((p) => p.on);
-  for (const p of on) for (const name of [...p.requires, ...p.skills]) roots.push([p.id, name]);
-  if (!on.length) for (const name of WITHOUT_PLUGINS) roots.push(['OpenFilm', name]);
+  const states = pluginStates(home);
+  const on = states.filter((p) => p.on);
+  /* a library a plugin requires is no skill unless one has its name (the film's: its library and its skill are one name) */
+  const pool = new Map(coreSkills().map((s) => [s.name, s]));
+  const library = new Set(states.filter((p) => p.library).map((p) => p.id));
+  for (const p of on) for (const name of [...p.requires, ...p.skills]) if (pool.has(name) || !library.has(name)) roots.push([p.id, name]);
   for (const s of also) for (const name of s.requires ?? []) roots.push([s.name, name]);
-  return requiredSkills(roots, new Map(coreSkills().map((s) => [s.name, s])));
+  return requiredSkills(roots, pool);
+}
+
+/**
+ * Whether one of OpenFilm's own skills is given to agents now (ownSkills): a plugin on, or a skill of the person's or the
+ * project's, needs it. What the kernel's commands of a skill go by: `look` and `render` are the film's, `get` the
+ * media's (bin/openfilm.mjs), there while their skill is.
+ * @param {string} name @param {{ home?: string, project?: string | null }} [where]
+ */
+export function skillGiven(name, { home, project } = {}) {
+  const also = usableSkills({ home, ...(project ? { project } : {}) }).filter((s) => s.source !== 'official');
+  return ownSkills(home, also).skills.some((s) => s.name === name);
 }
 
 /** What a skill builds on, as an agent is told it: "(after `film`)"; empty for one that builds on none. @param {{ requires?: readonly string[] }} skill */
 const after = (skill) => (skill.requires?.length ? ` (after ${skill.requires.map((n) => `\`${n}\``).join(', ')})` : '');
 
 /**
- * OpenFilm's own skills, which every agent has unless turned off, in CORE_SKILLS's order: those in coreSkillsDir, and
- * those OpenFilm's plugins bring, each in its plugin's folder (src/plugins.mjs pluginSkillDir).
+ * OpenFilm's own skills: those OpenFilm's plugins bring, each in its plugin's folder (src/plugins.mjs pluginSkillDir),
+ * libraries' too, in the plugins' order and each plugin's own. With no plugin, none.
  * @returns {Skill[]}
  */
 export function coreSkills() {
-  const rank = (/** @type {Skill} */ s) => (CORE_SKILLS.includes(s.name) ? CORE_SKILLS.indexOf(s.name) : CORE_SKILLS.length);
-  const ofPlugins = PLUGINS.flatMap((p) => p.skills.flatMap((name) => readSkill(pluginSkillDir(p.id, name), 'official') ?? []));
-  return [...skillsIn(coreSkillsDir(), 'official'), ...ofPlugins].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return PLUGINS.flatMap((p) => p.skills.flatMap((name) => readSkill(pluginSkillDir(p.id, name), 'official') ?? []));
 }
 
 /**
@@ -766,15 +896,17 @@ export function findSkill(key, where) {
 }
 
 /**
- * Every skill a key names, one each: by its full name (`owner/name`, or as an agent is given it, `owner:name` in a
- * Claude Code plugin or `owner-name` elsewhere), else by its name alone, which two owners may share. OpenFilm's own and
- * the library's first, then Discover's not installed (tried in a conversation before it is installed).
+ * Every skill a key names, one each: by its full name (`owner/name`, as agents are told it; `owner:name` or `owner-name`,
+ * as they were given it before and the composer names it), else by its name alone, which two owners may share.
+ * OpenFilm's own and the library's first, then Discover's not installed (tried in a conversation before it is
+ * installed).
  * @param {string} key @param {Parameters<typeof listSkills>[0]} [where] @returns {Skill[]}
  */
 export function skillsNamed(key, where) {
   const said = key.trim().toLowerCase();
-  const k = RENAMED[said] ?? said;
-  const had = [...coreSkills(), ...listSkills(where)];
+  const k = said;
+  /* a plugin's skills each by itself (agentSkillsOf), as agents are given them */
+  const had = agentSkillsOf([...coreSkills(), ...listSkills(where)]);
   const all = [...had, ...discoverSkills().filter((d) => !had.some((s) => s.uid === d.uid))];
   const full = /^[a-z0-9-]+[/:][a-z0-9-]+$/.test(k) ? k.replace(':', '/') : null;
   if (full) return all.filter((s) => s.uid === full).slice(0, 1);
@@ -785,17 +917,17 @@ export function skillsNamed(key, where) {
 }
 
 /**
- * The name an agent reading a skills folder knows a skill by: whose it is and its name, `owner-name`
- * (`openfilm-replicate`, `webgrs-borrow-style`, `local-my-brand`), as Agent Skills names go (lowercase letters, digits,
- * single dashes, 64 at most). A Claude Code plugin names it `owner:name` itself (one plugin for each owner).
+ * A skill's uid as one word, `owner-name` (`openfilm-replicate`, `webgrs-borrow-style`, `local-my-brand`), as Agent
+ * Skills names go (lowercase letters, digits, single dashes, 64 at most): the key the app's composer names a skill by in
+ * a message (desktop skills-ipc), which `openfilm skill` reads too, as agents were once given it. Agents are told uids.
  * @param {{ uid: string }} skill
  */
 export const agentName = (skill) => skill.uid.replace('/', '-').replace(/-+/g, '-').slice(0, 64).replace(/-$/, '');
 
 /**
- * The name each skill is given to an agent by: always its full name (agentName), never its name alone, so it is the
- * same in every session and two of a name are both there; one that would still meet another (a long one cut at 64) is
- * told apart by a number.
+ * Each skill's one-word key (agentName, `as`): always from its full name, never its name alone, so it is the same in
+ * every session and two of a name are both there; one that would still meet another (a long one cut at 64) is told apart
+ * by a number.
  * @template {{ uid: string, name: string }} T @param {T[]} skills @returns {Array<T & { as: string }>}
  */
 export function agentNames(skills) {
@@ -809,76 +941,134 @@ export function agentNames(skills) {
 }
 
 /**
- * OpenFilm's skills as agents are offered them, each with the name it is given by (agentNames), in this order: its own
- * that the plugins on and the skills given require (ownSkills) (`core`), those installed and on (`usable`), then the rest
- * of the library but those off, which a message can still name (Try now). `given`: the first two, what a session has.
+ * What an agent is taught of each: a skill, as it is; a plugin's folder (its manifest), each of its skills, a folder with
+ * a SKILL.md as any skill's (the one of the plugin's own name keeps the plugin's uid, the others are its owner's by the
+ * plugin's name and theirs, `owner/plugin-name`, so none meets a skill of its own or another plugin's, `partOf` the
+ * plugin); a plugin with no skill, nothing (an agent reaches it by its commands and connectors).
+ * @param {Skill[]} skills @returns {(Skill & { partOf?: string })[]}
+ */
+export function agentSkillsOf(skills) {
+  return skills.flatMap((s) => {
+    if (!s.manifest) return [s];
+    const owner = s.uid.split('/')[0];
+    return (s.skills ?? []).flatMap((name) => {
+      const folder = join(s.folder, 'skills', name);
+      const file = join(folder, SKILL_FILE);
+      let fields;
+      try { fields = parseSkillFile(readFileSync(file, 'utf8')).fields; } catch { return []; }
+      const own = name === s.name;
+      const { manifest: _manifest, skills: _skills, page: _page, element: _element, program: _program, ...rest } = s;
+      return [{
+        ...rest, uid: own ? s.uid : `${owner}/${`${s.name}-${name}`.slice(0, 64).replace(/-+$/, '')}`, name: own ? s.name : (fields.name || name).trim(),
+        description: (fields.description ?? '').trim() || (own ? s.description : ''), folder, file, scripts: scriptsIn(folder),
+        ...(own ? {} : { partOf: s.uid }),
+      }];
+    });
+  });
+}
+
+/**
+ * OpenFilm's skills as agents are offered them, each with its one-word key (agentNames), in this order: its own
+ * that the plugins on and the skills given require (ownSkills) (`core`), then those installed and on (`usable`).
+ * `given`, and `named` (what a message can name), are both and nothing else: a skill turned off, or not installed, no
+ * agent sees, whatever names it.
  * @param {Parameters<typeof usableSkills>[0]} [where]
  */
 export function offeredSkills({ home, ...where } = {}) {
-  const off = new Set(skillsOff(home));
   const known = (/** @type {Skill[]} */ list, /** @type {Skill} */ s) => list.some((k) => k.uid === s.uid);
   const own = new Set(coreSkills().map((s) => s.uid));
   const usableAll = usableSkills({ home, ...where }).filter((s) => !own.has(s.uid));
   const core = ownSkills(home, usableAll).skills;
   const usable = usableAll.filter((s) => !known(core, s));
-  /* the rest a person may name in a conversation: those of a project or theirs turned off elsewhere, and Discover's not
-     installed (tried before installing) */
-  const revoked = revokedNow();
-  const listed = listSkills(where).filter((s) => projectSkillAllowed(s, where.project, home) && !revocationOf(s, revoked));
-  const rest = [...listed, ...discoverSkills().filter((s) => !known(listed, s))].filter((s) => !keeps(off, s) && !own.has(s.uid) && !known(usable, s));
-  const named = agentNames([...core, ...usable, ...rest]);
-  return { named, given: named.slice(0, core.length + usable.length), usable: named.slice(core.length, core.length + usable.length) };
+  /* a plugin's folder is offered as its skills (agentSkillsOf) */
+  const [coreTaught, usableTaught] = [agentSkillsOf(core), agentSkillsOf(usable)];
+  const named = agentNames([...coreTaught, ...usableTaught]);
+  return { named, given: named, core: named.slice(0, coreTaught.length), usable: named.slice(coreTaught.length) };
 }
 
 /**
- * OpenFilm's own skills as the system prompt lists them (src/system-prompt.mjs; `openfilm` alone prints them after
- * it): one line for each that an agent is given (ownSkills), its name, what it builds on and what its SKILL.md says it
- * is for, a skill after those it builds on; one no plugin on needs is left out (an agent is not told to read what it
- * is not given), and when plugins are off, a last line says which (src/plugins.mjs).
- * @param {string} [home]
+ * The skills given, in the order a catalogue lists them: OpenFilm's own the plugins on bring (a skill after those it
+ * builds on), then the project's own, the person's own, and those installed from the Community: the nearer a skill is
+ * to this work, the earlier.
+ * @template {{ source?: string }} S @param {{ core: readonly S[], usable: readonly S[] }} offered @returns {S[]}
  */
-export function promptSkills(home) {
-  const { skills, missing } = ownSkills(home);
-  const lines = skills.map((s) => `- \`${s.name}\`${after(s)}: ${s.description}`);
-  /* what a skill builds on and OpenFilm has not: said, so the agent works without it knowingly */
+export function catalogueOrder({ core, usable }) {
+  const rank = (/** @type {S} */ s) => { const i = ['project', 'mine', 'official'].indexOf(s.source ?? ''); return i < 0 ? 3 : i; };
+  return [...core, ...usable.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).map((x) => x.s)];
+}
+
+/**
+ * The skills given, as every agent's catalogue lists them (skillCatalogue's entries, catalogueLines's lines): `openfilm`
+ * alone prints it after the system prompt; the desktop app tells it in each conversation (apps/desktop agent-context.mjs).
+ * @param {{ home?: string, project?: string | null, mine?: string, official?: string }} [where]
+ */
+export function givenCatalogue({ home, ...where } = {}) {
+  const offered = offeredSkills({ home, ...where });
+  return skillCatalogue(catalogueOrder(offered));
+}
+
+/**
+ * What `openfilm` alone prints after the system prompt (bin/openfilm.mjs): the skills given here, as every agent's
+ * catalogue lists them (catalogueLines), and what one of them builds on that OpenFilm has not, said so the agent works
+ * without it knowingly. Nothing of a plugin that is off.
+ * @param {{ home?: string, project?: string | null, mine?: string, official?: string }} [where]
+ */
+export function promptSkills(where = {}) {
+  const skills = givenCatalogue(where);
+  const { missing } = ownSkills(where.home);
+  const lines = skills.length ? [CATALOGUE_HEAD, ...catalogueLines(skills)] : ['Skills: none, no OpenFilm plugin is on.'];
   if (missing.size) lines.push(`- Not here, though required: ${[...missing].map(([name, by]) => `\`${name}\` (by ${by.join(', ')})`).join('; ')}.`);
-  const said = pluginsOffLine(home);
-  return `${lines.join('\n')}${said ? `\n\n${said}` : ''}\n`;
+  return `${lines.join('\n')}\n`;
 }
 
-/** The plugins turned off, in a line, as promptSkills ends with it: for the app's own agent too. */
-export { pluginsOffLine };
+/** What a catalogue's list is headed with: how its skills are read. */
+export const CATALOGUE_HEAD = 'Skills (`openfilm skill <name>…` prints them, several at once):';
 
 /**
- * What the skills given build on, in a line (empty: none builds on another), for an agent whose program lists the
- * skills itself (the app's own: apps/desktop agents.mjs), each by the name it is given by (`as`, agentNames).
- * @param {readonly (Skill & { as?: string })[]} given
+ * The skills given as a catalogue lists them, each by its full name (its uid, `owner/name`: `openfilm/film`,
+ * `webgrs/borrow-style`, `local/my-brand`), the same for every agent and in every command, what it builds on by those
+ * names, and what it is for. Data, so what changed since a conversation was last told can be said.
+ * @param {readonly Skill[]} given @returns {{ name: string, after: string[], description: string }[]}
  */
-export function buildsOnLine(given) {
-  const as = new Map(given.map((s) => [s.name, s.as ?? s.name]));
-  const on = given.filter((s) => s.requires?.length)
-    .map((s) => `\`${as.get(s.name)}\` after ${(s.requires ?? []).map((n) => `\`${as.get(n) ?? n}\``).join(', ')}`);
-  return on.length ? `Read a skill after those it builds on: ${on.join('; ')}.` : '';
+export function skillCatalogue(given) {
+  const uidOf = new Map(given.map((s) => [s.name, s.uid]));
+  return given.map((s) => ({ name: s.uid, after: (s.requires ?? []).map((n) => uidOf.get(n) ?? n), description: (s.description ?? '').replace(/\s+/g, ' ').trim() }));
 }
+
+/**
+ * The catalogue's skills, a line each, in the order given (catalogueOrder): every one given, in full, however many the
+ * person turned on, as Pi and Claude Code list theirs. What is on is what they want used; what is off is not there.
+ * @param {readonly { name: string, after: readonly string[], description: string }[]} skills
+ */
+export const catalogueLines = (skills) => skills.map((s) => catalogueLine(s));
+
+/** One skill's line. @param {{ name: string, after: readonly string[], description: string }} s */
+export const catalogueLine = (s) =>
+  `- \`${s.name}\`${s.after.length ? ` (after ${s.after.map((n) => `\`${n}\``).join(', ')})` : ''}${s.description ? `: ${s.description}` : ''}`;
 
 /**
  * Text for an agent with OpenFilm's commands as `run` types them here (`npx -y openfilm@latest`, the app's own by its
- * path): the system prompt's and OpenFilm's own skills' `openfilm …`, and the official ones' `npx openfilm …`. A skill read
- * from its file says `openfilm`, which is the command on the PATH where OpenFilm is installed and in the desktop app.
+ * path): the system prompt's and OpenFilm's own skills' `openfilm …`, and a skill's written for a terminal, `npx openfilm …`
+ * or `npx -y openfilm@latest …`, so an agent in the app runs the app's own. A skill read from its file says `openfilm`,
+ * which is the command on the PATH where OpenFilm is installed and in the desktop app.
  * @param {string} text @param {string} run
  */
-export const asRun = (text, run) => text.replaceAll('npx openfilm', run).replace(/`openfilm(?=[\s`])/g, `\`${run}`);
+export const asRun = (text, run) => text.replace(/\bnpx (?:-y )?openfilm(?:@latest)?(?=[\s`'"]|$)/g, run).replace(/`openfilm(?=[\s`])/g, `\`${run}`);
 
 /**
  * A skill as an agent reads it: its name, where its files are (only read: what a film uses is copied into the
  * project), what it builds on (`requires`: read those first), and its SKILL.md whole but its front matter, whose name
- * and description the agent has already (the tag says the name it is given by).
- * @param {Skill} skill
+ * and description the agent has already (the tag says its full name, as every catalogue names it). Its parts marked
+ * for a terminal or the app (src/system-prompt.mjs forWhere) as an agent there reads them.
+ * @param {Skill} skill @param {import('./system-prompt.mjs').Where} [where]
  */
-export function skillText(skill) {
-  const requires = skill.requires?.length ? ` requires="${skill.requires.join(' ')}"` : '';
-  const body = readFileSync(skill.file, 'utf8').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
-  return `<skill name="${/** @type {Skill & { as?: string }} */ (skill).as ?? agentName(skill)}" full-name="${skill.uid}" folder="${skill.folder}"${requires}>\n${body}\n</skill>`;
+export function skillText(skill, where = 'terminal') {
+  /* what it builds on by full name, where OpenFilm's own has it (a skill names those by their names alone) */
+  const own = new Map(coreSkills().map((s) => [s.name, s.uid]));
+  const requires = skill.requires?.length ? ` requires="${skill.requires.map((n) => own.get(n) ?? n).join(' ')}"` : '';
+  const whole = readFileSync(skill.file, 'utf8').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+  const body = forWhere(whole, where);
+  return `<skill name="${skill.uid}" folder="${skill.folder}"${requires}>\n${body}\n</skill>`;
 }
 
 /**
@@ -895,7 +1085,9 @@ export async function addSkills(from, { mine = mySkillsDir(), move = false, orig
   const src = resolve(from);
   const one = readSkill(src, 'mine');
   const found = one ? [one] : skillsIn(src, 'mine').concat(skillsIn(join(src, PROJECT_SKILLS), 'mine'));
-  if (!found.length) throw new Error(`There is no ${SKILL_FILE} in ${from}: it is not a skill.`);
+  if (!found.length) throw new Error(`There is no ${SKILL_FILE} or plugin.json in ${from}: it is not a skill or a plugin.`);
+  /* each checked by the one standard before any is added: one that is not to be installed stops them all (src/plugin-check.mjs) */
+  for (const skill of found) assertInstallable(skill.folder, skill.name);
   /* Validate all chosen covers before moving or replacing any skill. */
   const pictures = new Map(found.filter((s) => Object.hasOwn(covers, s.name)).map((s) => [s.name, coverPicture(covers[s.name])]));
   await mkdir(mine, { recursive: true });
@@ -903,7 +1095,7 @@ export async function addSkills(from, { mine = mySkillsDir(), move = false, orig
   const added = [];
   const there = skillsIn(mine, 'mine');
   for (const skill of found) {
-    const name = SKILL_NAME.test(skill.name) ? skill.name : basename(skill.folder).toLowerCase().replace(/[^a-z0-9-]+/g, '-').split('-').filter(Boolean).join('-') || 'skill';
+    const name = SKILL_NAME.test(skill.name) ? skill.name : nameFrom(basename(skill.folder)) || 'skill';
     /* its folder: the same skill's, else its name, else whose and its name when another owner's has that */
     const uid = skillUid('mine', skill.name, origin);
     const same = there.find((k) => k.uid === uid);
@@ -949,13 +1141,22 @@ const CHOSEN_COVER = /^openfilm-cover-[0-9a-f-]{36}\.(?:png|jpg|webp)$/;
  * picture of the skill's own stays, as its content may use it.
  * @param {string} folder @param {{ bytes: Buffer, extension: string } | null} picture */
 function writeSkillCover(folder, picture) {
-  const metadataFile = join(folder, 'openfilm.json');
-  /** @type {Record<string, unknown>} */
-  let metadata = {};
-  try { metadata = JSON.parse(readFileSync(metadataFile, 'utf8')); } catch (e) {
-    if (/** @type {any} */ (e).code !== 'ENOENT') throw new Error('Cannot update the skill\'s openfilm.json.', { cause: e });
+  /* a plugin keeps how it is shown in its plugin.json, under OpenFilm's namespace; a skill in its openfilm.json */
+  const plugin = existsSync(join(folder, 'plugin.json'));
+  const metadataFile = join(folder, plugin ? 'plugin.json' : 'openfilm.json');
+  /** @type {Record<string, any>} */
+  let document = {};
+  try { document = JSON.parse(readFileSync(metadataFile, 'utf8')); } catch (e) {
+    if (plugin || /** @type {any} */ (e).code !== 'ENOENT') throw new Error(`Cannot update the ${plugin ? 'plugin\'s plugin.json' : 'skill\'s openfilm.json'}.`, { cause: e });
   }
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error('Cannot update the skill\'s openfilm.json.');
+  if (!document || typeof document !== 'object' || Array.isArray(document)) throw new Error(`Cannot update the ${plugin ? 'plugin\'s plugin.json' : 'skill\'s openfilm.json'}.`);
+  /** @type {Record<string, unknown>} */
+  let metadata = document;
+  if (plugin) {
+    const extensions = document.extensions && typeof document.extensions === 'object' && !Array.isArray(document.extensions) ? document.extensions : (document.extensions = {});
+    const ours = extensions['dev.openfilm'];
+    metadata = ours && typeof ours === 'object' && !Array.isArray(ours) ? ours : (extensions['dev.openfilm'] = {});
+  }
   const previous = metadata.cover;
   const file = picture ? `openfilm-cover-${randomUUID()}.${picture.extension}` : null;
   const temporary = join(folder, `.openfilm-${randomUUID()}.json`);
@@ -963,7 +1164,7 @@ function writeSkillCover(folder, picture) {
   try {
     if (picture && file) { writeFileSync(join(folder, file), picture.bytes, { flag: 'wx' }); wrotePicture = true; metadata.cover = file; }
     else delete metadata.cover;
-    writeFileSync(temporary, `${JSON.stringify(metadata, null, 2)}\n`, { flag: 'wx' });
+    writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, { flag: 'wx' });
     /* Rename replaces a metadata symlink itself, without writing through it to the source. */
     renameSync(temporary, metadataFile);
   } catch (e) {
@@ -1058,8 +1259,11 @@ export async function folderSizeAsync(dir) {
   return total;
 }
 
-/** Whether a folder holds a skill, or skills (each a folder with a SKILL.md, or under skills/). @param {string} dir */
+/**
+ * Whether a folder holds a skill or a plugin (a SKILL.md, or a plugin's manifest: src/plugin-manifest.mjs), or several
+ * (each a folder with one, or under skills/). @param {string} dir
+ */
 export function holdsSkills(dir) {
-  if (existsSync(join(dir, SKILL_FILE))) return true;
+  if (existsSync(join(dir, SKILL_FILE)) || isPluginFolder(dir)) return true;
   return skillsIn(dir, 'mine').length > 0 || skillsIn(join(dir, PROJECT_SKILLS), 'mine').length > 0;
 }

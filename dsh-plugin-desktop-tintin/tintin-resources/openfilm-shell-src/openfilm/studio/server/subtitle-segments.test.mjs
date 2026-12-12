@@ -88,6 +88,13 @@ test('English: sentences end at full stops, not at abbreviations, initials or de
   assert.deepEqual(texts(cut('J. K. Rowling wrote it in 1997. It sold well.', 5000)), ['J. K. Rowling wrote it in 1997.', 'It sold well.']);
 });
 
+test('Portuguese and Spanish: a title before a name (Sra., Dra., Profa., Exmo.) does not end the sentence', () => {
+  assert.deepEqual(texts(cut('A Sra. Silva chegou cedo e a Dra. Souza também.', 6000)), ['A Sra. Silva chegou cedo', 'e a Dra. Souza também.']);
+  assert.deepEqual(texts(cut('A Profa. Ana explicou tudo.', 4000)), ['A Profa. Ana explicou tudo.']);
+  assert.deepEqual(texts(cut('O Exmo. Sr. Prefeito falou.', 4000)), ['O Exmo. Sr. Prefeito falou.']);
+  assert.deepEqual(texts(cut('La Srta. Ruiz llegó.', 4000)), ['La Srta. Ruiz llegó.']);
+});
+
 test('a number keeps its unit, however tight the line', () => {
   assert.deepEqual(texts(cut('渲染一帧只要 3.5 秒，比以前快了 10 倍。', 4000)), ['渲染一帧只要 3.5 秒', '比以前快了 10 倍']);
   const tight = { ...SUBTITLE_SEGMENT_RULES, maxChars: 12 };
@@ -185,4 +192,14 @@ test('the rules are one table', () => {
   assert.ok(Object.isFrozen(SUBTITLE_SEGMENT_RULES) && Object.isFrozen(SUBTITLE_SEGMENT_RULES.cost));
   /* a narrower cap cuts more */
   assert.ok(cut('我今天没有去公司上班因为外面一直在下很大的雨', 5000, undefined, { ...SUBTITLE_SEGMENT_RULES, maxCells: 8 }).length >= 3);
+});
+
+test('a subtitle made to be slow (a long run of spaces or dots before its last word) is ended at once, as before', () => {
+  const started = performance.now();
+  assert.equal(subtitleEnd(`中${'\t'.repeat(100_000)}x`).length, 100_002);
+  assert.equal(subtitleEnd(`中${'.'.repeat(100_000)}x`).length, 100_002);
+  assert.ok(performance.now() - started < 2000, `ended in ${Math.round(performance.now() - started)} ms`);
+  assert.equal(subtitleEnd('好的。。 ，'), '好的');
+  assert.equal(subtitleEnd('等等..'), '等等..');
+  assert.equal(subtitleEnd('OK.'), 'OK.');
 });

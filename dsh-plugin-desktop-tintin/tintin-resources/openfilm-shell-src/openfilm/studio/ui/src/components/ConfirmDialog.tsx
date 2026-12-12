@@ -11,8 +11,13 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   danger = false,
+  initialFocus = 'confirm',
   altLabel,
   onAlt,
+  altDisabled = false,
+  confirmDisabled = false,
+  children,
+  aside,
   onConfirm,
   onCancel,
 }: {
@@ -22,9 +27,15 @@ export function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  initialFocus?: 'confirm' | 'cancel';
   /** a second answer besides confirming, between Cancel and the confirm button */
   altLabel?: string;
   onAlt?: () => void;
+  altDisabled?: boolean;
+  confirmDisabled?: boolean;
+  children?: React.ReactNode;
+  /** at the left of the buttons (a "Don't ask again" box) */
+  aside?: React.ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -32,17 +43,19 @@ export function ConfirmDialog({
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const cancelButtonRef = React.useRef<HTMLButtonElement>(null);
   const confirmButtonRef = React.useRef<HTMLButtonElement>(null);
+  const actions = React.useRef({ onCancel, onConfirm, confirmDisabled });
+  actions.current = { onCancel, onConfirm, confirmDisabled };
 
   React.useEffect(() => {
     if (!open) return;
-    /* focus starts on the confirm button, so Enter confirms: the person already chose once. It is safe because
-       focus must be inside the dialog; Esc, or Tab to Cancel and Enter, backs out. */
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    confirmButtonRef.current?.focus();
+    (initialFocus === 'cancel' ? cancelButtonRef : confirmButtonRef).current?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
-        onCancel();
+        actions.current.onCancel();
         return;
       }
       if (e.key === 'Enter') {
@@ -51,7 +64,7 @@ export function ConfirmDialog({
           // Enter on another button (Cancel, the second answer) presses that button
           if (target instanceof HTMLButtonElement && target !== confirmButtonRef.current) return;
           e.preventDefault();
-          onConfirm();
+          if (!actions.current.confirmDisabled) actions.current.onConfirm();
         }
       }
     };
@@ -60,31 +73,39 @@ export function ConfirmDialog({
       window.removeEventListener('keydown', onKey);
       previouslyFocused?.focus?.();
     };
-  }, [open, onCancel, onConfirm]);
+  }, [open, initialFocus]);
 
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[10100] flex items-center justify-center bg-[var(--dialog-shade)] p-4"
       style={{ animation: 'openfilm-rise 0.16s ease-out both' }}
       onClick={onCancel}
     >
       <div
         ref={dialogRef}
-        className="w-full max-w-[420px]"
+        className="w-full max-w-[420px] rounded-[12px] shadow-[var(--dialog-shadow)]"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
         <Card title={title} body={description} onClose={onCancel}>
-          <CardActions>
+          {children}
+          <CardActions className="flex-wrap">
+            {aside ? <div className="mr-auto min-w-0">{aside}</div> : null}
             <CardButton ref={cancelButtonRef} weight="quiet" onClick={onCancel}>
               {cancelLabel ?? t('confirm.cancel')}
             </CardButton>
-            {altLabel && onAlt ? <CardButton onClick={onAlt}>{altLabel}</CardButton> : null}
-            <CardButton ref={confirmButtonRef} weight={danger ? 'danger' : 'primary'} onClick={onConfirm}>
+            {altLabel && onAlt ? <CardButton disabled={altDisabled} onClick={onAlt}>{altLabel}</CardButton> : null}
+            <CardButton ref={confirmButtonRef} weight={danger ? 'danger' : 'primary'} disabled={confirmDisabled} onClick={onConfirm}>
               {confirmLabel ?? t('confirm.ok')}
             </CardButton>
           </CardActions>

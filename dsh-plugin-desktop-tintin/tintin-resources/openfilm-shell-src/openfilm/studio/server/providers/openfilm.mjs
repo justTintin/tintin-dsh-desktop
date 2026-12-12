@@ -16,10 +16,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { idleSignal, mediaTransfer } from '../media-transfer.mjs';
 import { billedBy, call, failure, list, serviceUrl, sleep } from './common.mjs';
-import openai from './openai.mjs';
-import google from './google.mjs';
-import fal from './fal.mjs';
-import openrouter, { videoModelSpec } from './openrouter.mjs';
+import { service as defined } from './door.mjs';
 
 /**
  * @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').RunContext} RunContext
@@ -39,7 +36,7 @@ const NAME = 'OpenFilm';
 export const polling = { ms: 3000, first: 250, patience: 3 * 60_000, busy: 15_000, most: 50 * 60_000 };
 
 /** The kinds of media the service may offer; listing voices goes with voice-over. */
-const KINDS = /** @type {Verb[]} */ (['tts', 'sfx', 'music', 'asr', 'image-search', 'image', 'video']);
+const KINDS = /** @type {Verb[]} */ (['tts', 'sts', 'sfx', 'music', 'asr', 'image-search', 'image', 'video']);
 /** How long what the service offers is taken as it was, and how soon to ask again when it could not be reached. */
 const FRESH_MS = 5 * 60_000;
 const RETRY_MS = 30_000;
@@ -50,15 +47,24 @@ const RETRY_MS = 30_000;
  * `dialogue`: one that speaks two voices taking turns.
  */
 const MODELS = /** @type {Partial<Record<Verb, { id: string, name: string, spec?: import('./contract.mjs').ModelSpec, clones?: 'also' | 'only', dialogue?: boolean }[]>>} */ ({});
-/** The providers the service runs models of, whose own models say what each makes. */
-const RUNS = [openai, google, fal, openrouter];
-/** What a model of the service makes: as the provider it is run at says for it (`openrouter/bytedance/seedance-2.0`). */
+/**
+ * The services it runs models of, whose own models say what each makes where the service says nothing of it: OpenFilm's
+ * own, as their plugins' manifests declare them (index.mjs).
+ * @type {readonly Provider[]}
+ */
+let runs = [];
+/** The services the registry has, for what their models make. @param {readonly Provider[]} services */
+export const runsAt = (services) => { runs = services; };
+/**
+ * What a model of the service makes: as the service it is run at says for it (`openrouter/bytedance/seedance-2.0`), by
+ * its `modelSpec` (contract.mjs; where its code is at hand) or its models' own.
+ */
 function specOf(/** @type {Verb} */ kind, /** @type {string} */ id) {
   const at = id.indexOf('/');
-  const provider = RUNS.find((p) => p.id === id.slice(0, at));
-  if (kind === 'video' && provider === openrouter) {
-    const model = id.slice(at + 1);
-    const spec = videoModelSpec(model, true);
+  const provider = runs.find((p) => p.id === id.slice(0, at));
+  const model = id.slice(at + 1);
+  if (kind === 'video' && provider?.id === 'openrouter') {
+    const spec = provider.modelSpec?.(kind, model) ?? provider.models?.[kind]?.find((m) => m.id === model)?.spec;
     if (!spec) return undefined;
     // Older servers publish no specs. Keep the input contract those servers shipped.
     if (model.startsWith('alibaba/wan-3.0') || model === 'minimax/hailuo-3') {
@@ -66,7 +72,7 @@ function specOf(/** @type {Verb} */ kind, /** @type {string} */ id) {
     }
     return { ...spec, refs: Math.min(spec.refs ?? 0, 9), clip: Boolean(spec.clip), voice: Boolean(spec.voice) };
   }
-  return provider?.models?.[kind]?.find((m) => m.id === id.slice(at + 1))?.spec;
+  return provider?.modelSpec?.(kind, model) ?? provider?.models?.[kind]?.find((m) => m.id === model)?.spec;
 }
 /** The verbs of those kinds (changed in place). */
 const VERBS = /** @type {Verb[]} */ ([]);
@@ -98,6 +104,7 @@ function take(/** @type {unknown} */ offer) {
 /** File options from get's media commands. Other values (including prompts and voice IDs) are plain text. */
 const FILE_FLAGS = /** @type {Partial<Record<Verb, string[]>>} */ ({
   tts: ['voice-sample'],
+  sts: ['src', 'voice-sample'],
   asr: ['src'],
   cutout: ['src'],
   image: ['ref', 'mask', 'markup'],
@@ -198,21 +205,24 @@ const ACCOUNT = `${SITE}/account`;
 
 /**
  * Ask the service to delete its clones of these recordings (each its SHA-256): the person removed the voices made from
- * them. Throws when the service could not do it (unreachable, or one too old to know how), so it is asked again.
- * @param {string} key @param {string[]} samples
+ * them, through the door the kernel opened with their key (door.mjs doorFor). Throws when the service could not do it
+ * (unreachable, or one too old to know how), so it is asked again.
+ * @param {import('./door.mjs').Door} door @param {string[]} samples
  */
-export async function forgetVoices(key, samples) {
+export async function forgetVoices(door, samples) {
   const signal = AbortSignal.timeout(60_000);
   await (await call(NAME, `${service()}/v1/media/voices/forget`, { method: 'POST', redirect: 'error',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': randomUUID() }, body: JSON.stringify({ samples }) },
-  { key, root: '', signal, say: () => {}, read: async () => new Uint8Array() })).body?.cancel();
+    headers: { authorization: 'Bearer {key}', 'content-type': 'application/json', 'idempotency-key': randomUUID() }, body: JSON.stringify({ samples }) },
+  { door, root: '', signal, say: () => {}, read: async () => new Uint8Array() })).body?.cancel();
 }
 
 /** @type {Provider} */
-export default {
+const definition = {
   id: 'openfilm',
   name: NAME,
   env: 'OPENFILM_API_KEY',
+  /* its key goes to OpenFilm's service only: openfilm.dev, or the one OPENFILM_API_URL names (a local one, for developing it) */
+  key: { hosts: ['openfilm.dev'], urls: ['OPENFILM_API_URL'], valid: '^ofk_', invalid: 'An OpenFilm key starts with ofk_: connect OpenFilm in Settings → Services instead.' },
   keysUrl: ACCOUNT,
   billingUrl: ACCOUNT,
   signIn: { page: `${ACCOUNT}/connect`, token: `${SITE}/api/connect/token`, revoke: `${SITE}/api/connect/revoke` },
@@ -239,12 +249,19 @@ export default {
   },
   /* every model it runs takes MP3 speech, and it is the smallest to send */
   speechFormat: 'mp3',
-  checkKey(key) {
-    if (!key.startsWith('ofk_')) throw new Error('An OpenFilm key starts with ofk_: connect OpenFilm in Settings → Services instead.');
+  /* what a run would cost: the service's quote (`POST /v1/media/quote`, the balance untouched), its files not counted */
+  async quote(verb, args, ctx) {
+    const res = await call(NAME, `${service()}/v1/media/quote`, {
+      method: 'POST', headers: { authorization: 'Bearer {key}', 'content-type': 'application/json' },
+      body: JSON.stringify({ verb, ...(ctx.model ? { model: ctx.model } : {}), args, inputs: [] }),
+    }, ctx).catch(() => null);
+    const answer = /** @type {{ quote?: { credits?: unknown, settles?: unknown } } | null} */ (res ? await res.json().catch(() => null) : null);
+    const credits = answer?.quote?.credits;
+    return typeof credits === 'number' ? { credits, settles: answer?.quote?.settles === true } : null;
   },
   async run(verb, args, ctx) {
     const base = service();
-    const headers = { authorization: `Bearer ${ctx.key}` };
+    const headers = { authorization: 'Bearer {key}' };
     const sources = await filesOf(verb, args, ctx);
     /** @type {Awaited<ReturnType<NonNullable<Awaited<ReturnType<typeof mediaTransfer>>>['request']>> | undefined} */
     let journal;
@@ -264,7 +281,7 @@ export default {
     };
     /* a release restarts the service: a request is said again through it, and a run it no longer knows (404) is posted
        again with the same key, which never charges twice; one it still counts as running elsewhere (409) is waited for */
-    const steady = { patience: polling.patience, keep: [409] };
+    const steady = { patience: polling.patience, keep: [409], stopOnCommandFailure: true };
     /* a short request that hears nothing for 45 s is asked again (the same key: never a second charge); one carrying
        its inputs inline (a service with no upload address) is given its whole time */
     const short = { ...ctx, networkTimeoutMs: 45_000 };
@@ -297,6 +314,12 @@ export default {
     try {
     for (;;) {
       for (let wait = Math.min(polling.first, polling.ms); [202, 404, 409].includes(res.status); wait = Math.min(polling.ms, wait * 2)) {
+        if (res.status === 202) {
+          const progress = await res.clone().json().catch(() => null);
+          if (progress?.status === 'reconciliation' || progress?.phase === 'reconciliation') {
+            throw new Error(`OpenFilm could not confirm the supplier's result. Keep request ${runKey} to recover it later.`);
+          }
+        }
         if (Date.now() > until) throw new Error(`${NAME} has not delivered this after ${Math.round(polling.most / 60_000)} minutes. It may already be complete and charged. Keep request ${runKey} to recover it; do not start a new generation just to fetch its result.`);
         await sleep(res.status === 409 ? polling.busy : wait, ctx.signal);
         res = res.status === 202 ? await get() : await post();
@@ -337,3 +360,5 @@ export default {
     } finally { await Promise.all(sources.map(source => source.dispose?.())); if (!returned) await journal?.release(); }
   },
 };
+
+export default defined(definition);

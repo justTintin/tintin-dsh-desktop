@@ -42,13 +42,18 @@ function isProviderGroup(entry: SessionConfigChoice): boolean {
 }
 
 /** Flatten provider-grouped select options into the leaf list the UI reads. Options that
- *  are already flat (or a shape this does not recognise) pass through untouched. */
-export function flattenSessionConfigOptions(options: SessionConfigOption[]): SessionConfigOption[] {
+ *  are already flat (or a shape this does not recognise) pass through untouched. Typed by what
+ *  it is given (the chat's session info types a leaf's `value` as always there): the leaves a
+ *  group holds are the option's own, only nested. Null (no catalog) is given back as it came. */
+export function flattenSessionConfigOptions<T extends SessionConfigOption>(options: T[]): T[];
+export function flattenSessionConfigOptions<T extends SessionConfigOption>(options: T[] | null): T[] | null;
+export function flattenSessionConfigOptions<T extends SessionConfigOption>(options: T[] | null): T[] | null {
+  if (!options) return options;
   return options.map((option) => {
-    const entries = option.options ?? [];
+    const entries: SessionConfigChoice[] = option.options ?? [];
     if (entries.length === 0 || !entries.every(isProviderGroup)) return option;
     const multi = entries.length > 1;
     const leaves = entries.flatMap((group) => (group.options ?? []).map((leaf) => (multi && group.name ? { ...leaf, name: `${group.name} / ${leaf.name}` } : leaf)));
-    return { ...option, options: leaves };
+    return { ...option, options: leaves } as T;
   });
 }

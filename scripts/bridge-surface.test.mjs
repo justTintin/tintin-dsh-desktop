@@ -10,7 +10,8 @@ import {
 } from './verify-bridge-surface.mjs'
 
 const manifest = () => JSON.parse(JSON.stringify({
-  exposure: { preload: ['__DSH_HOST_PATHS__', '__DSH_DIRECTORY_PICKER__'], scoped: ['dshDesktopBrowser'] },
+  /* 'dshDesktopSetup' is what the "passes a reconciled surface" fixture preload exposes */
+  exposure: { preload: ['__DSH_HOST_PATHS__', '__DSH_DIRECTORY_PICKER__', 'dshDesktopSetup'], scoped: ['dshDesktopBrowser'] },
   legacyFallbacks: [
     { name: 'dshDesktopFilePath', pairedPrimary: '__DSH_HOST_PATHS__' },
   ],

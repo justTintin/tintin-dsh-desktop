@@ -6,8 +6,7 @@
  * The host fills a `MediaListing` from Studio's API (`GET files`, plus `media?what=probe` for lengths and sizes) with
  * `mediaListingOf`, and turns the pane's callbacks into `PUT/PATCH/DELETE files` and `POST folders`.
  */
-import { clipKind } from '../../../../src/film-doc.mjs';
-import type { FilmOverride } from './film.ts';
+import { clipKind, soundOnly } from '../../../../src/media-kind.mjs';
 import { mediaFetch } from './media-queue.ts';
 import type { RecycleRefusal } from './recycle.ts';
 
@@ -60,7 +59,8 @@ export interface SavedBundle {
   page?: string;
   file?: string;
   size?: { w: number; h: number };
-  overrides?: readonly FilmOverride[];
+  /** a clip's overrides of its page, as the plugin that saved it wrote them */
+  overrides?: readonly Record<string, unknown>[];
 }
 
 /** A proxy of footage for the preview: `needed` when this browser does not decode the footage (nothing shows without
@@ -97,14 +97,22 @@ export interface MediaListing {
   pages: readonly WorkspaceResource[];
   /** Folders that are links to media kept elsewhere (relative to the media root). */
   linkedDirs?: Readonly<Record<string, MediaLink>>;
+  /**
+   * The project's other files (outside the media root, no page: what an agent made beside the film), each with its
+   * folder relative to the project's (`dir`, '' its top), and those folders: what the pane shows under "Project files".
+   */
+  others?: readonly WorkspaceResource[];
+  otherDirs?: readonly string[];
   scannedDirs?: readonly string[];
   loading?: boolean;
 }
 
 /** Where the pane's pictures, sounds and pages come from. Addresses should carry the file's version (its mtime). */
 export interface MediaSources {
-  /** The file's own bytes: what the viewer plays, and a still's picture. */
+  /** The file's own bytes, including for downloading and sharing. */
   file(file: WorkspaceResource): string;
+  /** POST queues a compatibility copy; GET serves it when ready. */
+  videoCopy?(file: WorkspaceResource): string;
   /** A small picture of a video (or still), when there is one; undefined: none (a still then shows itself). */
   poster?(file: WorkspaceResource): string | undefined;
   /** A sound's waveform, JSON `{ peaks: number[] }` with peaks 0..1 (a 503 is asked again: still being written). */
@@ -125,6 +133,10 @@ export type MediaResult = 'ok' | 'taken' | 'failed' | RecycleRefusal;
 /** What a probe found out about a media file (`media?what=probe`, in ms and px). */
 export interface MediaFacts {
   durationMs?: number;
+  /** Whether it has a sound: with no picture (`w`), a video file is a sound alone (film-doc soundOnly). */
+  audio?: boolean;
+  /** How many sounds it holds, when more than one (a recording with the microphone and the computer's sound apart). */
+  sounds?: number;
   endless?: boolean;
   proxy?: MediaProxy;
   reflows?: boolean;
@@ -137,9 +149,15 @@ export interface MediaFacts {
 export interface FilesListing {
   files: readonly { path: string; kind: string; size: number; mtime: number; added?: number; saved?: SavedBundle & { durationMs?: number; w?: number; h?: number } }[];
   folders: readonly string[];
-  pages: readonly { path: string; size: number; mtime: number }[];
+  /** `part`: in a part of the project (a folder the plugins' `parts` name), placed by what makes it */
+  pages: readonly { path: string; size: number; mtime: number; part?: boolean }[];
   /** Links to media kept elsewhere, by project path (files and folders). */
   links?: Readonly<Record<string, MediaLink>>;
+  /** The media folder as this project names it: `assets`, or a part's of its project (`../../assets`, a timeline's). */
+  assets?: string;
+  /** The project's other files (outside assets/, no page: an agent's brief, a picture it wrote at the top) and their folders. */
+  others?: readonly { path: string; kind: string; size: number; mtime: number; added?: number }[];
+  otherFolders?: readonly string[];
 }
 
 const MEDIA_KINDS: readonly string[] = ['video', 'image', 'audio'];
@@ -150,25 +168,32 @@ export function pageName(path: string): string {
   return /^index\.html?$/i.test(name) && path.includes('/') ? path.split('/').slice(-2)[0]! : name.replace(/\.html?$/i, '');
 }
 
-/** A probe's answer (`{ duration, width, height, fps }`, seconds) as `MediaFacts`. */
-export function factsOfProbe(probe: { duration?: number; width?: number; height?: number; fps?: number } | null | undefined): MediaFacts {
+/** A probe's answer (`{ duration, width, height, fps, audio }`, seconds) as `MediaFacts`. */
+export function factsOfProbe(probe: { duration?: number; width?: number; height?: number; fps?: number; audio?: boolean; sounds?: number } | null | undefined): MediaFacts {
   const out: MediaFacts = {};
   if (probe?.duration && probe.duration > 0) out.durationMs = Math.round(probe.duration * 1000);
   if (probe?.width) out.w = probe.width;
   if (probe?.height) out.h = probe.height;
   if (probe?.fps) out.fps = probe.fps;
+  if (typeof probe?.audio === 'boolean') out.audio = probe.audio;
+  if (probe?.sounds && probe.sounds > 1) out.sounds = probe.sounds;
   return out;
 }
 
-/** What a file is to the pane, from its name, as Studio's `GET files` says it (files.mjs kindOf). */
-export function resourceKindOf(path: string): WorkspaceResourceKind {
+/**
+ * What a file is to the pane, from its name, as Studio's `GET files` says it (files.mjs kindOf); with what probing it
+ * found, a video file that is a sound alone (a song kept as an .mp4, film-doc soundOnly) is a sound.
+ */
+export function resourceKindOf(path: string, facts?: MediaFacts | null): WorkspaceResourceKind {
   const kind = clipKind(path.slice(path.lastIndexOf('/') + 1));
+  if (soundOnly(path, facts)) return 'audio';
   return kind === 'still' ? 'image' : kind === 'sound' ? 'audio' : kind === 'page' ? 'mg' : kind === 'video' ? 'video' : 'other';
 }
 
 /**
- * The pane's listing from Studio's `GET files`. `facts` adds what probes found (length, size, frame rate) per path;
- * `made` names the folders a person made (project-relative), when the host knows them.
+ * The pane's listing from Studio's `GET files`. `facts` adds what probes found (length, size, frame rate) per path, and
+ * makes a video file found to be a sound alone (a song kept as an .mp4) the sound it is; `made` names the folders a
+ * person made (project-relative), when the host knows them.
  */
 export function mediaListingOf(
   raw: FilesListing,
@@ -191,7 +216,7 @@ export function mediaListingOf(
       name: f.kind === 'page' && !f.saved ? pageName(f.path) : f.path.slice(f.path.lastIndexOf('/') + 1),
       dir: dirOf(f.path),
       size: f.size,
-      kind: (f.kind === 'page' ? 'mg' : MEDIA_KINDS.includes(f.kind) ? f.kind : 'other') as WorkspaceResourceKind,
+      kind: (f.kind === 'page' ? 'mg' : soundOnly(f.path, facts?.(f.path)) ? 'audio' : MEDIA_KINDS.includes(f.kind) ? f.kind : 'other') as WorkspaceResourceKind,
       mtimeMs: f.mtime,
       addedMs: f.added ?? f.mtime,
       /* a bundle of Saved says its own length and size (it is no file to probe) */
@@ -215,8 +240,24 @@ export function mediaListingOf(
     dirs: raw.folders.filter((d) => d.startsWith(`${root}/`)).map(rel),
     linkedDirs: Object.fromEntries(Object.entries(raw.links ?? {}).filter(([path]) => raw.folders.includes(path)).map(([path, link]) => [rel(path), link])),
     ...(made ? { made: made.filter((d) => d.startsWith(`${root}/`)).map(rel) } : {}),
-    /* a compound clip's film (parts/) is placed by making one, not from here; a cover (covers/) is the library's Covers' */
-    pages: raw.pages.filter((p) => !p.path.startsWith('parts/') && !p.path.startsWith('covers/')).map((p) => ({
+    /* the project's other files, placed in the project's own folders (a part's paths named from it: `../../brief.md`) */
+    ...(raw.others ? (() => {
+      const base = root === 'assets' ? '' : root.replace(/\/?assets$/, '');
+      const fromBase = (path: string) => (base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
+      return {
+        others: raw.others.map((f) => {
+          const own = fromBase(f.path);
+          return {
+            path: f.path, name: own.slice(own.lastIndexOf('/') + 1), dir: own.includes('/') ? own.slice(0, own.lastIndexOf('/')) : '',
+            size: f.size, kind: (soundOnly(f.path, facts?.(f.path)) ? 'audio' : MEDIA_KINDS.includes(f.kind) ? f.kind : 'other') as WorkspaceResourceKind,
+            mtimeMs: f.mtime, addedMs: f.added ?? f.mtime, ...facts?.(f.path),
+          };
+        }),
+        otherDirs: (raw.otherFolders ?? []).map(fromBase),
+      };
+    })() : {}),
+    /* a page in a part of the project (a compound clip's film, a cover: Studio says `part`) is placed by what makes it, not from here */
+    pages: raw.pages.filter((p) => !p.part).map((p) => ({
       path: p.path,
       name: pageName(p.path),
       dir: '',
@@ -348,8 +389,10 @@ export function warmProjectMedia(projectId: string, listing: MediaListing | null
  */
 export function srcHitsAsset(src: string, path: string): boolean {
   if (!src) return false;
-  const file = src.split('#')[0]!;
-  return file === path || path.endsWith(`/${file}`) || file.endsWith(`/${path}`);
+  const file = src.split(/[?#]/)[0]!.replace(/^(?:\.\/)+/, '');
+  const same = (name: string) => name === path || path.endsWith(`/${name}`) || name.endsWith(`/${path}`);
+  if (same(file)) return true;
+  try { return same(decodeURIComponent(file)); } catch { return false; }
 }
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];

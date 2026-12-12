@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * The graphics chip's encoders and decoders, for everything that writes video: Studio's exports, `openfilm render`,
+ * The graphics chip's encoders and decoders, for everything that writes video: Studio's exports, `openfilm film render`,
  * the fast-seeking copies a render makes (seekable.mjs) and the preview's proxies. Which ones this machine's ffmpeg
  * has, whether each works here (a moment of video goes through it first, once a launch), and the options each takes.
  * A caller uses the processor's own encoder when the chip has none, and when the chip's fails partway (`broken`).
@@ -51,7 +51,7 @@ const HARDWARE = /** @type {Record<string, Partial<Record<ChipCodec, string[]>>>
   linux: { h264: ['h264_nvenc'], hevc: ['hevc_nvenc'] },
 });
 
-/** @typedef {'standard' | 'high'} ChipQuality */
+/** @typedef {'standard' | 'high' | 'master'} ChipQuality */
 
 /** Whose encoder one is, by its name's ending: `videotoolbox`, `nvenc`, `qsv`, `amf`, `mf`. @param {string} encoder */
 const makerOf = (encoder) => encoder.slice(encoder.indexOf('_') + 1);
@@ -62,9 +62,13 @@ const makerOf = (encoder) => encoder.slice(encoder.indexOf('_') + 1);
  * those by VMAF, on motion graphics, screen recordings and footage: within half a point of them. The others count as
  * x264 does, lower being better, and stand at x264's own numbers (HEVC three under x265's) until they are measured
  * on those chips. Windows' own encoder (Media Foundation) holds none.
+ *
+ * Master (x264 slow at CRF 14) only where it was measured, the Mac's: H.264 at 82 and HEVC in 10 bits (Main 10) at 72
+ * come to x264's PSNR on 4K footage under titles (51.1 and 51.6 dB against 51.2; VMAF 100 against 99.99), in a file
+ * 5% smaller and 12% larger, at five times its speed. The others keep x264 and x265 for master.
  */
-const CHIP_QUALITY = /** @type {Record<string, Record<'h264' | 'hevc', Record<ChipQuality, number>>>} */ ({
-  videotoolbox: { h264: { standard: 64, high: 72 }, hevc: { standard: 62, high: 70 } },
+const CHIP_QUALITY = /** @type {Record<string, Record<'h264' | 'hevc', Partial<Record<ChipQuality, number>>>>} */ ({
+  videotoolbox: { h264: { standard: 64, high: 72, master: 82 }, hevc: { standard: 62, high: 70, master: 72 } },
   nvenc: { h264: { standard: 23, high: 18 }, hevc: { standard: 25, high: 20 } },
   qsv: { h264: { standard: 23, high: 18 }, hevc: { standard: 25, high: 20 } },
   amf: { h264: { standard: 23, high: 18 }, hevc: { standard: 25, high: 20 } },
@@ -90,7 +94,8 @@ export function hardwareOptions(encoder, bits, { gop, quality } = {}) {
   if (level != null) {
     const q = String(level);
     switch (maker) {
-      case 'videotoolbox': return ['-c:v', encoder, ...(hevc ? [] : ['-profile:v', 'high']), '-q:v', q, ...tag];
+      /* master's HEVC in 10 bits (its frames given as p010, chipMaster) */
+      case 'videotoolbox': return ['-c:v', encoder, ...(hevc ? (quality === 'master' ? ['-profile:v', 'main10'] : []) : ['-profile:v', 'high']), '-q:v', q, ...tag];
       /* a quality with a ceiling: the average bitrate is not looked at */
       case 'nvenc': return ['-c:v', encoder, '-preset', 'p5', '-rc', 'vbr', '-cq', q, '-b:v', '0', '-maxrate', k(bits * 1.5), '-bufsize', k(bits * 2), ...tag];
       case 'qsv': return ['-c:v', encoder, '-preset', 'medium', '-global_quality', q, ...tag];
@@ -119,7 +124,8 @@ export function hardwareOptions(encoder, bits, { gop, quality } = {}) {
  * @returns {{ video: string[], ceiling?: { bits: number, video: string[] } }}
  */
 export function chipDelivery(encoder, bits, { gop, quality } = {}, more = []) {
-  if (!quality) return { video: [...hardwareOptions(encoder, bits, { gop }), ...more] };
+  /* master is held to its quality whatever the picture: never encoded again at a bitrate */
+  if (!quality || quality === 'master') return { video: [...hardwareOptions(encoder, bits, { gop, quality }), ...more] };
   return { video: [...hardwareOptions(encoder, bits, { gop, quality }), ...more], ceiling: { bits: bits * 2.5, video: [...hardwareOptions(encoder, bits * 1.5, { gop }), ...more] } };
 }
 
@@ -328,6 +334,15 @@ const TRANSFERS = /** @type {Record<string, number>} */ ({ bt709: 1, gamma22: 4,
 const MATRICES = /** @type {Record<string, number>} */ ({ gbr: 0, bt709: 1, fcc: 4, bt470bg: 5, smpte170m: 6, smpte240m: 7, ycgco: 8, bt2020nc: 9, bt2020c: 10, smpte2085: 11, 'chroma-derived-nc': 12, 'chroma-derived-c': 13, ictcp: 14 });
 
 /**
+ * The H.273 codes of a video's color tags as ffprobe names them, each null when it says none (or one H.273 has not).
+ * @param {{ color_primaries?: string, color_transfer?: string, color_space?: string }} tags
+ */
+export function colorCodes(tags) {
+  const code = (/** @type {Record<string, number>} */ table, /** @type {string | undefined} */ name) => (name && Object.hasOwn(table, name) ? table[name] : null);
+  return { primaries: code(PRIMARIES, tags.color_primaries), transfer: code(TRANSFERS, tags.color_transfer), matrix: code(MATRICES, tags.color_space) };
+}
+
+/**
  * A source's color tags written into the H.264 stream of its copy (`h264_metadata`): a chip's encoder drops the ones
  * it has no key for (the sRGB transfer screen recordings carry), and a copy must show as its source does. Empty when
  * the source says nothing.
@@ -335,8 +350,7 @@ const MATRICES = /** @type {Record<string, number>} */ ({ gbr: 0, bt709: 1, fcc:
  */
 export function h264ColorTags(tags) {
   const parts = [];
-  const code = (/** @type {Record<string, number>} */ table, /** @type {string | undefined} */ name) => (name && Object.hasOwn(table, name) ? table[name] : null);
-  const primaries = code(PRIMARIES, tags.color_primaries), transfer = code(TRANSFERS, tags.color_transfer), matrix = code(MATRICES, tags.color_space);
+  const { primaries, transfer, matrix } = colorCodes(tags);
   if (primaries != null) parts.push(`colour_primaries=${primaries}`);
   if (transfer != null) parts.push(`transfer_characteristics=${transfer}`);
   if (matrix != null) parts.push(`matrix_coefficients=${matrix}`);
@@ -352,4 +366,65 @@ export function colorTagsOf(file) {
         try { done(error ? {} : JSON.parse(String(stdout)).streams?.[0] ?? {}); } catch { done({}); }
       });
   });
+}
+
+/** Whether a chip's encoder has a master quality measured (CHIP_QUALITY): the Mac's H.264 and HEVC. @param {string} encoder */
+export const chipMaster = (encoder) => CHIP_QUALITY[makerOf(encoder)]?.[encoder.startsWith('hevc_') ? 'hevc' : 'h264']?.master != null;
+
+/**
+ * Maximum concurrent NVENC ffmpeg encodes across this entire Node process. Consumer NVIDIA drivers cap concurrent
+ * NVENC sessions (5 on older drivers, 8 on 551+); exceeding the cap fails an encode and causes `render.mjs` to mark
+ * the NVENC encoder broken for the rest of the launch and fall back to CPU x264/x265.
+ */
+export const NVENC_LIMIT = 5;
+let nvencActive = 0;
+/** @type {(() => void)[]} */
+const nvencWaiters = [];
+
+/** Whether `encoder` (name or ffmpeg video option list) uses NVIDIA NVENC. @param {string | string[] | null | undefined} encoder */
+const isNvenc = (encoder) => {
+  const name = Array.isArray(encoder) ? (encoder[encoder.indexOf('-c:v') + 1] ?? '') : (encoder ?? '');
+  return /_nvenc$/.test(name);
+};
+
+/**
+ * Acquire one process-wide NVENC session slot before spawning an NVENC ffmpeg process; returns a release callback.
+ * Non-NVENC encoders return a no-op immediately. Rejects with `cancelled` if `signal` aborts while queued.
+ * @param {string | string[] | null | undefined} encoder @param {AbortSignal} [signal] @param {number} [limit]
+ * @returns {Promise<() => void>}
+ */
+export async function acquireNvencSlot(encoder, signal, limit = NVENC_LIMIT) {
+  if (!isNvenc(encoder)) return () => {};
+  if (signal?.aborted) throw new Error('cancelled');
+  if (nvencActive >= limit) {
+    await new Promise((resolve, reject) => {
+      const wake = () => { signal?.removeEventListener('abort', onAbort); resolve(undefined); };
+      const onAbort = () => {
+        const i = nvencWaiters.indexOf(wake);
+        if (i >= 0) nvencWaiters.splice(i, 1);
+        reject(new Error('cancelled'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      nvencWaiters.push(wake);
+    });
+  }
+  nvencActive++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    nvencActive--;
+    nvencWaiters.shift()?.();
+  };
+}
+
+/**
+ * Run `work` while holding one process-wide NVENC session slot (only for NVENC encoders).
+ * @template T
+ * @param {string | string[] | null | undefined} encoder @param {() => Promise<T>} work @param {AbortSignal} [signal] @param {number} [limit]
+ * @returns {Promise<T>}
+ */
+export async function withNvencSlot(encoder, work, signal, limit = NVENC_LIMIT) {
+  const release = await acquireNvencSlot(encoder, signal, limit);
+  try { return await work(); } finally { release(); }
 }

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from
 import { dirname, join, isAbsolute, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { compileTimeline, validateTimeline, assetSourceOf } from './film-timeline.js'
-import { resolveOpenfilmRuntime, studioEnv } from './openfilm/studio-runtime.js'
+import { resolveOpenfilmRuntime, renderArgs, studioEnv } from './openfilm/studio-runtime.js'
 
 const errText = (error) => (error instanceof Error ? error.message : String(error))
 const basenameOf = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop()?.replace(/\.[^.]+$/, '') || 'film'
@@ -146,7 +146,7 @@ export function createOpenfilmFilmTools({ httpRequest, getServerUrl, log = () =>
       name: 'film_render',
       description: [
         '把当前影片项目渲染成 mp4（本机 Chromium+ffmpeg，几十秒到几分钟）。',
-        '先 film_compile 再 render；可用 openfilm look 检查画面。需要服务端渲染时改用 openfilm render 的远端通道（暂未开放）。',
+        '先 film_compile 再 render；可用 openfilm film look 检查画面。需要服务端渲染时改用 openfilm film render 的远端通道（暂未开放）。',
       ].join(''),
       parameters: {
         out: { type: 'string', description: '输出文件名（项目内，缺省与 film.html 同级、同名的 .mp4）' },
@@ -164,9 +164,8 @@ export function createOpenfilmFilmTools({ httpRequest, getServerUrl, log = () =>
         if (!existsSync(join(project, 'film.html'))) throw new Error(`不是影片项目（缺 film.html）：${project}`)
         const runtime = resolveOpenfilmRuntime({ env, bundleDir: new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') })
         if (!runtime) throw new Error('OpenFilm 运行时未安装：请重装 TinTin 安装包')
-        const argv = [runtime.cli, 'render']
-        if (args.out) argv.push(String(args.out))
-        if (args.fps) argv.push('--fps', String(args.fps))
+        /* 0.5.5: `openfilm film render`(命令行见 studio-runtime renderArgs; 0.4 的顶层 `openfilm render` 已退役) */
+        const argv = [runtime.cli, ...renderArgs(args)]
         const started = Date.now()
         const result = await new Promise((resolveFn, rejectFn) => {
           const child = spawn(runtime.node, argv, { cwd: project, env: studioEnv(runtime, env), windowsHide: true })
@@ -179,7 +178,7 @@ export function createOpenfilmFilmTools({ httpRequest, getServerUrl, log = () =>
           child.on('close', (code) => {
             clearTimeout(timer)
             if (code === 0) resolveFn({ stdout, stderr })
-            else rejectFn(new Error(`openfilm render 退出码 ${String(code)}：${(stderr || stdout).trim().slice(-600)}`))
+            else rejectFn(new Error(`openfilm film render 退出码 ${String(code)}：${(stderr || stdout).trim().slice(-600)}`))
           })
         })
         const match = /([^\s"'\\/]+\.mp4)/i.exec(result.stdout) || /([^\s"'\\/]+\.mp4)/i.exec(result.stderr)

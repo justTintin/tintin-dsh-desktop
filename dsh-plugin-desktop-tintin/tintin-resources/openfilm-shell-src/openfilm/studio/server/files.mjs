@@ -5,7 +5,7 @@
  * link in assets/ to where they are kept (a NAS, another disk: src/media-links.mjs).
  *
  * Paths in and out are relative to the project folder, with forward slashes. Nothing outside the folder, and nothing
- * in Studio's own `.film/`, can be written through here, by its name or through a link in the folder; outside it, only
+ * in Studio's own `.openfilm/`, can be written through here, by its name or through a link in the folder; outside it, only
  * what the person linked can be read.
  */
 import { execFile } from 'node:child_process';
@@ -15,65 +15,25 @@ import { copyFile, cp, link, lstat, mkdir, readFile, readdir, readlink, rename, 
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { FILM_FILE, clipKind } from '../../src/film-doc.mjs';
+import { projectMarks, projectParts } from '../../src/project-folder.mjs';
+import { clipKind } from '../../src/media-kind.mjs';
 import { savedRoot, libraryRoot } from '../../src/locations.mjs';
 import { addLinkedPlaces, changeMediaReferences, mediaReference, mediaReferences, readableLink, referenceSource } from '../../src/media-links.mjs';
-import { changeProjectFilm, readProjectFilm } from './film.mjs';
-import { filesWritten } from './person-edits.mjs';
+import { repointInPlugins, wroteForPerson } from './plugin-hooks.mjs';
 import { TOOL_DIR } from './projects.mjs';
 import { recycle } from './recycle-bin.mjs';
 import { linkKind, rewriteLinks } from './page-links.mjs';
-import { ffmpeg } from '../../src/shared.mjs';
-import { compoundOuter } from './parts.mjs';
+import { ffmpeg } from '../../src/media-tools.mjs';
+import { outerProject } from '../../src/project-folder.mjs';
 import { removeFile, replaceFile } from './atomic.mjs';
+import { FileError, inside, readable } from './project-paths.mjs';
 
 export const ASSETS = 'assets';
+export { FileError, inside, readable } from './project-paths.mjs';
 /** Folders that hold tools and builds, not a film's pages. */
 /* folders that hold no pages of the film (a dot folder is a tool's, and never looked in; skills/ holds the project's
    skills, src/skills.mjs) */
 const SKIP = new Set(['node_modules', 'dist', 'build', 'lib', 'vendor', 'skills', ASSETS]);
-
-export class FileError extends Error {
-  /** @param {string} message @param {number} status */
-  constructor(message, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
-
-/**
- * The absolute path of a project-relative one, refused when it leaves the folder or reaches into `.film/`: as written,
- * and as it is on disk (a folder in a downloaded project can be a link to anywhere). `read`: a link in assets/ to a
- * place the person linked is followed too (it is read, never written).
- * @param {string} root @param {string} rel @param {{ read?: boolean }} [how]
- */
-export function inside(root, rel, how = {}) {
-  if (typeof rel !== 'string' || !rel || rel.includes('\0')) throw new FileError('which file?');
-  const clean = normalize(rel.split('/').join(sep));
-  const abs = join(root, clean);
-  /* a compound clip's film names the files of the project it is in (`../../assets/a.mp4`): inside that one (parts.mjs) */
-  const base = compoundOuter(root);
-  const back = relative(base, abs);
-  const parts = back.split(sep);
-  const own = relative(root, abs).split(sep);
-  /* on Windows a `:` in a name is a stream of it (`.film::$INDEX_ALLOCATION` is the folder itself) */
-  const streams = process.platform === 'win32' && parts.some((p) => p.includes(':'));
-  if (!back || !own[0] || parts[0] === '..' || isToolDir(parts[0]) || (own[0] !== '..' && isToolDir(own[0])) || streams
-    || /^[a-zA-Z]:/.test(clean) || clean.startsWith(sep)
-    || !(onDiskInside(base, abs) || (how.read === true && readableLink(base, abs)))) {
-    throw new FileError(`${rel} is not a path inside the project`);
-  }
-  if (mediaReference(base, abs) && !lstatSync(abs, { throwIfNoEntry: false })) {
-    if (!how.read) throw new FileError('Linked media is read-only. Collect it into the project before editing it.');
-    const source = referenceSource(base, abs);
-    if (!source) throw new FileError(`${rel} is not available at its linked location`, 404);
-    return source;
-  }
-  return abs;
-}
-
-/** {@link inside} to read: a linked file is followed to where it is kept. */
-export const readable = (/** @type {string} */ root, /** @type {string} */ rel) => inside(root, rel, { read: true });
 
 /** {@link readable}, or null where it would refuse: for paths a film names (a clip's src), not a person. */
 export function inProject(/** @type {string} */ root, /** @type {string} */ rel) {
@@ -105,50 +65,26 @@ function referenceEntry(/** @type {string} */ root, /** @type {string} */ rel) {
   return match.entry;
 }
 
-/**
- * Whether a name is Studio's own folder however it is spelt: case ignored (APFS, NTFS), the trailing dots and spaces
- * Windows drops, a stream of it, and its short 8.3 name on Windows (`FILM~1`).
- */
-function isToolDir(/** @type {string | undefined} */ name) {
-  let plain = String(name ?? '').split(':')[0].toLowerCase();
-  /* Windows drops a name's trailing dots and spaces */
-  while (plain.endsWith('.') || plain.endsWith(' ')) plain = plain.slice(0, -1);
-  return plain === TOOL_DIR.toLowerCase() || (process.platform === 'win32' && /^film~\d+$/.test(plain));
-}
 
-/**
- * Whether `abs` is inside `root` on disk: the nearest part of it that exists, its links followed, is the project
- * folder or under it, and not in `.film/`. A link that leads nowhere is not followed either (a write would go where
- * it points).
- */
-function onDiskInside(/** @type {string} */ root, /** @type {string} */ abs) {
-  let home;
-  /* a folder not made yet has no links in it */
-  try { home = realpathSync.native(root); } catch { return true; }
-  let at = abs;
-  for (;;) {
-    let real;
-    try { real = realpathSync.native(at); } catch {
-      let there = null;
-      try { there = lstatSync(at, { throwIfNoEntry: false }); } catch { /* a file on the way (ENOTDIR): not there */ }
-      if (there) {
-        /* made just now (an import beside this one makes its folder), or a link that leads nowhere: look once more */
-        try { real = realpathSync.native(at); } catch { return false; }
-      } else {
-        const up = dirname(at);
-        if (up === at) return false;
-        at = up;
-        continue;
-      }
-    }
-    const back = relative(home, real);
-    if (!back) return true;
-    const first = back.split(sep)[0];
-    return first !== '..' && !isAbsolute(back) && !isToolDir(first);
-  }
-}
 
 const posix = (/** @type {string} */ p) => p.split(sep).join('/');
+
+/**
+ * Media asked into a part's assets/ (a timeline, a compound clip's film: src/project-folder.mjs outerProject) goes in
+ * its project's, which the project's films share and whose listing the editor checks its clips against: where it
+ * goes (`rel` under the project), and its path as the part names it (`../../assets/a.mp3`). Kept in the part's own
+ * folder, it played and was said missing. Asked as the part names the project's (`../../assets`), the same. Null for
+ * a project of its own, or a folder other than assets/.
+ * @param {string} root @param {string} rel @returns {{ root: string, rel: string, named: (at: string) => string } | null}
+ */
+function partMedia(root, rel) {
+  const outer = outerProject(root);
+  if (typeof rel !== 'string' || outer === resolve(root)) return null;
+  const up = posix(relative(root, outer));
+  const asked = rel === up || rel.startsWith(`${up}/`) ? rel.slice(up.length + 1) : rel;
+  if (asked !== ASSETS && !asked.startsWith(`${ASSETS}/`)) return null;
+  return { root: outer, rel: asked, named: (at) => `${up}/${at}` };
+}
 
 /**
  * A file or folder name as a person typed it, less only what file systems refuse: `/ \ : * ? " < > |` and control
@@ -170,7 +106,7 @@ export function cleanName(name) {
 
 /**
  * A path as a person asked for it, before its name is cleaned: refused when it leaves the project or reaches into
- * `.film/`. The name is checked up to a `:`, which cleaning takes out (on Windows it would name a stream of a file).
+ * `.openfilm/`. The name is checked up to a `:`, which cleaning takes out (on Windows it would name a stream of a file).
  * @param {string} root @param {string} rel
  */
 function askedInside(root, rel) {
@@ -192,9 +128,12 @@ export function kindOf(/** @type {string} */ name) {
   return kind === 'still' ? 'image' : kind === 'sound' ? 'audio' : kind ?? 'other';
 }
 
+/** Where Studio puts what a project took from Saved (saved.mjs takeSaved: `saved/<its place in the library>/…`). */
+const TAKEN = 'saved';
+
 /**
  * The project's media (everything under assets/, any depth) and its web pages (.html outside assets/, three folders
- * deep at most, film.html not among them), with sizes and times. `folders` lists every folder under assets/, empty ones included; `made` the ones
+ * deep at most, film.html not among them; under saved/ as deep as assets/ goes), with sizes and times. `folders` lists every folder under assets/, empty ones included; `made` the ones
  * a person made (they keep a `.gitkeep`, so an empty one is shown and kept in history).
  * @param {string} root
  */
@@ -206,7 +145,7 @@ export async function listFiles(root) {
   const files = [];
   /** @type {string[]} */
   const folders = [];
-  /** @type {{ path: string, size: number, mtime: number }[]} */
+  /** `part`: in a part of the project (a folder the plugins' `parts` name) @type {{ path: string, size: number, mtime: number, part?: true }[]} */
   const pages = [];
   /** @type {Record<string, { to: string, missing?: true }>} */
   const links = {};
@@ -236,15 +175,22 @@ export async function listFiles(root) {
       }
       if (entry.isDirectory()) {
         if (media) { folders.push(rel); if (depth < 8) await walk(abs, depth + 1, true, join(logical, entry.name)); }
-        else if (!SKIP.has(entry.name) && depth < 3) await walk(abs, depth + 1, false);
+        /* what was taken from Saved sits as deep as its place in the library and its own folders (saved/Library/sigh/
+           scenes/sigh.html): a page there was not listed, so its clip read as missing media though it played (people,
+           2026-12-02) */
+        else if (!SKIP.has(entry.name) && (depth < 3 || ((rel === TAKEN || rel.startsWith(`${TAKEN}/`)) && depth < 8))) await walk(abs, depth + 1, false);
         continue;
       }
       if (!entry.isFile()) continue;
       const info = await stat(abs).catch(() => null);
       if (!info) continue;
       if (media) files.push({ path: rel, kind: kindOf(entry.name), size: info.size, mtime: Math.round(info.mtimeMs), added: Math.round(info.mtimeMs) });
-      /* the film is not one of its pages */
-      else if (/\.html?$/i.test(entry.name) && rel !== FILM_FILE) pages.push({ path: rel, size: info.size, mtime: Math.round(info.mtimeMs) });
+      /* what a plugin opens (film.html, the edit's) is the project's own, not one of its pages; one in a part of the
+         project (a folder the plugins' `parts` name: a compound clip's film, a cover) says so */
+      else if (/\.html?$/i.test(entry.name) && !projectMarks().includes(rel)) {
+        const part = projectParts().some((folder) => rel.startsWith(`${folder}/`));
+        pages.push({ path: rel, size: info.size, mtime: Math.round(info.mtimeMs), ...(part ? { part: true } : {}) });
+      }
     }
     if (media && logical === dir) for (const ref of references) {
       const alias = join(root, ...ref.name.split('/'));
@@ -260,8 +206,57 @@ export async function listFiles(root) {
   }
   await walk(join(root, ASSETS), 0, true);
   await walk(root, 0, false);
+  const { others, otherFolders } = await otherFilesOf(root);
   const sort = (/** @type {{ path: string }} */ a, /** @type {{ path: string }} */ b) => a.path.localeCompare(b.path, undefined, { numeric: true });
-  return { files: files.sort(sort), folders: folders.sort(), made: made.sort(), pages: pages.sort(sort), links };
+  return { files: files.sort(sort), folders: folders.sort(), made: made.sort(), pages: pages.sort(sort), links, others: others.sort(sort), otherFolders: otherFolders.sort() };
+}
+
+/** How deep, and how many, the project's other files are listed (a folder of code or of thousands of frames is cut). */
+const OTHERS_DEPTH = 6;
+const OTHERS_MAX = 3000;
+/** Folders never listed among them: a package's, version control's (dot folders are not), Saved's taken files. */
+const OTHERS_SKIP = new Set(['node_modules', ASSETS, TAKEN, '__pycache__']);
+
+/**
+ * The project's files outside assets/ that are no page (a page is listed with the pages), in their own folders: what an
+ * agent made beside the film (a script, a brief, a picture or a video written where it chose), which the media pane
+ * shows when asked (its "Project files"), and the chat's @ finds (people, 2026-12-02: a file their agent
+ * had made was nowhere in the app). Not Studio's or the plugins' own: no dot file or folder, no part of the project (a timeline,
+ * a compound clip's film, a cover: the plugins' `parts`), not what a plugin opens (film.html).
+ * @param {string} root
+ */
+async function otherFilesOf(root) {
+  /** @type {{ path: string, kind: string, size: number, mtime: number, added: number }[]} */
+  const others = [];
+  /** @type {string[]} */
+  const otherFolders = [];
+  const parts = new Set(projectParts());
+  const marks = projectMarks();
+  async function walk(/** @type {string} */ dir, /** @type {number} */ depth) {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (others.length >= OTHERS_MAX) return;
+      if (entry.name.startsWith('.')) continue;
+      const abs = join(dir, entry.name);
+      const rel = posix(relative(root, abs));
+      if (entry.isDirectory()) {
+        if (depth === 0 && (OTHERS_SKIP.has(entry.name) || parts.has(entry.name))) continue;
+        if (entry.name === 'node_modules' || depth >= OTHERS_DEPTH) continue;
+        otherFolders.push(rel);
+        await walk(abs, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || /\.html?$/i.test(entry.name) || marks.includes(rel)) continue;
+      const info = await stat(abs).catch(() => null);
+      if (!info) continue;
+      others.push({ path: rel, kind: kindOf(entry.name), size: info.size, mtime: Math.round(info.mtimeMs), added: Math.round(info.mtimeMs) });
+    }
+  }
+  await walk(root, 0);
+  /* a folder with nothing listed in it, at any depth, is not shown */
+  const held = new Set(others.flatMap((f) => { const at = f.path.split('/'); return at.slice(0, -1).map((_, i) => at.slice(0, i + 1).join('/')); }));
+  return { others, otherFolders: otherFolders.filter((d) => held.has(d)) };
 }
 
 /** The file that marks a folder a person made: it keeps an empty folder in the listing and in history. */
@@ -308,6 +303,8 @@ async function discardImport(/** @type {string} */ path, /** @type {unknown} */ 
  * @returns {Promise<{ path: string, reused: boolean }>}
  */
 export async function importFile(root, rel, body) {
+  const shared = partMedia(root, rel);
+  if (shared) { const done = await importFile(shared.root, shared.rel, body); return { ...done, path: shared.named(done.path) }; }
   askedInside(root, rel);
   const asked = cleanLast(rel);
   const dir = dirname(inside(root, asked));
@@ -421,7 +418,7 @@ async function relinkAfterMove(root, from, to, sidecars = []) {
     const next = rewriteLinks(text, kind, posix(dirname(was)), posix(dirname(file)), where);
     if (next.changed) {
       await writeFile(abs, next.text);
-      filesWritten(root, { [file]: text }, { [file]: next.text });
+      wroteForPerson(root, { [file]: text }, { [file]: next.text });
       changed++;
     }
   }
@@ -519,22 +516,11 @@ function sameEntry(/** @type {string} */ a, /** @type {string} */ b) {
   return Boolean(x && y && x.dev === y.dev && x.ino === y.ino);
 }
 
-/** Point every clip whose src is `from` (or inside the folder `from`) at `to`. Returns how many moved. */
-export async function repoint(/** @type {string} */ root, /** @type {string} */ from, /** @type {string} */ to) {
-  /* as any edit of Studio's: after a write of the agent's is merged, and kept over the next one */
-  const done = await changeProjectFilm(root, (value, film) => {
-    if (!film.value) return null;
-    let moved = 0;
-    for (const track of value.tracks) {
-      for (const clip of track.clips) {
-        if (clip.src === from) { clip.src = to; moved++; }
-        else if (clip.src.startsWith(`${from}/`)) { clip.src = to + clip.src.slice(from.length); moved++; }
-      }
-    }
-    return moved ? { value, moved } : null;
-  });
-  return done?.moved ?? 0;
-}
+/**
+ * Point what the project's documents use of `from` (a file, or a folder and what is in it) at `to`: each plugin on
+ * points its own (plugin-hooks.mjs repointInPlugins; the film library, its clips' src). Returns how many uses moved.
+ */
+export const repoint = (/** @type {string} */ root, /** @type {string} */ from, /** @type {string} */ to) => repointInPlugins(root, from, to);
 
 /**
  * A video's sound as a file of its own beside it (an editor's "extract audio"): its first sound stream as it is, in
@@ -645,6 +631,9 @@ export async function cloneTo(from, to, folder) {
 /** From this size on, media that cannot come in without taking room is left where it is kept (`auto`). */
 export const LEAVE_IN_PLACE = 100 * 1024 * 1024;
 
+/** How Windows refuses a link: no Developer Mode or admin rights for a file's, a share that refuses reparse points. */
+const LINK_REFUSED = ['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV'];
+
 /** Whether what is at `path` (a file, or a folder at any depth) is at least `limit` bytes; a folder is read only until it is. */
 async function atLeast(/** @type {string} */ path, /** @type {number} */ limit) {
   let left = limit;
@@ -677,9 +666,16 @@ async function atLeast(/** @type {string} */ path, /** @type {number} */ limit) 
  * @param {string} root @param {string} into @param {string[]} paths @param {'copy' | 'link' | 'auto'} mode
  * @param {{ anywhere?: boolean, platform?: string, makeLink?: typeof symlink, onLinked?: (rel: string) => void,
  *   big?: number, clone?: (from: string, to: string, folder: boolean) => Promise<void>, sameFile?: typeof link, sourceName?: (source: string) => string }} [o]
+ * @returns {Promise<string[]>}
  */
 export async function bringIn(root, into, paths, mode, { anywhere = false, platform = process.platform, makeLink = symlink, onLinked, big = LEAVE_IN_PLACE,
   clone = cloneTo, sameFile = link, sourceName } = {}) {
+  const shared = anywhere ? null : partMedia(root, into);
+  if (shared) {
+    /** @type {string[]} */
+    const landed = await bringIn(shared.root, shared.rel, paths, mode, { platform, makeLink, onLinked: onLinked && ((rel) => onLinked(shared.named(rel))), big, clone, sameFile, sourceName });
+    return landed.map(shared.named);
+  }
   if (!anywhere && into !== ASSETS && !into.startsWith(`${ASSETS}/`)) throw new FileError('media goes in assets/');
   const dir = into ? inside(root, into) : root;
   await mkdir(dir, { recursive: true });
@@ -702,7 +698,10 @@ export async function bringIn(root, into, paths, mode, { anywhere = false, platf
       try { await makeLink(from, at, info.isDirectory() ? 'dir' : 'file'); }
       catch (e) {
         const code = /** @type {NodeJS.ErrnoException} */ (e).code;
-        if (platform !== 'win32' || !rel.startsWith('assets/') || !['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV'].includes(code ?? '')) throw e;
+        if (platform !== 'win32' || !LINK_REFUSED.includes(code ?? '')) throw e;
+        /* outside assets/ (Saved, whose listing reads what is on disk) a link can't be kept as a reference: null, and
+           it comes in as a file of its own instead */
+        if (!rel.startsWith('assets/')) return null;
         changeMediaReferences(root, (entries) => [...entries, { name: rel, to: from, directory: info.isDirectory(), added: Date.now() }]);
       }
       return rel;
@@ -715,20 +714,26 @@ export async function bringIn(root, into, paths, mode, { anywhere = false, platf
     const cleaned = cleanName(sourceName ? sourceName(path) : basename(from));
     const name = platform === 'win32' ? cleaned.replace(/[. ]+$/, '') : cleaned;
     if (!name || name.startsWith('.')) throw new FileError(`${basename(from)} can't be named here`);
-    if (mode === 'link') { landed.push(await linkIn(from, info, name)); continue; }
+    /* a link Windows refused where no reference can stand in for it: it comes in as `auto` brings what it can't link */
+    let refused = false;
+    if (mode === 'link') {
+      const rel = await linkIn(from, info, name);
+      if (rel) { landed.push(rel); continue; }
+      refused = true;
+    }
     /* under a hidden name until it is all there: the pane never shows half a file */
     const part = join(dir, `.${process.pid}.${Date.now()}${++imports}.importing`);
     try {
       /* whether it came in taking no room: its own date is then left alone (a second name shares it with the first) */
       let free = false;
-      if (mode === 'auto') {
+      if (mode !== 'copy') {
         try { await clone(from, part, info.isDirectory()); free = true; }
         catch {
           await removeFile(part, { recursive: true, force: true });
           if (!info.isDirectory()) { try { await sameFile(from, part); free = true; } catch { /* another disk, or one with no second names */ } }
         }
-        if (!free && await atLeast(from, big)) {
-          const rel = await linkIn(from, info, name);
+        const rel = !free && !refused && await atLeast(from, big) ? await linkIn(from, info, name) : null;
+        if (rel) {
           landed.push(rel);
           onLinked?.(rel);
           continue;
@@ -810,7 +815,7 @@ export async function linkAt(root, rel, to, { platform = process.platform, makeL
     try { await makeLink(from, abs, 'file'); }
     catch (e) {
       const code = /** @type {NodeJS.ErrnoException} */ (e).code;
-      if (platform !== 'win32' || !['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV'].includes(code ?? '')) throw e;
+      if (platform !== 'win32' || !LINK_REFUSED.includes(code ?? '')) throw e;
       changeMediaReferences(root, (entries) => [...entries, { name: rel, to: from, directory: false, added: Date.now() }]);
     }
     return rel;
