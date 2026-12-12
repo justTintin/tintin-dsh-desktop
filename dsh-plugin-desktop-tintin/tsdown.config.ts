@@ -1,85 +1,41 @@
+import { existsSync, readdirSync } from 'node:fs'
 import { defineConfig } from 'tsdown'
 
-const PACKAGE_NAME = 'dsh-plugin-desktop-tintin'
+// Workers of the modules that only a variant following a newer DSH release carries; each runs from its own file in lib/.
+const upstreamFamilyWorkers = existsSync('src/upstream-family')
+  ? Object.fromEntries(readdirSync('src/upstream-family').filter(name => name.endsWith('-worker.ts'))
+    .map(name => [name.slice(0, -'.ts'.length), `src/upstream-family/${name}`]))
+  : {}
+
+// Preloads of the channel's own native views (the Studio page and the browser UI page).
+const TINTIN_VIEW_PRELOADS = {
+  'studio-preload': 'src/tintin/studio-preload.ts',
+  'browser-page-preload': 'src/tintin/browser-page-preload.ts',
+}
+const preload = (entry: Record<string, string>) => ({
+  entry,
+  outDir: 'lib', format: 'cjs' as const, platform: 'node' as const, target: 'es2024',
+  fixedExtension: false, dts: false, clean: false,
+  deps: { neverBundle: ['electron'] },
+})
 
 export default defineConfig([
   {
-    name: PACKAGE_NAME,
-    entry: {
-      index: 'src/index.ts',
-      'module-resolution': 'src/module-resolution.ts',
-      webserver: 'src/webserver.ts',
-      profile: 'src/profile.ts',
-      'profile-manager': 'src/profile-manager.ts',
-      'profile-service': 'src/profile-service.ts',
-      'profile-context': 'src/profile-context.ts',
-      'desktop-plugins': 'src/desktop-plugins.ts',
-      pnpm: 'src/pnpm.ts',
-      profiles: 'src/profiles.ts',
-      diagnostics: 'src/diagnostics.ts',
-      notifications: 'src/notifications.ts',
-      'diagnostic-export-worker': 'src/diagnostic-export-worker.ts',
-      'packaged-runtime-smoke': 'src/packaged-runtime-smoke.ts',
-      runtime: 'src/runtime.ts',
-      'electron-runtime': 'src/electron-runtime.ts',
-      'desktop-runtime-environment': 'src/desktop-runtime-environment.ts',
-      'desktop-terminal': 'src/desktop-terminal.ts',
-      'desktop-cli': 'src/desktop-cli.ts',
-      terminal: 'src/terminal.ts',
-      'update-checker': 'src/update-checker.ts',
-      'update-download': 'src/update-download.ts',
-      updates: 'src/updates.ts',
-      'windows-pwsh-sandbox': 'src/windows-pwsh-sandbox.ts',
-      'windows-acl-runner': 'src/windows-acl-runner.ts',
-      main: 'src/main.ts',
-      'tintin-main': 'src/tintin-main.ts',
-      'host-process-entry': 'src/host-process-entry.ts',
-    },
-    outDir: 'lib',
-    format: 'esm',
-    platform: 'node',
-    target: 'es2024',
-    fixedExtension: false,
-    dts: false,
-    clean: false,
-    sourcemap: true,
+    // `main` is the channel's composition entry (src/tintin-main.ts): the hook that installs the
+    // channel's main-process capabilities, then the bootstrap. It is the one entry that reaches
+    // src/main.ts, so the bundle keeps that order; a second entry for the bootstrap alone would let
+    // the bundler run the bootstrap from a shared chunk before the hook.
+    entry: { 'diagnostics-export': 'src/diagnostics-export.ts', keybindings: 'src/keybindings.ts', recovery: 'src/recovery.ts', 'browser-guests': 'src/browser-guests.ts', permissions: 'src/permissions.ts', 'desktop-cli': 'src/desktop-cli.ts', 'plugin-cli': 'src/plugin-cli.ts', 'desktop-runtime': 'src/desktop-runtime.ts', main: 'src/tintin-main.ts', host: 'src/host/index.ts', 'host-resolution': 'src/host/resolution.ts', profiles: 'src/profiles.ts', extensions: 'src/extensions.ts', webserver: 'src/webserver.ts', 'startup-entries': 'src/host/startup-entries.ts', 'host-process': 'src/host-process.ts', 'web-document': 'src/web-document.ts', 'app-downloads': 'src/app-downloads.ts', ...upstreamFamilyWorkers },
+    outDir: 'lib', format: 'esm', platform: 'node', target: 'es2024',
+    // The Vite builds write lib/ while tsdown runs; the build script empties it beforehand with scripts/clean.mjs.
+    fixedExtension: false, dts: false, clean: false,
     // The browser domain ships as TypeScript source; bundle it into the
     // channel entry instead of leaving it as a runtime package import.
-    noExternal: ['dsh-tintin-browser'],
+    deps: { neverBundle: ['electron'], alwaysBundle: ['dsh-tintin-browser'] },
   },
-  {
-    name: `${PACKAGE_NAME}/bin`,
-    entry: { bin: 'src/bin.ts' },
-    outDir: 'lib',
-    format: 'esm',
-    platform: 'node',
-    target: 'es2024',
-    fixedExtension: false,
-    dts: false,
-    clean: false,
-    sourcemap: true,
-    outputOptions: {
-      banner: '#!/usr/bin/env node',
-    },
-  },
-  {
-    name: `${PACKAGE_NAME}/preload`,
-    entry: { preload: 'src/preload.ts', 'compatibility-preload': 'src/compatibility-preload.ts', 'studio-preload': 'src/tintin/studio-preload.ts', 'browser-page-preload': 'src/tintin/browser-page-preload.ts' },
-    outDir: 'lib',
-    format: 'cjs',
-    platform: 'node',
-    target: 'es2022',
-    fixedExtension: false,
-    dts: false,
-    clean: false,
-    sourcemap: true,
-    external: ['electron'],
-    // Electron sandboxed preloads can only require('electron')/builtins — a
-    // shared-chunk import ("module not found: ./…") kills the whole preload,
-    // so every entry must inline its imports into one self-contained file.
-    splitting: false,
-    outputOptions: {
-      entryFileNames: '[name].cjs',
-    },
-  },
+  ...['preload-shell', 'preload-platform-account'].map(name => preload({ [name]: `src/${name}.ts` })),
+  // TinTin's application-page preload wraps the framework's src/preload-app.ts and builds under
+  // the name the main window loads (lib/preload-app.cjs).
+  preload({ 'preload-app': 'src/tintin/tintin-preload-app.ts' }),
+  ...Object.entries(TINTIN_VIEW_PRELOADS).map(([name, path]) => preload({ [name]: path })),
 ])

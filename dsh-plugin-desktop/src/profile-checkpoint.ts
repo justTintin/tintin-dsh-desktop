@@ -113,7 +113,7 @@ interface ProfileCheckpointManifestMetadata {
   readonly appVersion: string
 }
 
-export type DesktopProfileCheckpointReleaseChannel = 'stable' | 'beta' | 'tintin'
+export type DesktopProfileCheckpointReleaseChannel = 'stable' | 'beta'
 
 export interface ProfileCheckpointManifestV2 extends ProfileCheckpointManifestMetadata {
   readonly version: 2
@@ -251,7 +251,7 @@ function assertAppVersion(value: string): string {
 }
 
 function assertReleaseChannel(value: string): DesktopProfileCheckpointReleaseChannel {
-  if (value !== 'stable' && value !== 'beta' && value !== 'tintin') fail('invalid Desktop release channel')
+  if (value !== 'stable' && value !== 'beta') fail('invalid Desktop release channel')
   return value
 }
 
@@ -525,7 +525,7 @@ export class DesktopProfileCheckpoint {
     this.releaseChannel = assertReleaseChannel(options.releaseChannel ?? 'stable')
     this.dshVersion = assertAppVersion(options.dshVersion ?? 'unknown')
     this.now = options.now ?? Date.now
-    this.limits = { ...FILE_LIMITS, ...options.maxFileBytes }
+    this.limits = { ...FILE_LIMITS, ...(options.maxFileBytes ?? {}) }
     for (const name of DESKTOP_PROFILE_CHECKPOINT_FILES) {
       if (!Number.isSafeInteger(this.limits[name]) || this.limits[name] < 0) fail(`invalid size limit for ${name}`)
     }

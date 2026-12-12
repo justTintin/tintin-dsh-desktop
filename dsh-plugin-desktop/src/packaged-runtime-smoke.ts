@@ -19,39 +19,11 @@ import { rgPath } from '@vscode/ripgrep'
 import AdmZip from 'adm-zip'
 import { exportDiagnosticsZip } from './diagnostic-export.ts'
 import { installProfilePackageResolver } from './module-resolution.ts'
-import type {} from '@deepseek-ai/dsh-session-persistence'
 
 const OK_MARKER = 'DSH_PACKAGED_RUNTIME_OK'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`dsh-plugin-desktop: packaged runtime smoke ${message}`)
-}
-
-// 宿主可能瞬时拒绝刚写出的未签名程序建目录 / 申请临时目录（EPERM/EACCES/EBUSY，
-// 例如实时防护正在处理该文件）；这类拒绝是环境性的、短暂的，稍候重试即通过。
-// 其它错误码照旧立即抛出，避免掩盖真实缺陷。
-const TRANSIENT_FS_DENIAL_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
-
-async function retryTransientDenial<T>(task: () => T, attempts = 20, delayMs = 250): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return task()
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (attempt >= attempts || code === undefined || !TRANSIENT_FS_DENIAL_CODES.has(code)) throw error
-      await new Promise((resolve) => { setTimeout(resolve, delayMs) })
-    }
-  }
-}
-
-async function createSmokeTempDir(name: string): Promise<string> {
-  const verifierRoot = process.env.DSH_PACKAGED_SMOKE_ROOT
-  if (!verifierRoot) {
-    return await retryTransientDenial(() => mkdtempSync(join(tmpdir(), `dsh-packaged-${name}-`)))
-  }
-  const root = join(verifierRoot, name)
-  await retryTransientDenial(() => mkdirSync(root, { recursive: true }))
-  return root
 }
 
 const installAnchor = new URL('../package.json', import.meta.url)
@@ -90,10 +62,10 @@ async function smokeSessionMigration(): Promise<void> {
   const { Context } = await import('@deepseek-ai/cordis')
   const { SessionId } = await import('@deepseek-ai/dsh-session')
   const sessionBackend = await import('@deepseek-ai/dsh-session-persistence-jsonl')
-  const jsonlPersistence = (
+  const JsonlSessionPersistence = (
     'default' in sessionBackend ? sessionBackend.default : sessionBackend
   ) as Parameters<InstanceType<typeof Context>['plugin']>[0]
-  const root = await createSmokeTempDir('session-migration')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-packaged-session-migration-'))
   const id = SessionId('packaged-migration')
   const directory = join(root, '_no-cwd', id)
   const source = JSON.stringify({
@@ -104,7 +76,7 @@ async function smokeSessionMigration(): Promise<void> {
   try {
     mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, 'session.v2.jsonl'), source)
-    await ctx.plugin(jsonlPersistence, { root, compression: 'none' })
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     const handle = await ctx.sessionPersistence.open(id, 'write')
     try {
       assert(handle.header.version === 4 && handle.header.agentPreset === 'ptc', 'did not migrate the legacy preset through the upstream worker')
@@ -122,7 +94,7 @@ async function smokeSessionMigration(): Promise<void> {
 
 /** Exercise the production Worker entry through Electron's logical ASAR path. */
 async function smokeDiagnosticExportWorker(): Promise<void> {
-  const root = await createSmokeTempDir('diagnostics')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-packaged-diagnostics-'))
   const logsDir = join(root, 'logs')
   const userDataDir = join(root, 'user-data')
   const crashDumpsDir = join(root, 'Crashpad')
@@ -148,7 +120,7 @@ async function smokeDiagnosticExportWorker(): Promise<void> {
   }
 }
 
-const root = await createSmokeTempDir('profile-resolver')
+const root = mkdtempSync(join(tmpdir(), 'dsh-packaged-profile-resolver-'))
 try {
   const profileDir = join(root, 'profiles', 'smoke')
   const profileManifestPath = join(profileDir, 'package.json')

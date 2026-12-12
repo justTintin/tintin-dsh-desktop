@@ -480,7 +480,6 @@ describe('community market launcher', () => {
       useSessionRetainInfo: (() => undefined) as MarketLauncherProps['useSessionRetainInfo'],
       useWorkspaces: (() => undefined) as MarketLauncherProps['useWorkspaces'],
       useWorkspaceAccess: (() => true) as MarketLauncherProps['useWorkspaceAccess'],
-      useRemoteAccess: (() => true) as MarketLauncherProps['useRemoteAccess'],
       usePanelInfo: (select => select({ activePanelId: null })) as MarketLauncherProps['usePanelInfo'],
     } satisfies MarketLauncherProps
 

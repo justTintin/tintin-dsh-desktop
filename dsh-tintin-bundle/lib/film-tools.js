@@ -102,7 +102,9 @@ export function createOpenfilmFilmTools({ httpRequest, getServerUrl, log = () =>
         'asset 支持 material:<id>（服务端素材）、http(s) URL、本地路径。校验失败会返回 errors，按提示改 JSON 再调用。',
       ].join(''),
       parameters: {
-        timeline: { type: 'object', required: true, description: '时间线 JSON 对象（或项目内 .json 文件路径）' },
+        // additionalProperties 必须显式（dsh 0.2.2-rc.5 起对象参数不给默认值，缺失即整个工具被跳过；
+        // 2026-12-11 打包产物自举日志实证）。时间线是自由 JSON，按原语义保持开放。
+        timeline: { type: 'object', additionalProperties: true, required: true, description: '时间线 JSON 对象（或项目内 .json 文件路径）' },
         project: { type: 'string', description: '影片项目目录；缺省用会话工作目录' },
       },
       output: output({

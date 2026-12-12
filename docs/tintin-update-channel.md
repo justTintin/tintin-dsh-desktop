@@ -13,13 +13,13 @@
   → 取最新一个带 *.exe 资产的非 draft release，tag 比较版本
   → 有新版：确认弹窗 → 保存对话框（默认文件名 = 发布资产名）
   → 流式下载资产 + 强制 HTTPS 终点 + ≤1GB + PE 魔数 + SHA-256 硬校验
-  → 「重启并安装」→ spawn Setup.exe --updated --force-run → 应用退出
+  → 「重启并安装」→ 核对安装包 ProductName/ProductVersion → 退出应用 → Setup.exe --updated --force-run
   → NSIS 覆盖安装并拉起新版本
 ```
 
-与共享栈的分工：轮询调度、确认/结果弹窗、托盘项、`/api/desktop/updates/check` 路由、升级后
-安装包清理提示全部复用共享 `update-lifecycle.ts` / `updates.ts` 插件；只有「查哪里」「从哪下」
-两个函数按 `DESKTOP_RELEASE_CHANNEL === 'tintin'` 分流。
+与共享栈的分工：轮询调度、状态机、安装交接、安装包清理全部复用 Beta 的 `NextUpdates`
+（`src/updates.ts`）与 `update-installer.ts`；只有「查哪里」「从哪下」两个函数改走
+`TINTIN_UPDATE_SOURCE`（`src/tintin/update-source.ts`，经 `src/updates.ts` 的覆盖补丁接入）。
 
 ## 版本文法
 
@@ -49,10 +49,11 @@ corepack yarn package:tintin:release --dry-run        # 只看计划与预期 ta
 
 链式脚本（`scripts/release-tintin.mjs`）的关键点：**版本戳一次定值**——`DSH_VERSION_STAMP`
 未设置时取启动时刻 `YYYYMMDD-HHmm` 下发给打包与 NSIS 两步，应用内版本、Setup 文件名、
-发布 tag 三处一致是构造保证；任一步失败即中止，绝不带旧产物发版；**SHA-256 旁挂在 NSIS
-打包脚本收口生成**（2026-11-14 用户裁决：不管走哪个入口——一键链/Release-Builder 各模式/
-手工直跑——只要产出 Setup 就有校验文件；`package-nsis-local.mjs` NSIS 成功即写
-`.sha256`，Release-Builder 归档时随 Setup 一并拷入 `releases\*-dir`）；发布环节若失败，
+发布 tag 三处一致是构造保证；任一步失败即中止，绝不带旧产物发版；**SHA-256 旁挂在安装包
+入口收口生成**（2026-11-14 用户裁决：不管走哪个入口——一键链/Release-Builder 各模式/
+手工直跑——只要产出 Setup 就有校验文件；`scripts/tintin-package.ts` 的 `win` 在 Beta 的打包
+流程成功后写 `.sha256`，`package-nsis-local.mjs` 只是它的转发入口，Release-Builder 归档时随
+Setup 一并拷入 `releases\*-dir`）；发布环节若失败，
 Setup 与 `.sha256` 已就绪，可直接手动传到 GitHub Release 页面兜底；发布后自检内置在
 publish 脚本末尾（回查清单确认 tag 可见、两份资产 `state=uploaded` 且**字节数与本地文件
 一致**，未就绪重试三次）。
@@ -87,21 +88,27 @@ TINTIN_GITHUB_TOKEN=ghp_xxx corepack yarn package:tintin:publish
 token 来源：`TINTIN_GITHUB_TOKEN` → `GITHUB_TOKEN`/`GH_TOKEN` → git 凭据管理器
 （push 已缓存的同一份 PAT；仅进程内使用）。
 
-## 实现文件（TinTin 通道专属）
+## 实现文件（TinTin 通道专属，上游 v2.0.24-next / Next 框架起）
+
+通道是 Beta 的派生：Beta 的文件按身份对改名即得，TinTin 的差异以覆盖补丁登记在
+`tintin-overlays/`，通道专属文件以清单登记，由 `scripts/tintin-channel.mjs` 逐文件对账
+（`corepack yarn check:desktop-variants` 调用）。
 
 | 文件 | 职责 |
 | --- | --- |
-| `dsh-plugin-desktop-tintin/src/tintin/tintin-update-check.ts` | 版本文法解析/比较、releases 清单选择、摘要解析、`checkForTintinDesktopUpdate` |
+| `dsh-plugin-desktop-tintin/src/tintin/tintin-update-check.ts` | 版本文法解析/比较、releases 清单选择、摘要解析、`checkForTintinDesktopUpdate`；更新源默认 `https://tintin-gitea.tocmcc.cn`（`TINTIN_GITEA_BASE` / `TINTIN_RELEASES_REPO` 可覆盖） |
 | `dsh-plugin-desktop-tintin/src/tintin/tintin-update-download.ts` | 资产解析、流式下载、PE/SHA-256 校验、临时文件清理 |
-| `dsh-plugin-desktop-tintin/src/update-lifecycle.ts` | （通道副本）检查器按 `channel === 'tintin'` 分流；状态文件接受带戳版本 |
-| `dsh-plugin-desktop-tintin/src/electron-runtime.ts` | （通道副本）`downloadAndOpenTintinUpdate`：解析资产 → 保存对话框 → 下载 → 安装交接 |
+| `dsh-plugin-desktop-tintin/src/tintin/update-source.ts` | `TINTIN_UPDATE_SOURCE`（`check` / `download`）与安装包资产名——主进程更新栈接入通道的唯一点 |
+| `dsh-plugin-desktop-tintin/src/updates.ts`（覆盖补丁） | Beta 的 `NextUpdates`：检查与下载两处改走 `TINTIN_UPDATE_SOURCE`，渠道名 `tintin`；轮询调度、状态机、安装交接仍是 Beta 的 |
+| `dsh-plugin-desktop-tintin/src/update-state.ts`（覆盖补丁） | 「去看发布页」的地址指向 TinTin 的 Gitea releases |
 | `dsh-plugin-desktop-tintin/scripts/publish-github-release.mjs` | 发布侧：找包、算摘要、建 release、传资产 |
-| `scripts/verify-desktop-variants.mjs` | 上述新增文件已登记进 `allowedTintinAdditions` 豁免清单 |
+| `dsh-plugin-desktop-tintin/scripts/tintin-package.ts` | 打包入口：版本戳、lite 剔除、旧产物预清理、瞬态锁重试；安装包产出后写 SHA-256 旁挂 |
+| `dsh-plugin-desktop-tintin/scripts/package-nsis-local.mjs` | Release Builder 与根脚本按名调用的安装包入口，转发到 `tintin-package.ts win` |
+| `scripts/tintin-channel.mjs` | 派生 + 覆盖补丁门禁（取代旧的 `allowedTintinAdditions` 豁免清单） |
 
-镜像纪律：`update-lifecycle.ts` / `electron-runtime.ts` 本就位于 stable↔beta 差异豁免清单
-（Next 过渡遗留），beta↔tintin 比较同样跳过；TinTin 对这两个副本的最小分流改动不影响共享语义，
-其余共享文件（`update-checker.ts` / `update-download.ts` / `runtime.ts` / `host-runtime-bridge.ts`
-/ `updates.ts`）保持与 Beta 字节一致。
+与旧框架的差异：Next 壳没有 `update-lifecycle.ts` / `electron-runtime.ts` 这两份通道副本。
+下载后的「重启并安装」由 Beta 的 `updateInstaller.prepare → stage → launch` 完成
+（`src/updates.ts`、`src/update-installer.ts`），TinTin 只提供「查哪里」「从哪下」。
 
 ## 已知边界
 

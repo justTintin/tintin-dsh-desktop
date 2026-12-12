@@ -1,0 +1,21 @@
+--- a/cordis.patch.yml
++++ b/cordis.patch.yml
+@@ -16,6 +16,18 @@
+       disabled: true
+       isolate:
+         computerUse: computer-use-next
++    # TinTin port: host bridge and the two view sub-applications
++    # (docs/tintin-migration-plan.md). Each mounted package that declares
++    # dsh.client joins the web boot graph; the ops bundle registers 'ops'.
++    # 素材创作包已整体移除（2026-11-20 用户裁决；git 历史 ≤4976a1f7c4 可考）。
++    - id: tintin-client-ui
++      name: dsh-tintin-client-ui
++    - id: tintin-host
++      name: dsh-tintin-bundle
++    - id: tintin-media
++      name: dsh-tintin-media-bundle
++    - id: tintin-ops
++      name: dsh-tintin-ops-bundle
+ # Upstream mounts its Desktop product analytics for every Profile named
+ # `desktop` and reports to DeepSeek's collector by default. DSH Desktop does
+ # not take part in that collection. Its exporter also requires the upstream

@@ -3,7 +3,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import { boundWebServerPort } from './web-server-port.ts'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -82,7 +81,7 @@ export const name = 'desktop-shell'
 
 /** Services required before the shell can register its renderer generation. */
 /** Services required by the desktop shell; `desktopRuntime` is probed, not required. */
-export const inject = ['webServer', 'web', 'appExit', 'settings', 'connection']
+export const inject = ['webServer', 'appExit', 'settings', 'connection']
 
 /**
  * Standard settings namespace shared by tray and configuration surfaces, the
@@ -173,7 +172,10 @@ export function apply(ctx: Context, config: DesktopShellConfig): void {
   if (ctx.webServer.host !== desktopWebServerHost(resolved.networkExposure)) {
     throw new Error('dsh-plugin-desktop: desktop shell WebServer host does not match networkExposure')
   }
-  const webServerPort = boundWebServerPort(ctx.webServer)
+  const webServerPort = ctx.webServer.port
+  if (webServerPort === undefined) {
+    throw new Error('dsh-plugin-desktop: the WebServer has not bound a port')
+  }
   lanHttps.attach(webServerPort)
   const iconFilename = runtime.platform === 'darwin'
     ? 'app-icon-mac.png'

@@ -20,7 +20,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -68,22 +68,15 @@ const yarn = process.env.COREPACK_ROOT
 if (!yarn || !/\.[cm]?js$/.test(yarn) || !existsSync(yarn)) {
   throw new Error('未找到仓库 Yarn 发行版：请用 corepack yarn package:tintin:dir:local 运行')
 }
+// 影片智能体的「dsh 固化」（2026-10-25/26：打包后用 resources/dsh-cli-lib 覆盖产物里的
+// @deepseek-ai/dsh/lib）自上游 v2.0.24-next 起不再执行：应用整体封进 app.asar，afterPack 逐字节
+// 对封印载荷校验，产物内已没有可覆盖的 app/node_modules/@deepseek-ai/dsh/lib；且那份库是
+// 0.2.2-rc.1 的构建，不能盖到 rc.5 上。当初要绕的「打包副本在 session/prompt 后挂死」在 rc.5
+// 上是否还在，待实机重测后再定（台账 .git/tintin-channel-delta-pre-sync-v2.0.24/LEDGER.md）。
 const result = spawnSync(process.execPath, [yarn, 'package:tintin:dir:full'], {
   cwd: root,
   env,
   stdio: 'inherit',
 })
 if (result.error !== undefined) throw result.error
-if ((result.status ?? 1) === 0) {
-  /* 影片智能体 dsh 固化(2026-10-25): 打包副本的 dsh 构建在 session/prompt 后挂死
-     (原始 ACP 探针实证, 见 docs/tintin-openfilm-port.md §16), 用已验证的工作区构建
-     (resources/dsh-cli-lib)覆盖产物中的 @deepseek-ai/dsh/lib —— 随包分发, 可复现。 */
-  const verifiedLib = join(root, 'dsh-plugin-desktop-tintin', 'resources', 'dsh-cli-lib')
-  const targetLib = join(root, 'dsh-plugin-desktop-tintin', 'dist', 'win-unpacked', 'resources', 'app', 'node_modules', '@deepseek-ai', 'dsh', 'lib')
-  if (!existsSync(join(verifiedLib, 'bin.js'))) throw new Error('已验证 dsh 构建缺失(dsh-plugin-desktop-tintin/resources/dsh-cli-lib/bin.js)')
-  if (!existsSync(targetLib)) throw new Error('打包产物缺少 @deepseek-ai/dsh/lib——打包步骤异常')
-  rmSync(targetLib, { recursive: true, force: true })
-  cpSync(verifiedLib, targetLib, { recursive: true })
-  console.log('[local] 影片智能体 dsh 已固化为已验证构建(resources/dsh-cli-lib)')
-}
 process.exitCode = result.status ?? 1

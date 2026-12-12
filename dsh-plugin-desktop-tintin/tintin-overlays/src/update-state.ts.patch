@@ -1,0 +1,13 @@
+--- a/src/update-state.ts
++++ b/src/update-state.ts
+@@ -60,7 +60,9 @@ export function manualUpdateHint(language: string, portable = false): string {
+     : 'Linux builds update manually: download the package that matches your installation (deb, AppImage or tar.gz) from the release page.'
+ }
+ 
+-const RELEASES_URL = 'https://github.com/anywhere-labs/dsh-desktop/releases'
++// TinTin: its own releases. A literal because the client bundle reads this file; the main process's
++// env-overridable copy is TINTIN_GITEA_BASE / TINTIN_RELEASES_REPO in src/tintin/tintin-update-check.ts.
++const RELEASES_URL = 'https://tintin-gitea.tocmcc.cn/gitea/tintin-dsh-build/releases'
+ 
+ // Release tags are `v` plus the version, which already carries its channel (-next, -beta). /releases/latest is no
+ // substitute: it resolves to one release for every channel and never to a prerelease, so Beta could not reach its own.

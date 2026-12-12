@@ -182,8 +182,9 @@
     - id: tool-subagent-control
       name: '@deepseek-ai/dsh-tool-subagent-control'
 
-    - id: tool-subagent-list-agents
-      name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+    # 2026-12-11（dsh 0.2.2-rc.5）：tool-subagent-list-agents 行已移除——@deepseek-ai/dsh-tool-subagent-control
+    # 不再导出 ./list-agents（打包产物自举日志：ERR_PACKAGE_PATH_NOT_EXPORTED，该行 never started）；
+    # rc.5 的 standard 预设里也没有这一行。
 
     - id: tool-subagent
       name: '@deepseek-ai/dsh-tool-subagent'

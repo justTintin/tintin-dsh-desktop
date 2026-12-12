@@ -648,10 +648,16 @@
     "minCount": 2
   },
   {
-    "comment": "registry: the dshmarket patch keeps provideNpmVersions (market version feeding; 1.73.20 起单点注入 4→2)",
+    "comment": "registry: the dshmarket patch feeds the market its own bundled version in the inventory and the check (上游 v2.0.24-next 起：installed.dshmarket ??= marketVersion()，取代 provideNpmVersions 选项)",
     "path": ".yarn/patches/dshmarket-desktop.patch",
-    "pattern": "provideNpmVersions",
+    "pattern": "installed.dshmarket ??= marketVersion()",
     "minCount": 2
+  },
+  {
+    "comment": "registry: the dshmarket patch falls back to the bundled version on the update, revalidate and before-version reads",
+    "path": ".yarn/patches/dshmarket-desktop.patch",
+    "pattern": "name === 'dshmarket' ? marketVersion()",
+    "minCount": 3
   },
   {
     "comment": "registry: root keeps the dshmarket patch wired",

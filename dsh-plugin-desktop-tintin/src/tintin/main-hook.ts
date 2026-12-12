@@ -1,12 +1,12 @@
 // TinTin channel main-process capabilities (channel-only addition; see
 // docs/tintin-migration-plan.md Phase 4). The mirrored desktop bootstrap files
-// stay byte-identical to Beta, so every TinTin-specific main-process behavior
-// installs itself from here, before the mirrored bootstrap runs.
+// are Beta's derivation plus the declared overlays in tintin-overlays/, so every
+// other TinTin-specific main-process behavior installs itself from here, before
+// the mirrored bootstrap runs.
 
 import { app, BrowserWindow, WebContentsView, dialog, ipcMain, shell, type WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { installReapOnQuit } from 'dsh-tintin-shared/lib/external-child-reaper.js'
@@ -19,9 +19,8 @@ import { registerFilmChatIpc } from './film-chat-ipc.ts'
 import { registerFilmConversations } from './film-conversations.ts'
 import { createStudioApi, createStudioTurns, openfilmPackageDir } from './film-studio-api.ts'
 import { stopStudioSync } from './film-studio-stop.ts'
-import { resolveDesktopChannelHome } from '../desktop-channel-home.ts'
-import { DESKTOP_PRODUCT_IDENTITY, DESKTOP_PRODUCT_NAME } from '../product-identity.ts'
-import { diagnosticLog } from '../developer-logging.ts'
+import { registerTinTinDialogChannels } from './dialog-channels.ts'
+import { attachedChannelHome, diagnosticLog, onTinTinMainWindow, onTinTinRuntimeAttached } from './runtime-bridge.ts'
 
 // 铁律 3(关键失败路径必须打点): 主进程未捕获异常走统一日志管道(diagnosticLog →
 // 滚动的 logs\dsh-*.log), 不另起炉灶私有落盘 —— Explorer 启动时 stderr 会丢失,
@@ -56,25 +55,28 @@ installReapOnQuit(app)
 
 // TinTin 品牌(通道专属): 窗口标题固定为产品名 —— 上游页面把 <title> 写成
 // "DSH Desktop", 每个窗口创建时拦截标题更新, 保持 "TinTin"(2026-10-23 用户要求)。
+// 与 package.json build.productName(自 Beta 的 "DSH Desktop Beta" 派生)保持一致。
+const TIN_TIN_PRODUCT_NAME = 'TinTin'
 app.on('browser-window-created', (_event, window) => {
   window.on('page-title-updated', (event) => {
     event.preventDefault()
-    if (window.getTitle() !== DESKTOP_PRODUCT_NAME) window.setTitle(DESKTOP_PRODUCT_NAME)
+    if (window.getTitle() !== TIN_TIN_PRODUCT_NAME) window.setTitle(TIN_TIN_PRODUCT_NAME)
   })
 })
-import { embedAttach, embedClose, embedHide, embedShow, registerBrowserService } from 'dsh-tintin-browser'
+import { attachBrowserHostWindow, embedAttach, embedClose, embedHide, embedShow, registerBrowserService } from 'dsh-tintin-browser'
 import {
   OPENFILM_AGENT_CHANGED, OPENFILM_AGENT_CONNECT, OPENFILM_AGENT_DISCONNECT, OPENFILM_AGENT_LIST, OPENFILM_AGENT_SET_SHOWN,
   OPENFILM_COMMAND_EVENT, OPENFILM_HOST_HOVER, OPENFILM_HOST_REFER, OPENFILM_HOST_SELECTION, OPENFILM_REFER_EVENT, OPENFILM_SELECTION_EVENT,
   OPENFILM_VIEW_CHANNEL, isOpenFilmBounds, isOpenFilmStudioUrl,
   type OpenFilmBounds, type OpenFilmSelection, type OpenFilmStudioRef, type OpenFilmViewRequest,
-} from '../openfilm-view-contract.ts'
-import { BROWSER_VIEW_CHANNEL, isBrowserBounds, type BrowserViewRequest } from '../browser-view-contract.ts'
-import { DESKTOP_FRAME_HEIGHT } from '../window-chrome.ts'
+} from './openfilm-view-contract.ts'
+import { BROWSER_VIEW_CHANNEL, isBrowserBounds, type BrowserViewRequest } from './browser-view-contract.ts'
 import { readStudioTintinProviderUrl } from 'dsh-tintin-shared/lib/tintin-config-store.js'
 
 let installed = false
-let browserAttached = false
+let browserRegistered = false
+/** 引导经 attachTinTinMainWindow 交接的主窗口（Next 壳在恢复模式后会重建）。 */
+let mainWindow: BrowserWindow | null = null
 // 陈旧服务重启改时间窗(2026-10-23:布尔一次性让「点击这里重试」失效,失败锁死;
 // 60s 内只重启一次防循环,超窗后允许再次对账)。
 const FILM_SHELL_RESTART_WINDOW_MS = 60_000
@@ -82,19 +84,20 @@ let filmShellRestartedAt = 0
 /** 会话框加载卡死打点的状态沿(只在转变时记一条, 防轮询刷屏) */
 let filmChatEmptyLogged = false
 
-/** TinTin 通道 home(影片智能体的 run.json/补丁/偏好都挂在它下面)。 */
-const channelHome = (): string =>
-  resolveDesktopChannelHome({ identity: DESKTOP_PRODUCT_IDENTITY, environment: process.env, homeDirectory: homedir() }).homeDir
-
 /**
- * 页面坐标 → 窗口坐标的 y 偏移（2026-10-20 实机报障：内嵌 Studio 视图底部露出一条
- * 恰好等于标题条高的空隙）。兼容/扩展壳把主页面 WebContentsView 放在窗口
- * `y = DESKTOP_FRAME_HEIGHT` 处，页面里的 rect 是页面坐标——原生视图 bounds 必须
- * 加回这个偏移，否则视图整体上移一条高、窗口底部露出同高的一条。advanced 模式
- * 页面铺满窗口内容区，偏移为 0。
+ * TinTin 通道 home(影片智能体的 run.json/补丁/偏好都挂在它下面)。
+ *
+ * 2026-12-11 随上游 v2.0.24-next 改为 Next 框架: 数据目录由引导按
+ * src/data-directory.ts 解析(应用内选择的目录 → DSH_DESKTOP_NEXT_HOME → ~/.dsh-tintin;
+ * 框架不再读 DSH_HOME), 并经 attachTinTinRuntime 交接。通道不再自行解析第二份 ——
+ * 主进程与 Host 永远同一个 home。依赖 home 的启动期动作挂在交接回调上
+ * (见 onTinTinRuntimeAttached), IPC 处理器只在引导启动窗口之后才会被调用。
  */
-const pageOffsetY = (window: BrowserWindow, sender: WebContents): number =>
-  sender === window.webContents ? 0 : DESKTOP_FRAME_HEIGHT
+const channelHome = (): string => {
+  const home = attachedChannelHome()
+  if (home === undefined) throw new Error('TinTin channel home was asked for before the desktop bootstrap resolved it')
+  return home
+}
 
 /**
  * Install TinTin main-process capabilities. Safe to call more than once.
@@ -108,10 +111,10 @@ const pageOffsetY = (window: BrowserWindow, sender: WebContents): number =>
  *   falling back to the legacy store value.
  * - Media binaries: point the host bridge at `<resources>/bin`
  *   (ffmpeg/ffprobe/yt-dlp delivered by the fetch scripts) when packaged.
- * - Browser domain: attach to the first top-level window the desktop
- *   bootstrap creates — the harness main window. Later windows (native-ui
- *   modals, dialogs, recovery chrome) are ignored, matching the source
- *   wiring where registerBrowserService received the main window only.
+ * - Browser domain: attach to the main window the desktop bootstrap hands over
+ *   in attachTinTinMainWindow — the one that loads `dsh-app://app/`. The Next
+ *   shell may open its Settings/Recovery window first and recreates the main
+ *   window after Recovery, so "the first top-level window" is no longer it.
  */
 const STUDIO_PARTITION = 'persist:tintin-openfilm-studio'
 const studioPreloadPath = join(dirname(fileURLToPath(import.meta.url)), 'studio-preload.cjs')
@@ -192,34 +195,10 @@ function ensureStudioView(window: BrowserWindow, url: string): WebContentsView {
   return view
 }
 
-/** 兼容壳标题条层的文档标识（CompatibilityShell 加载的 chrome 页文件名）。 */
-const TITLE_BAR_CHROME_DOCUMENT = 'compatibility-chrome.html'
-
-/**
- * 把标题条 chrome 层重排回 contentView 顶层（2026-11-13 用户报障：视频剪辑/浏览器的
- * 原生嵌入视图在 chrome 层之后挂载、z 序更高——点版本徽章时 chrome 弹层虽已展开却被
- * 嵌入视图盖住，视觉上「点了没反应」）。嵌入视图 bounds 均在 36px 标题条之下，chrome
- * 置顶不遮挡内容。按 chrome 页 URL 识别（raise 触发时机都在首帧加载完成后）；仅在新
- * 挂载导致 z 序变化时顺带发 dismiss 收起可能卡住的展开态，纯重定位不打扰交互中的弹层。
- */
-function raiseTitleBarChrome(window: BrowserWindow | null): void {
-  if (window === null || window.isDestroyed()) return
-  try {
-    const views = window.contentView.children
-    const chrome = views.find(view => {
-      try {
-        const contents = (view as WebContentsView).webContents
-        return contents !== undefined && !contents.isDestroyed()
-          && contents.getURL().includes(TITLE_BAR_CHROME_DOCUMENT)
-      } catch { return false }
-    })
-    if (chrome === undefined || views[views.length - 1] === chrome) return
-    window.contentView.removeChildView(chrome)
-    window.contentView.addChildView(chrome)
-    const contents = (chrome as WebContentsView).webContents
-    if (contents !== undefined && !contents.isDestroyed()) contents.send('dsh-desktop:chrome-dismiss')
-  } catch { /* 窗口销毁竞态：不影响嵌入视图本身 */ }
-}
+// 2026-11-13 的 raiseTitleBarChrome（把兼容壳的标题条 chrome 层重排回 contentView 顶层，
+// 免得点版本徽章的弹层被嵌入视图盖住）随上游 v2.0.24-next 的 Next 框架一并退役：Next 壳
+// 没有独立的 chrome 层 WebContentsView，主页面就是窗口自己的 webContents（标题条是
+// titleBarOverlay），弹层与嵌入视图同处一个页面，不再有跨层遮挡。
 
 function showStudio(bounds: OpenFilmBounds): void {
   if (studioView === null || studioWindow === null || studioWindow.isDestroyed()) return
@@ -228,7 +207,6 @@ function showStudio(bounds: OpenFilmBounds): void {
   if (!studioShown) {
     studioWindow.contentView.addChildView(studioView)
     studioShown = true
-    raiseTitleBarChrome(studioWindow)
   }
   studioBounds = key
   const rect = {
@@ -266,6 +244,7 @@ export function installTinTinMainHook(): void {
 
   // 首启播种已退役(2026-12-12 用户裁决:客户端不再承载 TinTin 服务端配置,向导/设置卡
   // 已撤;地址唯一配置点=视频剪辑「自定义服务」,解析链见 server-proxy.js)。
+  // 轮次快照/撤销的 tracker 由 film-chat-ipc 持有(0.5.5 起随聊天 IPC 建,main-hook 不再建)。
 
   if (process.env.TINTIN_BIN_DIR === undefined && app.isPackaged) {
     const binDir = join(process.resourcesPath, 'bin')
@@ -281,38 +260,31 @@ export function installTinTinMainHook(): void {
     }
   }
 
-  /* Playwright 浏览器(影片智能体用,2026-11-13 方案 A 瘦包裁决):安装包不再内置
-     690MB chromium——解析顺序=旧安装 resources 副本(升级机器零下载) → 开发 staging
-     → 通道 home 首跑下载;用户显式 env 仍最优先。下载启动期异步单飞,不阻塞引导。 */
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH === undefined) {
-    process.env.PLAYWRIGHT_BROWSERS_PATH = resolveFilmBrowsersDir()
-  }
-  /* 排在开机清场之后(清场按路径结束所有 openfilm\bin\node.exe,补齐的安装子进程正是用它起的)。 */
-  void staleRuntimeSwept.then(() => ensureFilmBrowsersAsync()).then(ok => {
-    if (!ok) {
-      reportMainError('film-browsers-unavailable', new Error('playwright-browsers 首跑下载未完成——影片智能体的浏览器功能在下一次启动重试前不可用'))
+  // 浏览器目录落在引导交接出的通道 home 里(onTinTinRuntimeAttached;引导一交接就做,
+  // 早于 app ready,更早于 Host 启动)。首启播种已退役(2026-12-12 用户裁决:客户端不再
+  // 承载 TinTin 服务端配置;地址唯一配置点=视频剪辑「自定义服务」,解析链见 server-proxy.js)。
+  onTinTinRuntimeAttached(({ home }) => {
+    /* Playwright 浏览器(影片智能体用,2026-11-13 方案 A 瘦包裁决):安装包不再内置
+       690MB chromium——解析顺序=旧安装 resources 副本(升级机器零下载) → 开发 staging
+       → 通道 home 首跑下载;用户显式 env 仍最优先。下载启动期异步单飞,不阻塞引导。 */
+    if (process.env.PLAYWRIGHT_BROWSERS_PATH === undefined) {
+      process.env.PLAYWRIGHT_BROWSERS_PATH = resolveFilmBrowsersDir({ homeDir: home })
     }
+    /* 排在开机清场之后(清场按路径结束所有 openfilm\bin\node.exe,补齐的安装子进程正是用它起的)。 */
+    void staleRuntimeSwept.then(() => ensureFilmBrowsersAsync()).then(ok => {
+      if (!ok) {
+        reportMainError('film-browsers-unavailable', new Error('playwright-browsers 首跑下载未完成——影片智能体的浏览器功能在下一次启动重试前不可用'))
+      }
+    })
   })
 
-  app.on('browser-window-created', (_event, window) => {
-    if (browserAttached) return
-    if (window.getParentWindow() !== null) return
-    browserAttached = true
-    try {
-      // browser-page-preload（2026-10-19）：浏览器 UI 页（内嵌视图与独立窗口共用）的
-      // 页面桥（dshDesktopBrowser/tintinBrowserPage）由此接通——构建产物与本文件同目录
-      registerBrowserService(window, {
-        pagePreloadPath: join(dirname(fileURLToPath(import.meta.url)), 'browser-page-preload.cjs'),
-        // 内嵌态原生视图挂载后把标题条 chrome 层重排回顶层——否则点版本徽章时弹层
-        // 被嵌入视图盖住（2026-11-13 报障，与 Studio 的 showStudio 同修）。
-        onNativeViewMounted: () => raiseTitleBarChrome(window),
-      })
-    } catch (error) {
-      console.error(
-        `dsh-plugin-desktop-tintin: browser domain registration failed: ${error instanceof Error ? error.message : String(error)}`,
-      )
-      browserAttached = false
-    }
+  // 原生「保存文件 / 选择文件夹」对话框（处理器与 sender 校验在 dialog-channels.ts）：
+  // 只认引导交接的主窗口。
+  registerTinTinDialogChannels({
+    ipcMain, dialog,
+    downloadsDirectory: () => app.getPath('downloads'),
+    mainWindow: () => mainWindow,
+    windowOf: contents => BrowserWindow.fromWebContents(contents),
   })
 
   // Native OpenFilm Studio view (B 方案, 2026-10-18 用户裁决): the Studio page runs
@@ -332,10 +304,11 @@ export function installTinTinMainHook(): void {
       if (!isOpenFilmBounds(request.bounds)) return { ok: false, error: 'invalid bounds' }
       const window = BrowserWindow.fromWebContents(event.sender)
       if (window === null) return { ok: false, error: 'window not found' }
-      const offsetY = pageOffsetY(window, event.sender)
+      // 页面 rect 即窗口内容区坐标（Next 壳的主页面就是窗口自己的 webContents；
+      // 兼容壳时代的 DESKTOP_FRAME_HEIGHT 偏移随上游 v2.0.24-next 退役）。
       showStudio({
         x: request.bounds.x,
-        y: request.bounds.y + offsetY,
+        y: request.bounds.y,
         width: request.bounds.width,
         height: request.bounds.height,
       })
@@ -911,25 +884,17 @@ const installedServerSkillVersion = (dir: string): string => {
     if (request.action === 'open') {
       const window = BrowserWindow.fromWebContents(event.sender)
       if (window === null) return { ok: false, error: 'window not found' }
-      const attached = embedAttach(window)
-      // 浏览器 UI 页/平台分区视图挂进 contentView 后，标题条 chrome 层需回到顶层，
-      // 否则点版本徽章时弹层被嵌入视图盖住（2026-11-13 报障，与 Studio 同修）。
-      if (attached.ok) raiseTitleBarChrome(window)
-      return attached
+      return embedAttach(window)
     }
     if (request.action === 'show') {
       if (!isBrowserBounds(request.bounds)) return { ok: false, error: 'invalid bounds' }
-      const window = BrowserWindow.fromWebContents(event.sender)
-      // 同一偏移问题：浏览器内嵌视图的 host rect 也是页面坐标（2026-10-20 与 Studio 同修）
-      const offsetY = window === null ? 0 : pageOffsetY(window, event.sender)
-      const shown = embedShow({
+      // host rect 是页面坐标 = 窗口内容区坐标（与 Studio 同理，见 OPENFILM_VIEW_CHANNEL 的 show）
+      return embedShow({
         x: request.bounds.x,
-        y: request.bounds.y + offsetY,
+        y: request.bounds.y,
         width: request.bounds.width,
         height: request.bounds.height,
       })
-      if (shown.ok) raiseTitleBarChrome(window)
-      return shown
     }
     if (request.action === 'hide') { embedHide(); return { ok: true } }
     if (request.action === 'close') { embedClose(); return { ok: true } }
@@ -937,7 +902,40 @@ const installedServerSkillVersion = (dir: string): string => {
   })
 }
 
+/**
+ * Each main window the bootstrap creates arrives here (its `attachTinTinMainWindow` seam in
+ * src/main.ts openMain, routed through runtime-bridge.ts so the bootstrap imports no module with
+ * side effects). The browser domain registers its IPC once per process, on the first
+ * one; a later window — Recovery destroys the main window and `openMain` creates a new one —
+ * only takes over as the embed host. Both native views are released with their window.
+ */
+function mainWindowAttached(window: BrowserWindow): void {
+  mainWindow = window
+  window.on('closed', () => {
+    if (mainWindow === window) mainWindow = null
+    closeStudio()
+    embedClose()
+  })
+  if (browserRegistered) {
+    attachBrowserHostWindow(window)
+    return
+  }
+  try {
+    // browser-page-preload（2026-10-19）：浏览器 UI 页（内嵌视图与独立窗口共用）的
+    // 页面桥（dshDesktopBrowser/tintinBrowserPage）由此接通——构建产物与本文件同目录
+    registerBrowserService(window, {
+      pagePreloadPath: join(dirname(fileURLToPath(import.meta.url)), 'browser-page-preload.cjs'),
+    })
+    browserRegistered = true
+  } catch (error) {
+    console.error(
+      `dsh-plugin-desktop-tintin: browser domain registration failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
 // Install on module load so the composition entry only needs to import this
 // module before the mirrored bootstrap; ESM evaluation order then guarantees
 // the listeners exist before any window is created.
 installTinTinMainHook()
+onTinTinMainWindow(mainWindowAttached)

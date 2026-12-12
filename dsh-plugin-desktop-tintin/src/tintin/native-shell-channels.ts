@@ -150,6 +150,7 @@ export function registerNativeShellChannels(deps: {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
-  /* 即梦 CLI 技能面(独立开关 dreamina.preferInFilm;视频剪辑技能管理页消费)。 */
-  registerFilmDreaminaChannels({ ipcMain, channelHome: deps.channelHome() })
+  /* 即梦 CLI 技能面(独立开关 dreamina.preferInFilm;视频剪辑技能管理页消费)。
+     channelHome 必须惰性传入:注册发生在引导交接 home 之前(rc.5 框架),急切调用即抛。 */
+  registerFilmDreaminaChannels({ ipcMain, channelHome: () => deps.channelHome() })
 }

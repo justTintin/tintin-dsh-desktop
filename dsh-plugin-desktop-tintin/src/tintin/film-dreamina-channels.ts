@@ -21,8 +21,8 @@ import {
   isImageCommand,
 } from 'dsh-tintin-shared/lib/dreamina-logic.js'
 import { mergeTintinConfigStore, readTintinConfigStore } from 'dsh-tintin-shared/lib/tintin-config-store.js'
-import { diagnosticLog } from '../developer-logging.ts'
-import type { LogFields } from '../diagnostic-record.ts'
+import { diagnosticLog } from './runtime-bridge.ts'
+import type { LogFields } from '../log-record.ts'
 
 export const FILM_DREAMINA_CHANNEL = 'openfilm:native:dreamina'
 const LOGIN_KILL_MS = 16 * 60 * 1000
@@ -91,7 +91,8 @@ function capabilities(): Record<string, unknown> {
 
 export function registerFilmDreaminaChannels({ ipcMain, channelHome, ensureCli = ensureDreaminaCliOnce }: {
   ipcMain: IpcMain
-  channelHome: string
+  /** 通道 home 的惰性取值:注册发生在引导交接 home 之前(rc.5 框架),急切传字符串即抛。 */
+  channelHome: () => string
   /** 装配入口留作注入点(单测用假装配);缺省=官方源首跑自愈装配。 */
   ensureCli?: (options?: Record<string, unknown>) => ProvisionResult
 }): void {
@@ -198,18 +199,18 @@ export function registerFilmDreaminaChannels({ ipcMain, channelHome, ensureCli =
       }
       if (action === 'login-cancel') { killSession(); return { ok: true } }
       if (action === 'logout') { killSession(); return await api['dreamina:logout']() }
-      if (action === 'skill-get') return skillState(channelHome)
+      if (action === 'skill-get') return skillState(channelHome())
       if (action === 'skill-install') {
-        const st = skillState(channelHome)
+        const st = skillState(channelHome())
         if (!st.available) return { ok: false, error: '未找到官方即梦技能(SKILL.md)——先安装即梦创作 CLI' }
-        const dir = filmDreaminaSkillsDir(channelHome)
+        const dir = filmDreaminaSkillsDir(channelHome())
         mkdirSync(dir, { recursive: true })
         writeFileSync(join(dir, 'SKILL.md'), readFileSync(String(st.source ?? '')))
         writeFileSync(join(dir, 'skill.json'), `${JSON.stringify({ name: '即梦创作 CLI', kind: 'cli' }, null, 2)}\n`)
-        return { ok: true, ...skillState(channelHome) }
+        return { ok: true, ...skillState(channelHome()) }
       }
       if (action === 'skill-remove') {
-        const dir = filmDreaminaSkillsDir(channelHome)
+        const dir = filmDreaminaSkillsDir(channelHome())
         if (!existsSync(dir)) return { ok: false, error: '已安装目录不存在' }
         rmSync(dir, { recursive: true, force: true })
         return { ok: true }

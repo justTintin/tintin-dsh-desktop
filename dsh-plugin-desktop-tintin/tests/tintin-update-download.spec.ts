@@ -8,7 +8,7 @@ import {
   resolveTintinUpdateAsset,
   type TintinDownloadOptions,
 } from '../src/tintin/tintin-update-download.ts'
-import { UpdateDownloadError, type UpdateArtifactRequest, type UpdateArtifactResponse } from '../src/update-download.ts'
+import { UpdateDownloadError, type UpdateArtifactRequest, type UpdateArtifactResponse } from '../../dsh-plugin-desktop/src/update-download.ts'
 
 const temporaryRoots: string[] = []
 

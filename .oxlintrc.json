@@ -11,6 +11,43 @@
     "no-unsafe-optional-chaining": "warn",
     "no-control-regex": "warn"
   },
+  "overrides": [
+    {
+      "files": [
+        "dsh-plugin-desktop/**",
+        "dsh-plugin-desktop-beta/**",
+        "dsh-desktop-next/**",
+        "dsh-plugin-desktop-tintin/**"
+      ],
+      "rules": {
+        "no-unsafe-finally": "warn",
+        "require-yield": "warn",
+        "no-unused-expressions": "warn",
+        "typescript/no-this-alias": "warn",
+        "unicorn/no-new-array": "warn",
+        "unicorn/prefer-string-starts-ends-with": "warn"
+      }
+    },
+    {
+      "files": [
+        "dsh-plugin-desktop-tintin/src/tintin/**",
+        "dsh-plugin-desktop-tintin/src/tintin-main.ts",
+        "dsh-plugin-desktop-tintin/tests/film-*.spec.ts",
+        "dsh-plugin-desktop-tintin/tests/tintin-*.spec.ts",
+        "dsh-plugin-desktop-tintin/tests/openfilm-view-contract.spec.ts",
+        "dsh-plugin-desktop-tintin/scripts/tintin-*.ts",
+        "dsh-plugin-desktop-tintin/scripts/package-nsis-local.mjs"
+      ],
+      "rules": {
+        "no-unsafe-finally": "error",
+        "require-yield": "error",
+        "no-unused-expressions": "error",
+        "typescript/no-this-alias": "error",
+        "unicorn/no-new-array": "error",
+        "unicorn/prefer-string-starts-ends-with": "error"
+      }
+    }
+  ],
   "ignorePatterns": [
     "node_modules", "deepseek-harness", "vendor", "patches", ".yarn", ".tmp",
     ".build", ".agents", "dsh-community-fabric",

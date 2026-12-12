@@ -19,6 +19,7 @@ const nextDesktop = readJson('dsh-desktop-next/package.json')
 const nextReference = readJson('dsh-desktop-next/upstream-reference.json')
 const fabric = readJson('dsh-community-fabric/package.json')
 const market = readJson('dsh-community-market/package.json')
+const tokensAnywhere = readJson('dsh-tokens-anywhere/package.json')
 const tintinBundle = readJson('dsh-tintin-bundle/package.json')
 const tintinMediaBundle = readJson('dsh-tintin-media-bundle/package.json')
 const tintinOpsBundle = readJson('dsh-tintin-ops-bundle/package.json')
@@ -31,7 +32,7 @@ if (stablePlugin.name !== 'dsh-plugin-desktop') fail('the stable Desktop workspa
 if (betaPlugin.name !== 'dsh-plugin-desktop-beta') fail('the Beta Desktop workspace must publish as dsh-plugin-desktop-beta')
 if (tintinDesktop.name !== 'dsh-plugin-desktop-tintin') fail('the TinTin Desktop workspace must publish as dsh-plugin-desktop-tintin')
 if (tintinOpsBundle.name !== 'dsh-tintin-ops-bundle') fail('the TinTin ops workspace must publish as dsh-tintin-ops-bundle')
-if (!['stable', 'beta'].includes(upstream.activeChannel)) fail('the pinned upstream checkout must follow a declared release channel')
+if (!['stable', 'beta', 'next'].includes(upstream.activeChannel)) fail('the pinned upstream checkout must follow a declared release channel')
 const activeUpstream = upstream.channels?.[upstream.activeChannel]
 if (activeUpstream === undefined) fail('the active upstream channel is missing')
 
@@ -44,6 +45,7 @@ if (JSON.stringify(workspace.workspaces) !== JSON.stringify([
   'dsh-desktop-next',
   'dsh-community-fabric',
   'dsh-community-market',
+  'dsh-tokens-anywhere',
   'dsh-tintin-bundle',
   'dsh-tintin-bundle/openfilm-shell',
   'dsh-tintin-client-ui',
@@ -53,7 +55,7 @@ if (JSON.stringify(workspace.workspaces) !== JSON.stringify([
   'dsh-tintin-shared',
   'dsh-plugin-desktop-tintin',
 ])) {
-  fail('the root Yarn workspace must contain the desktop, community-fabric, community-market, and tintin packages')
+  fail('the root Yarn workspace must contain the desktop, community-fabric, community-market, dsh-tokens-anywhere, and tintin packages')
 }
 for (const [name, manifest] of [
   ['dsh-plugin-desktop', stablePlugin],
@@ -62,6 +64,7 @@ for (const [name, manifest] of [
   ['dsh-desktop-next', nextDesktop],
   ['dsh-community-fabric', fabric],
   ['dsh-community-market', market],
+  ['@agents-anywhere/dsh-tokens-anywhere', tokensAnywhere],
   ['dsh-tintin-bundle', tintinBundle],
   ['dsh-tintin-media-bundle', tintinMediaBundle],
   ['dsh-tintin-ops-bundle', tintinOpsBundle],
@@ -72,6 +75,7 @@ for (const [name, manifest] of [
 }
 if (fabric.name !== 'dsh-community-fabric') fail('the Fabric workspace must own dsh-community-fabric')
 if (market.name !== 'dsh-community-market') fail('the market workspace must own dsh-community-market')
+if (tokensAnywhere.name !== '@agents-anywhere/dsh-tokens-anywhere') fail('the Tokens Anywhere workspace must own @agents-anywhere/dsh-tokens-anywhere')
 const claudePath = resolve(root, 'CLAUDE.md')
 const claudeStat = lstatSync(claudePath)
 // Windows checkouts materialize the symlink as a regular file holding the
@@ -95,6 +99,8 @@ for (const legacyFile of [
   'dsh-community-fabric/pnpm-workspace.yaml',
   'dsh-community-market/pnpm-lock.yaml',
   'dsh-community-market/pnpm-workspace.yaml',
+  'dsh-tokens-anywhere/pnpm-lock.yaml',
+  'dsh-tokens-anywhere/pnpm-workspace.yaml',
 ]) {
   if (existsSync(resolve(root, legacyFile))) fail(`${legacyFile} must not exist`)
 }
@@ -115,6 +121,7 @@ for (const [owner, manifest] of [
   ['next desktop', nextDesktop],
   ['fabric', fabric],
   ['market', market],
+  ['tokens anywhere', tokensAnywhere],
   ['tintin bundle', tintinBundle],
   ['tintin media bundle', tintinMediaBundle],
   ['tintin ops bundle', tintinOpsBundle],
@@ -150,7 +157,7 @@ if (run('git', ['remote', 'get-url', 'origin'], upstreamDir) !== upstream.reposi
 if (upstreamPackage.version !== activeUpstream.sourceVersion) {
   fail('deepseek-harness package version differs from upstream.json')
 }
-for (const [channel, plugin] of [['stable', stablePlugin], ['beta', betaPlugin]]) {
+for (const [channel, plugin] of [['stable', stablePlugin], ['beta', betaPlugin], ['next', nextDesktop]]) {
   const metadata = upstream.channels?.[channel]
   if (metadata?.package !== plugin.name) fail(`${channel} upstream metadata points at the wrong package`)
   for (const name of Object.keys(plugin.dependencies).filter(name => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-'))) {
@@ -161,6 +168,10 @@ for (const [channel, plugin] of [['stable', stablePlugin], ['beta', betaPlugin]]
 }
 
 if (nextDesktop.name !== 'dsh-desktop-next' || nextDesktop.private !== true) fail('Next must remain a private experimental package')
+const nextChannel = upstream.channels.next
+if (nextChannel.commit !== nextReference.commit || nextChannel.sourceVersion !== nextReference.version) {
+  fail('the next upstream channel differs from the Next upstream reference')
+}
 for (const [name, version] of Object.entries(nextDesktop.dependencies)) {
   if ((name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) && version !== nextReference.version) fail(`Next ${name} must match the pinned upstream family`)
 }

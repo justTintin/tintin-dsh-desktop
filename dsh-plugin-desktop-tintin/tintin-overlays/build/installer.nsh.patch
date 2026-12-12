@@ -1,0 +1,58 @@
+--- a/build/installer.nsh
++++ b/build/installer.nsh
+@@ -143,6 +143,22 @@ Var pid
+     !insertmacro dshFinishDirectories
+     !insertmacro dshLog "Installed $INSTDIR and removed the replaced version"
+   !endif
++  ; ── lite 包装后补齐(2026-11-16 用户裁决: 最小包装后联网下载缺失大件)──
++  ; 打包链在 lite 包里放 .tintin-lite 标记与 resources\download-binaries.ps1; full 包无
++  ; 标记, 整段跳过。放在上游更新后自动重启之前: 本安装器按目录事务整体替换安装目录,
++  ; 上次装后下载的媒体三件与 OpenFilm 运行时随旧目录一起被移除——应用内更新同样要重下,
++  ; 否则重启后的媒体工具缺件(应用内自愈仍保留, 这里是首道补齐)。
++  IfFileExists "$INSTDIR\resources\.tintin-lite" 0 dsh_lite_skip
++    DetailPrint "最小包:联网补齐附加组件(媒体三件 + OpenFilm 运行时)——下载内容见下方详情行..."
++    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\download-binaries.ps1"'
++    Pop $R0
++    ${if} $R0 != 0
++      DetailPrint "⚠ 部分附加组件下载失败(见上方 [fail] 行)——重启 TinTin 后媒体工具会自动重试,也可手动运行 resources\download-binaries.ps1"
++    ${else}
++      DetailPrint "附加组件全部就位"
++    ${endIf}
++  dsh_lite_skip:
++  ; ── 应用内更新: 提取完成即重启应用并关闭安装器(上游原样)──
+   ${if} ${isUpdated}
+   ${andIf} ${isForceRun}
+   ${andIfNot} ${Silent}
+@@ -477,3 +493,32 @@ Var pid
+   !insertmacro dshAppendInstallLog
+   MessageBox MB_OK|MB_ICONSTOP "$dshMessage" /SD IDOK
+ !macroend
++
++; ── 卸载可选段：同时删除用户数据（2026-10-12 用户裁决：默认不勾选）──────────
++; 组件勾选页由模板在感知到本宏时自动启用（MUI_UNPAGE_COMPONENTS）。范围=本产品自有
++; 用户数据：
++;   $PROFILE\.dsh-tintin      TinTin 数据目录（Next 框架的 home：配置/会话/素材引用/
++;                            electron-user-data；旧版通道 home 同名，升级用户沿用）
++;   $APPDATA\TinTin          应用内数据目录选择记录（home\desktop-next-location.json）
++;   $APPDATA\tintin          旧版运行数据（Next 框架已不再写入，清理升级遗留）
++; 不碰 $PROFILE\.dsh（官方 DSH 的共享 home——Next 框架的 TinTin 从不使用它）、
++; 不碰 %APPDATA%\tintin-client-electron（更早的旧客户端遗留=首启迁移源）。
++; DSH_DESKTOP_NEXT_HOME 环境变量重定向的数据目录也一并删除（未设则跳过；框架已不读 DSH_HOME）。
++; 应用内另行选择的数据目录不在这里删除：它可以是用户任意文件夹，不做递归猜测。
++; 段名用字面量（不用 LangString）：builder 语言表随版本变化（实测先越南语后泰语），
++; LangString 缺语言表项=警告 6040，而 makensis 警告即错误——字面量永零警告。
++!macro customUnInstallSection
++  Section /o "同时删除用户数据（服务器配置/会话/素材库引用）" un.sec.DeleteUserData
++    DetailPrint "Deleting user data: $PROFILE\.dsh-tintin"
++    RMDir /r "$PROFILE\.dsh-tintin"
++    DetailPrint "Deleting user data: $APPDATA\TinTin"
++    RMDir /r "$APPDATA\TinTin"
++    DetailPrint "Deleting user data: $APPDATA\tintin"
++    RMDir /r "$APPDATA\tintin"
++    ReadEnvStr $R0 "DSH_DESKTOP_NEXT_HOME"
++    ${If} $R0 != ""
++      DetailPrint "Deleting user data: $R0"
++      RMDir /r "$R0"
++    ${EndIf}
++  SectionEnd
++!macroend

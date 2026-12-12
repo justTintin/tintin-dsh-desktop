@@ -23,7 +23,7 @@ const capture = (channelHome: string, ensureCli?: EnsureCli): Handler => {
   const ipcMain = { handle: (channel: string, fn: Handler) => {
     if (channel === FILM_DREAMINA_CHANNEL) handler = fn
   } } as unknown as IpcMain
-  registerFilmDreaminaChannels({ ipcMain, channelHome, ...(ensureCli ? { ensureCli } : {}) })
+  registerFilmDreaminaChannels({ ipcMain, channelHome: () => channelHome, ...(ensureCli ? { ensureCli } : {}) })
   if (!handler) throw new Error('dreamina channel not registered')
   return handler
 }
@@ -71,8 +71,12 @@ describe('film dreamina channels', () => {
   it('CLI 缺失且装配失败→status 带回原因,login-start 回一句说清楚(不去拉起不存在的 dreamina)', async () => {
     const home = fakeHome()
     process.env.DSH_HOME = home
-    const savedPath = process.env.PATH
-    process.env.PATH = '' // 让裸名 dreamina 必然找不到(本机装没装都不影响)
+    // 隔离解析链的三个候选,机器装没装 CLI 都不影响:显式 env 指到不存在处、USERPROFILE 指到空
+    // 临时目录(<USERPROFILE>/bin/dreamina.exe 落空)、PATH 清空(裸名 dreamina 落空)。
+    const saved = [process.env.PATH, process.env.TINTIN_DREAMINA_BIN, process.env.USERPROFILE]
+    process.env.PATH = ''
+    process.env.TINTIN_DREAMINA_BIN = join(home, 'no-such', 'dreamina.exe')
+    process.env.USERPROFILE = home
     try {
       let asked = 0
       const failing: EnsureCli = async () => { asked += 1; return { ok: false, error: '即梦 CLI 装配失败:HTTP 404 ← https://example.invalid/dreamina_cli_windows_amd64.exe' } }
@@ -88,7 +92,7 @@ describe('film dreamina channels', () => {
       // 两次调用各试了一次装配——登录入口就是重试入口。
       expect(asked).toBe(2)
     } finally {
-      process.env.PATH = savedPath
+      [process.env.PATH, process.env.TINTIN_DREAMINA_BIN, process.env.USERPROFILE] = saved
     }
   })
 

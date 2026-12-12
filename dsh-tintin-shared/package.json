@@ -8,6 +8,9 @@
     "./lib/*": "./lib/*",
     "./package.json": "./package.json"
   },
+  "files": [
+    "lib/**"
+  ],
   "scripts": {
     "test": "vitest run"
   },

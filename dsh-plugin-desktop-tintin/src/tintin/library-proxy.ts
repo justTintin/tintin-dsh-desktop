@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { app, type IpcMain } from 'electron'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
-import { diagnosticLog } from '../developer-logging.ts'
+import { diagnosticLog } from './runtime-bridge.ts'
 
 export function registerLibraryProxy({ ipcMain, channelHome, tinServerUrl }: {
   ipcMain: IpcMain

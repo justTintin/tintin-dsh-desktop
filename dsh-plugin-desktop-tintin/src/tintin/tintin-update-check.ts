@@ -1,13 +1,14 @@
 /** TinTin-channel update checks against the Gitea Releases of the build repository. */
 
+// The upstream update modules now live in the Stable package the framework imports across packages.
 import {
   compareSemVerVersions,
   parseSemVer,
   type UpdateCheckOptions,
   type UpdateCheckResult,
   type UpdateRequest,
-} from '../update-checker.ts'
-import { diagnosticLog } from '../developer-logging.ts'
+} from '../../../dsh-plugin-desktop/src/update-checker.ts'
+import { diagnosticLog } from './runtime-bridge.ts'
 
 /**
  * Gitea repository that publishes TinTin Desktop installers. 2026-12-06 用户裁决:
@@ -273,6 +274,16 @@ async function requestNewestTintinRelease(
 }
 
 /**
+ * What the channel's check reads: the upstream checker's options without its release stream.
+ * `channel` / `currentChannel` are accepted only so a caller written against the upstream
+ * signature still type-checks; the channel always asks TinTin's own releases.
+ */
+export type TintinCheckOptions = Omit<UpdateCheckOptions, 'channel' | 'currentChannel'> & {
+  readonly channel?: string
+  readonly currentChannel?: string
+}
+
+/**
  * Check the TinTin GitHub Releases for an installer newer than the installed
  * version. The shared version service does not serve the tintin channel, so
  * this channel queries GitHub; when the REST API is rate-limited (403 behind
@@ -281,7 +292,7 @@ async function requestNewestTintinRelease(
  * @returns a successful comparison, or null when every request path failed.
  */
 export async function checkForTintinDesktopUpdate(
-  options: UpdateCheckOptions,
+  options: TintinCheckOptions,
 ): Promise<UpdateCheckResult | null> {
   const current = parseTintinReleaseVersion(options.currentVersion)
   if (current === null) {
